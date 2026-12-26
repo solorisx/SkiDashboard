@@ -76,12 +76,14 @@ export function Row({ line, place, period }: { line: Line; place: number; period
   const kind = type && `${type}, `;
   const word = ` ${tn(isLift(line) ? "most.rides" : "most.runs", line.count)}`;
   const distance = distanceOf(line);
+  // A distance takes more room than a count: it goes below the name sooner, so that names stay whole
+  const [wrap, basis] = distance ? ["@max-[20rem]:flex-wrap", "@max-[20rem]:basis-32"] : ["", ""];
   return (
-    <Target line={line} period={period} className="flex min-h-14 items-center gap-x-3 rounded-[inherit] px-4 py-2 @max-[14rem]:flex-wrap @max-[14rem]:px-2">
+    <Target line={line} period={period} className={`flex min-h-14 items-center gap-x-3 rounded-[inherit] px-4 py-2 @max-[14rem]:flex-wrap @max-[14rem]:px-2 ${wrap}`}>
       <span className="min-w-5 text-sm text-text-muted tabular-nums">{place}</span>
       {sign}
       {/* The sign says it to the eye only */}
-      <span className="min-w-0 flex-1 @max-[14rem]:basis-32">
+      <span className={`min-w-0 flex-1 @max-[14rem]:basis-32 ${basis}`}>
         <span className="block leading-tight font-semibold hyphens-auto">{name}</span>
         {kind && <span className="sr-only">{kind}</span>}
         {where && <span className="block text-xs text-text-muted">{where}</span>}
