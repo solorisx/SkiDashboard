@@ -1,6 +1,6 @@
 {% extends "base/public.html" %}
 {# A translation of privacy.html. Who changes one changes all three: docs/dev-guide.md #}
-{# English text: 134fac96bb6fb0809c19d8e2224040904ed176b087836a2fab39e5ca039f1cfa #}
+{# English text: a089b7184fe509e53205102b22f3b4e1dd2fa630ad5fac25195ff282462f77e1 #}
 
 {% block title %}Slopelog — Protection des données{% endblock %}
 
@@ -33,7 +33,7 @@
     <p>L’inscription utilise Cloudflare Turnstile, qui reçoit votre adresse IP et des informations sur votre navigateur.</p>
     {% endif %}
     {% if premium_enabled %}
-    <p>Buy Me a Coffee envoie à Slopelog votre adresse e-mail et des informations sur le paiement. Seules l’adhésion, ses dates et la source du paiement sont enregistrées.</p>
+    <p>Buy Me a Coffee envoie à Slopelog votre adresse e-mail et des informations sur le paiement. Seules l’adhésion, ses dates et la source du paiement sont enregistrées ; les journaux du serveur conservent aussi le numéro du paiement.</p>
     {% endif %}
 
     <h2>Cookies et journaux</h2>
@@ -45,8 +45,8 @@
         <li>Un téléchargement préparé est gardé pendant 24 heures, puis supprimé. Jusque-là, il contient ce que vous aviez au moment de le préparer, même si vous supprimez une journée. Les sauvegardes faites pendant ce temps peuvent le contenir.</li>
         <li>Déconnecter Strava supprime le lien avec Strava et les jetons. Les activités importées restent.</li>
         <li>Supprimer une activité supprime le fichier importé pour elle. Le numéro Strava de l’activité est conservé pour empêcher une nouvelle importation.</li>
-        <li>Supprimer votre compte supprime tout ce qui figure sous « Ce qui est enregistré ». Les journaux du serveur, les éventuelles sauvegardes, les commentaires que vous avez envoyés et l’avis de votre inscription à l’exploitant (numéro de compte et date) restent.</li>
-        <li>Les comptes sans adresse e-mail confirmée, sans lien avec Strava et sans activités sont supprimés après {{ retention_days }} jours.</li>
+        <li>Supprimer votre compte supprime tout ce qui figure sous « Ce qui est enregistré ». Les journaux du serveur, les éventuelles sauvegardes, les commentaires que vous avez envoyés et l’avis de votre inscription à l’exploitant (numéros de compte et de profil, date et mode d’inscription) restent.</li>
+        <li>Les comptes sans adresse e-mail confirmée, sans lien avec Strava et sans activités sont supprimés après {{ retention_days }} jours.{% if premium_enabled %} Cela ne s’applique pas aux comptes avec une adhésion.{% endif %}</li>
     </ul>
     <p>Le droit local (par exemple UE, Californie) peut vous donner davantage de droits. Les demandes envoyées à <a href="mailto:contact@slopelog.com">contact@slopelog.com</a> reçoivent une réponse dans les 30 jours.</p>
 </article>

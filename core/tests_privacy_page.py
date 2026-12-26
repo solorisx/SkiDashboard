@@ -105,11 +105,12 @@ MAIL_SERVICE = (
     "reçoit votre adresse, les messages qui vous sont envoyés et les commentaires que vous envoyez.",
 )
 WHAT_STAYS = (
-    "Server logs, any backups, feedback you sent and the operator's sign-up notice (account number and date) stay.",
+    "Server logs, any backups, feedback you sent and the operator's sign-up notice (account and "
+    "profile number, date and way of sign-up) stay.",
     "Serverprotokolle, allfällige Backups, Feedback, das du gesendet hast, und die Meldung deiner Registrierung an den "
-    "Betreiber (Benutzernummer und Datum) bleiben.",
+    "Betreiber (Benutzer- und Profilnummer, Datum und Art der Registrierung) bleiben.",
     "Les journaux du serveur, les éventuelles sauvegardes, les commentaires que vous avez envoyés et l’avis de votre "
-    "inscription à l’exploitant (numéro de compte et date) restent.",
+    "inscription à l’exploitant (numéros de compte et de profil, date et mode d’inscription) restent.",
 )
 BROWSER = (
     "Your browser stores display choices and your account number. Your browser may keep copies of your ski days and "
@@ -136,8 +137,18 @@ SIGN_UP = (
     "L’inscription utilise Cloudflare Turnstile",
 )
 RETENTION = ("are deleted after 12 days.", "werden nach 12 Tagen gelöscht.", "sont supprimés après 12 jours.")
+PAYMENT_NUMBER = (
+    "server logs also keep the payment number.",
+    "die Serverprotokolle behalten auch die Nummer der Zahlung.",
+    "les journaux du serveur conservent aussi le numéro du paiement.",
+)
+NOT_MEMBERS = (
+    "This doesn't apply to accounts with a membership.",
+    "Das gilt nicht für Konten mit einer Mitgliedschaft.",
+    "Cela ne s’applique pas aux comptes avec une adhésion.",
+)
 WE = (r"\b(we|us|our)\b", r"\b(wir|uns|unser\w*)\b", r"\b(nous|notre|nos)\b")
-WORDS = (575, 640, 750)
+WORDS = (595, 665, 780)
 
 
 class _Page(HTMLParser):
@@ -269,9 +280,11 @@ class PrivacyPageTests(TestCase):
             self.assertIn(self.said(SIGN_UP), self.text())
 
     def test_payment_follows_the_premium_switch(self):
-        self.assertNotIn("Buy Me a Coffee", self.text())
+        for sentence in ("Buy Me a Coffee", self.said(PAYMENT_NUMBER), self.said(NOT_MEMBERS)):
+            self.assertNotIn(sentence, self.text())
+            with override_settings(PREMIUM_ENABLED=True):
+                self.assertIn(sentence, self.text())
         with override_settings(PREMIUM_ENABLED=True):
-            self.assertIn("Buy Me a Coffee", self.text())
             self.assertNotIn("premium", self.text().lower())
 
     @override_settings(UNVERIFIED_USER_RETENTION_DAYS=12)

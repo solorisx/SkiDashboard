@@ -2,9 +2,7 @@
 
 import hashlib
 import re
-from datetime import datetime, timezone
 from pathlib import Path
-from unittest import mock
 
 from django.conf import settings
 from django.test import SimpleTestCase, TestCase, override_settings
@@ -22,10 +20,7 @@ FIRST = {
     "de": "Das ist eine Übersetzung. Weicht sie vom englischen Text ab, gilt der englische.",
     "fr": "Ceci est une traduction. Si elle diffère du texte anglais, c’est le texte anglais qui fait foi.",
 }
-DATES = {
-    "privacy": ("26 December 2026", "26. Dezember 2026", "26 décembre 2026"),
-    "terms": ("3 February 2027", "3. Februar 2027", "3 février 2027"),
-}
+DATES = ("26 December 2026", "26. Dezember 2026", "26 décembre 2026")
 PARTS = re.compile(r"<(h[1-6]|p|li|ul|ol|table|strong)\b")
 FIRST_SENTENCE = re.compile(r'\s*<p id="translation">(.*?)</p>', re.S)
 
@@ -89,6 +84,8 @@ class SameInAllTests(TestCase):
                 self.assertGreater(len(PARTS.findall(english)), 25)
                 for language, html in others.items():
                     with self.subTest(page, language=language, on=switches["PREMIUM_ENABLED"]):
+                        # The terms link to the privacy page of their own language
+                        html = html.replace(f'href="/{language}/', 'href="/')
                         html, taken = FIRST_SENTENCE.subn("", html)
                         self.assertEqual(taken, 1)
                         self.assertEqual(PARTS.findall(html), PARTS.findall(english))
@@ -106,14 +103,16 @@ class SameInAllTests(TestCase):
                     self.assertEqual(re.findall(r'href="([^"]*)"', first[1]), [reverse(name)])
 
     def test_the_same_date(self):
-        # The terms name the day on which they are read
-        with mock.patch("django.template.defaulttags.datetime") as clock:
-            clock.now.return_value = datetime(2027, 2, 3, 12, tzinfo=timezone.utc)
-            for page, dates in DATES.items():
-                for language, date in zip(KNOWN, dates):
-                    with self.subTest(page, language=language):
-                        said = plain(re.search(r'<p class="help">(.*?)</p>', self.article(page, language))[1])
-                        self.assertEqual(said.split(": ")[1], date)
+        for page in PAGES:
+            for language, date in zip(KNOWN, DATES):
+                with self.subTest(page, language=language):
+                    said = plain(re.search(r'<p class="help">(.*?)</p>', self.article(page, language))[1])
+                    self.assertEqual(said.split(": ")[1], date)
+
+    def test_the_terms_name_no_connected_service(self):
+        """They say "third-party services", so they also fit the next one. What is taken from Strava: privacy page."""
+        for language in KNOWN:
+            self.assertNotIn("strava", source("terms", language).lower())
 
     def test_the_named_heading_is_there(self):
         for language, quoted in (("en", '"(What[^"]*)"'), ("de", "«(.*?)»"), ("fr", "« (.*?) »")):

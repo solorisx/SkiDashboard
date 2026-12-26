@@ -1,6 +1,7 @@
 {% extends "base/public.html" %}
+{% load public_links %}
 {# A translation of terms.html. Who changes one changes all three: docs/dev-guide.md #}
-{# English text: dca05c592d48b6264fb53c9b0ee4a22f661b23b002f341a1d91a3d723dcb680f #}
+{# English text: 076981fc47aace6d5eb706df26a783b4e71dea53e8c6d282bc101bb787fb6a4b #}
 
 {% block title %}Slopelog — Conditions d’utilisation{% endblock %}
 
@@ -11,17 +12,17 @@
     <p><a href="{% url 'home' %}">Retour</a></p>
     <h1>Conditions d’utilisation</h1>
     <p id="translation">Ceci est une traduction. Si elle diffère du <a href="{% url 'terms_of_service' %}" hreflang="en">texte anglais</a>, c’est le texte anglais qui fait foi.</p>
-    <p class="help">Dernière mise à jour : {% now "j F Y" %}</p>
+    <p class="help">Dernière modification : 26 décembre 2026</p>
 
     <h2>Avis important</h2>
     <p>En utilisant Slopelog, vous acceptez ces conditions. Veuillez les lire attentivement. Si vous n’êtes pas d’accord, veuillez ne pas utiliser le service.</p>
 
     <h2>À propos de Slopelog</h2>
-    <p>Slopelog est une application web qui vous aide à suivre et à analyser des activités de ski en se connectant à votre compte Strava.</p>
+    <p>Slopelog est une application web qui vous aide à suivre et à analyser des activités de ski provenant de services tiers connectés ou de fichiers que vous importez.</p>
     <h3>Ce que vous obtenez</h3>
     <p>Suivi des activités, analyse des performances et statistiques de ski détaillées</p>
-    <h3>Intégration de Strava</h3>
-    <p>Connexion fluide pour importer et analyser vos activités de ski</p>
+    <h3>Services connectés</h3>
+    <p>Connexion fluide à des services tiers pour importer et analyser vos activités de ski</p>
 
     <h2>Comptes d’utilisateur</h2>
     <h3>Vos responsabilités</h3>
@@ -36,14 +37,13 @@
         <li>Mot de passe fort exigé</li>
         <li>Signaler tout accès non autorisé</li>
         <li>Vous êtes responsable de toute l’activité</li>
-        <li>Nous surveillons les activités suspectes</li>
     </ul>
 
     <h2>Règles d’utilisation acceptable</h2>
     <h3>Vous avez le droit de</h3>
     <ul>
         <li>Suivre vos activités de ski personnelles</li>
-        <li>Connecter votre propre compte Strava</li>
+        <li>Connecter vos propres comptes auprès de services tiers</li>
         <li>Télécharger vos propres données</li>
         <li>Envoyer des commentaires et des suggestions</li>
     </ul>
@@ -61,13 +61,13 @@
     <h3>Notre service</h3>
     <p>Le logiciel nous appartient et nous fournissons la plateforme</p>
     <h3>Améliorations</h3>
-    <p>Nous pouvons utiliser des données anonymisées pour améliorer le service</p>
+    <p>Nous pouvons utiliser vos données pour améliorer la détection des remontées (voir <a href="{% public_url 'privacy_policy' %}">Protection des données</a>)</p>
 
     <h2>Disponibilité du service</h2>
     <h3>Service « en l’état »</h3>
     <p>Slopelog est fourni « en l’état », sans garantie. Nous visons une disponibilité de 100 %, mais des interruptions occasionnelles sont possibles en raison de la maintenance ou de problèmes techniques. Nous ne répondons pas des interruptions du service ni des pertes de données dues à des problèmes techniques.</p>
     <h3>Maintenance</h3>
-    <p>Mises à jour planifiées et annoncées</p>
+    <p>Les mises à jour peuvent interrompre brièvement le service</p>
     <h3>Mises à jour</h3>
     <p>Améliorations des fonctions au fil du temps</p>
 
@@ -78,7 +78,7 @@
         <li>Nous ne répondons pas des dommages indirects ou consécutifs</li>
         <li>Notre responsabilité totale est limitée ou plafonnée au montant payé pour le service</li>
         <li>Nous ne sommes pas responsables des pertes de données dues aux actions des utilisateurs</li>
-        <li>Nous ne répondons pas des services de tiers comme Strava</li>
+        <li>Nous ne répondons pas des services tiers</li>
     </ul>
     <h3>Aucune garantie</h3>
     <p>Service fourni en l’état</p>
@@ -100,7 +100,7 @@
         <li>Arrêter le service à tout moment sans préavis</li>
         <li>Suspendre pour des raisons de sécurité</li>
     </ul>
-    <p>À la résiliation, votre droit d’utiliser le service prend fin immédiatement, mais vous avez 30 jours pour télécharger vos données.</p>
+    <p>Supprimer votre compte supprime vos données immédiatement : téléchargez-les donc d’abord. Si nous résilions votre compte, vous pouvez nous demander vos données dans les 30 jours.</p>
 
     <h2>Droit applicable</h2>
     <h3>Droit suisse</h3>

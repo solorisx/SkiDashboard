@@ -1,4 +1,5 @@
 {% extends "base/public.html" %}
+{% load public_links %}
 {# terms_de.html and terms_fr.html are translations of this page: who changes one changes all three (docs/dev-guide.md) #}
 
 {% block title %}Slopelog — Terms of Service{% endblock %}
@@ -9,17 +10,17 @@
 <article id="terms-text" class="card">
     <p><a href="{% url 'home' %}">Back</a></p>
     <h1>Terms of Service</h1>
-    <p class="help">Last Updated: {% now "j F Y" %}</p>
+    <p class="help">Last changed: 26 December 2026</p>
 
     <h2>Important Notice</h2>
     <p>By using Slopelog, you agree to these terms. Please read them carefully. If you don't agree, please don't use the service.</p>
 
     <h2>About Slopelog</h2>
-    <p>Slopelog is a web application that helps you track and analyze skiing activities by connecting with your Strava account.</p>
+    <p>Slopelog is a web application that helps you track and analyze skiing activities from connected third-party services or from files you upload.</p>
     <h3>What You Get</h3>
     <p>Activity tracking, performance analysis, and detailed skiing statistics</p>
-    <h3>Strava Integration</h3>
-    <p>Seamless connection to import and analyze your skiing activities</p>
+    <h3>Connected Services</h3>
+    <p>Seamless connection to third-party services to import and analyze your skiing activities</p>
 
     <h2>User Accounts</h2>
     <h3>Your Responsibilities</h3>
@@ -34,14 +35,13 @@
         <li>Strong password required</li>
         <li>Report unauthorized access</li>
         <li>You're responsible for all activity</li>
-        <li>We monitor for suspicious activity</li>
     </ul>
 
     <h2>Acceptable Use Policy</h2>
     <h3>You May</h3>
     <ul>
         <li>Track your personal skiing activities</li>
-        <li>Connect your own Strava account</li>
+        <li>Connect your own accounts with third-party services</li>
         <li>Export your own data</li>
         <li>Share feedback and suggestions</li>
     </ul>
@@ -59,13 +59,13 @@
     <h3>Our Service</h3>
     <p>We own the software and provide the platform</p>
     <h3>Improvements</h3>
-    <p>We may use anonymized data to improve the service</p>
+    <p>We may use your data to improve lift detection (see <a href="{% public_url 'privacy_policy' %}">Privacy</a>)</p>
 
     <h2>Service Availability</h2>
     <h3>"As Is" Service</h3>
     <p>Slopelog is provided "as is" without warranties. While we strive for 100% uptime, we may experience occasional downtime for maintenance or technical issues. We're not liable for service interruptions or data loss due to technical problems.</p>
     <h3>Maintenance</h3>
-    <p>Scheduled updates with notice</p>
+    <p>Updates can interrupt the service briefly</p>
     <h3>Updates</h3>
     <p>Feature improvements over time</p>
 
@@ -76,7 +76,7 @@
         <li>We're not liable for indirect or consequential damages</li>
         <li>Our total liability is limited or capped at the amount paid for the service</li>
         <li>We're not responsible for data loss due to user actions</li>
-        <li>We're not liable for third-party services like Strava</li>
+        <li>We're not liable for third-party services</li>
     </ul>
     <h3>No Warranties</h3>
     <p>Service provided as-is</p>
@@ -98,7 +98,7 @@
         <li>Discontinue service at any time without notice</li>
         <li>Suspend for security reasons</li>
     </ul>
-    <p>Upon termination, your right to use the service ends immediately, but you have 30 days to export your data.</p>
+    <p>Deleting your account deletes your data at once, so download it first. If we end your account, you can ask us for your data within 30 days.</p>
 
     <h2>Governing Law</h2>
     <h3>Swiss Law</h3>
