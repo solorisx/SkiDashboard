@@ -6550,3 +6550,48 @@ for (const { name, path, mock, filled, empty, stroked, mark } of FORCED) {
     if (mark) await expect.soft(page.locator(mark).first()).toHaveCSS("background-color", text!);
   });
 }
+
+// A grade is its colour, and the season chart is read against its key: both stay with forced colours (styles.css)
+const GRADE_SIGNS = ["green", "blue", "red", "black"];
+const KEPT = [
+  { name: "day-signs", path: "/app/days/1", mock: (page: Page) => mockDay(page, busy(40)), grades: GRADE_SIGNS },
+  { name: "area-dots", path: "/app/areas/1", mock: mockNext, grades: GRADE_SIGNS },
+  {
+    name: "season-line",
+    path: "/app/",
+    mock: (page: Page) => page.route(SEASON, (route) => route.fulfill({ json: SEASONS.ahead[0] })),
+    grades: [],
+  },
+];
+
+for (const scheme of ["light", "dark"] as const) {
+  for (const { name, path, mock, grades } of KEPT) {
+    test(`forced-${name}, ${scheme} palette: the colour or its stand-in is there`, async ({ page }, info) => {
+      await page.emulateMedia({ forcedColors: "active", colorScheme: scheme });
+      await page.setViewportSize({ width: page.viewportSize()!.width, height: 1400 });
+      await mock(page);
+      await page.goto(path);
+      await expect(page.locator(grades.length ? `main .bg-sign-${grades[0]}` : 'path[data-line="now"]').first()).toBeVisible();
+      await page.screenshot({ path: `e2e-results/forced/${name}-${info.project.name}-${scheme}.png`, animations: "disabled" });
+      const colour = (value: string) =>
+        page.evaluate((wanted) => {
+          const probe = document.body.appendChild(document.createElement("i"));
+          probe.style.cssText = `forced-color-adjust: none; color: ${wanted}`;
+          const found = getComputedStyle(probe).color;
+          probe.remove();
+          return found;
+        }, value);
+      for (const grade of grades) {
+        await expect.soft(page.locator(`main .bg-sign-${grade}`).first(), grade).toHaveCSS("background-color", await colour(`var(--sl-sign-${grade})`));
+        await expect.soft(page.locator(`main .bg-sign-${grade}`).first(), grade).toHaveCSS("forced-color-adjust", "none");
+      }
+      if (!grades.length) {
+        const [now, before] = [await colour("Highlight"), await colour("CanvasText")];
+        await expect.soft(page.locator('path[data-line="now"]')).toHaveCSS("stroke", now);
+        await expect.soft(page.locator('path[data-line="before"]')).toHaveCSS("stroke", before);
+        await expect.soft(page.locator("main .bg-link")).toHaveCSS("background-color", now);
+        await expect.soft(page.locator("main .bg-text-muted")).toHaveCSS("background-color", before);
+      }
+    });
+  }
+}
