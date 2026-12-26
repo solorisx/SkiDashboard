@@ -16,6 +16,7 @@ export function mistakes(english: Catalogue, other: Catalogue, language: Languag
     else if (names(text) !== names(english[key] ?? "")) found.push(`${key}: other {names} than in English`);
     if (key.endsWith(".one") && !(`${key.slice(0, -4)}.other` in other)) found.push(`${key}: no .other`);
     if (language === "de" && text.includes("ß")) found.push(`${key}: has ß`);
+    if (language !== "en" && /["“”„]/.test(text)) found.push(`${key}: quotes other than « »`);
     return found;
   });
 }

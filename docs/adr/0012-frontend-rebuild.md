@@ -38,7 +38,7 @@ ADR-0003 kept Bootstrap and server-rendered templates, with no build step, to av
    - Until cut-over the API uses the same flag and allow-list as `/app/`, through one shared check from #258: otherwise 404, or 401 for anonymous requests with the flag on. Plan limits, when switched on, apply as in the old app.
    - New endpoints within these rules need no further ADR. v1 may change until cut-over; then breaking changes are expand/contract.
    - Data stored on the device is per user and cleared on sign-out.
-4. **Build.** Node runs only in CI and a Docker build stage; the runtime image is Python only. WhiteNoise serves the hashed files; #259 sets their long cache headers (today's static storage has no manifest).
+4. **Build.** Node runs only in CI and a Docker build stage; the runtime image is Python only. WhiteNoise serves the hashed files; #259 sets their long cache headers (today's static storage has no manifest). There is one build per language, English as before and each other one in a folder of its own; a person loads and stores only theirs, and the bundle-size budget holds for each (solorisx/slopelog-planning#608).
 5. **Checks.** All report on every PR and every push to `main`. The owner makes them required on `main` and `production` (ADR-0005, ADR-0006).
 
 | Check | Added by | Required from |

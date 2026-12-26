@@ -10,9 +10,12 @@ from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test import Client, TestCase, override_settings
 
 from core import client_shell
+from core.models import UserProfile
+from core.shell_texts import SHELL_TEXTS
 
 URL = "/app/sw.js"
 SHELL = '<!doctype html><html lang="en"><script type="module" src="/static/app/assets/index-a1.js"></script></html>'
+GERMAN = SHELL.replace('lang="en"', 'lang="de"').replace("assets/index-a1", "assets/de/index-e5")
 
 
 def value(body, name):
@@ -41,8 +44,8 @@ class ClientWorkerTests(TestCase):
             patch.start()
             self.addCleanup(patch.stop)
 
-    def body(self):
-        response = self.client.get(URL)
+    def body(self, url=URL):
+        response = self.client.get(url)
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response["Content-Type"], "application/javascript")
         self.assertEqual(response["Cache-Control"], "no-cache")
@@ -100,8 +103,8 @@ class ClientWorkerTests(TestCase):
         self.assertEqual(self.client.post(URL).status_code, 405)
         self.assertEqual(self.client.head(URL).status_code, 200)
 
-    def assert_off(self):
-        body = self.body()
+    def assert_off(self, url=URL):
+        body = self.body(url)
         self.assertIn("self.registration.unregister()", body)
         self.assertNotIn("fetch", body)
         self.assertNotIn("SHELL", body)
@@ -110,6 +113,75 @@ class ClientWorkerTests(TestCase):
         for spelling in ("off", "OFF", " off "):
             with self.subTest(spelling=spelling), mock.patch.dict(os.environ, {"NEW_CLIENT_WORKER": spelling}):
                 self.assert_off()
+
+    def test_switched_off_in_every_language(self):
+        self.add_german()
+        with mock.patch.dict(os.environ, {"NEW_CLIENT_WORKER": "off"}):
+            for language in ("de", "fr", "xx"):
+                with self.subTest(language):
+                    self.assert_off(f"{URL}?lang={language}")
+
+    def add_german(self):
+        (self.index.parent / "de.html").write_text(GERMAN)
+        (self.index.parent / "assets" / "de").mkdir()
+        for name in ("index-e5.js", "index-e5.js.gz", "map-b2.css"):
+            (self.index.parent / "assets" / "de" / name).write_text("x")
+
+    def test_english_is_the_same_with_and_without_another_build(self):
+        before = self.body()
+        self.add_german()
+        self.assertEqual(self.body(), before)
+
+    def test_a_language_gets_its_page_its_files_and_its_sentences(self):
+        self.add_german()
+        # Not live: staff have it all the same, and the worker knows no user
+        with mock.patch.dict(os.environ, {"APP_LANGUAGES": ""}):
+            body = self.body(f"{URL}?lang=de")
+        self.assertEqual(value(body, "SHELL"), GERMAN)
+        self.assertEqual(
+            value(body, "ASSETS"),
+            [
+                "/static/app/assets/de/index-e5.js",
+                "/static/app/assets/de/map-b2.css",
+                "/static/brand/mark-dark.svg",
+                "/static/brand/mark.svg",
+            ],
+        )
+        self.assertEqual((value(body, "LANGUAGE"), value(body, "TEXTS")), ("de", SHELL_TEXTS["de"]))
+        self.assertNotEqual(value(body, "CACHE"), value(self.body(), "CACHE"))
+
+    def test_without_a_build_in_that_language_it_is_the_english_one(self):
+        self.add_german()
+        (self.index.parent / "secret.html").write_text("not a language")
+        english = self.body()
+        for language in ("en", "fr", "", "xx", "DE", "secret", "../app/de", "de/", "index"):
+            with self.subTest(language):
+                self.assertEqual(self.client.get(URL, {"lang": language}).content.decode(), english)
+
+    def test_the_answer_names_the_language_of_the_worker(self):
+        self.add_german()
+        for address, header, expected in (
+            (f"{URL}?lang=de", "en", "de"),
+            (URL, "de", "en"),
+            (f"{URL}?lang=fr", "fr", "en"),
+        ):
+            with self.subTest(address):
+                self.assertEqual(self.client.get(address, HTTP_ACCEPT_LANGUAGE=header)["Content-Language"], expected)
+        with mock.patch.dict(os.environ, {"NEW_CLIENT_WORKER": "off"}):
+            self.assertEqual(self.client.get(f"{URL}?lang=de", HTTP_ACCEPT_LANGUAGE="de")["Content-Language"], "en")
+
+    def test_a_language_reads_no_user_either(self):
+        self.add_german()
+        url = f"{URL}?lang=de"
+        user = User.objects.create_user("visitorqzx", password="pw-not-a-secret")
+        UserProfile.objects.create(user=user, language="fr", dark_mode=True)
+        signed_out = self.body(url)
+        with override_settings(NEW_CLIENT_USER_IDS=frozenset([user.pk])):
+            self.client.force_login(user)
+            with self.assertNumQueries(0):
+                response = self.client.get(url)
+        self.assertNotIn("Cookie", response.get("Vary", ""))
+        self.assertEqual(response.content.decode(), signed_out)
 
     def test_switched_off_with_the_client(self):
         with override_settings(NEW_CLIENT_ENABLED=False):

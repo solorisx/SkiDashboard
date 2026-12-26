@@ -1,4 +1,4 @@
-"""Builds the "Download my data" ZIP.
+"""Builds the "Download my data" ZIPs.
 
 ``entries`` yields its files one after the other, so that never more than one chunk of days is in memory.
 
@@ -9,9 +9,11 @@ filtered by the owner, and the number of queries does not grow with the number o
 
 import json
 import re
+import unicodedata
 import zipfile
+from contextlib import closing
 from datetime import timezone as dt_timezone
-from time import monotonic
+from tempfile import TemporaryFile
 from xml.sax.saxutils import escape
 
 from allauth.account.models import EmailAddress
@@ -37,13 +39,18 @@ from cost.models import SeasonPass, TicketPrice
 from .models import UserProfile
 
 FORMAT = 2
-# Builds stop after this long. Gunicorn's 30 s worker timeout covers building and sending, so the size cap below
-# limits the send time: a worker killed mid-send leaves a truncated ZIP and no refund.
-EXPORT_SECONDS = 20
+# One ZIP. Gunicorn stops a web worker after 30 s, also while it sends, so this limits the time it takes to send one
 MAX_ZIP_BYTES = 10 * 1024 * 1024
+# All parts of a prepared download together
+MAX_DOWNLOAD_BYTES = 100 * 1024 * 1024
+# Uploaded files above this, as stored, aren't offered: README and page name the contact address. An uploaded file is
+# never split, so with a higher value a larger one becomes a ZIP of its own
+MAX_UPLOAD_MB = 10
+MAX_UPLOAD_BYTES = MAX_UPLOAD_MB * 1024 * 1024
+CONTACT = "contact@slopelog.com"
 CHUNK_SIZE = 100
 
-README = """Your Slopelog data
+README = f"""Your Slopelog data
 ==================
 
 slopelog.json  Your account with all email addresses, settings, Strava profile, trips, season passes, ticket prices,
@@ -51,14 +58,17 @@ slopelog.json  Your account with all email addresses, settings, Strava profile, 
 days/          One JSON file per ski day with laps and lift and piste rides, named after its id.
 tracks/        One GPX 1.1 file per day with a GPS track, named after the same id, with the recording device where
                it is known. The tracks hold positions only.
+uploads/       The original files you uploaded, compressed with gzip, named after their id in slopelog.json.
 
 Not in this download:
-- The original files you uploaded.
-- Some recording details, such as the time and height of each point of a track and the heart rate of each lap.
+- Uploaded files above {MAX_UPLOAD_MB} MB (compressed). Write to {CONTACT} for them.
+- Some recording details, such as the time and height of each point of a track.
   Days from Strava: Slopelog doesn't store the time and height of each point. Strava's own account export has them.
-  Days from a file: both are in the file you uploaded.
+  Days from a file: both are in the file you uploaded, in uploads/.
 - Your password and the keys of the Strava connection.
 
+The download has several parts, and your uploaded files have parts of their own. Each file is in one of them: unpack
+all parts into the same folder.
 Times are UTC (ISO 8601). Durations are in seconds, distances and altitudes in metres. Speeds are as recorded.
 """
 
@@ -70,7 +80,7 @@ XML_INVALID = re.compile("[^\t\n\r\x20-\ud7ff\ue000-\ufffd\U00010000-\U0010ffff]
 
 
 class ExportTooLarge(Exception):
-    """The export does not fit into one request (time or size)."""
+    """The download goes beyond a size limit."""
 
 
 def _time(value):
@@ -115,6 +125,9 @@ def _lap(lap):
         **_summary(lap),
         "min_altitude": lap.min_altitude,
         "max_altitude": lap.max_altitude,
+        "avg_heart_rate": lap.avg_heart_rate,
+        "max_heart_rate": lap.max_heart_rate,
+        "total_calories": lap.total_calories,
         "lift_rides": [{**_ride(ride, ride.aerialway), "uphill": ride.uphill} for ride in lap.liftride_set.all()],
         "piste_rides": [_ride(ride, ride.piste) for ride in lap.pisteride_set.all()],
     }
@@ -134,11 +147,22 @@ def _activity(activity):
         "max_heart_rate": activity.max_heart_rate,
         "total_calories": activity.total_calories,
         "device_name": activity.device_name,
+        "sport_profile_name": activity.sport_profile_name,
+        "manually_modified": activity.manually_modified,
         "ski_area": _named(activity.ski_area),
         "trip_id": activity.trip_id,
         "cost": _money(activity.cost),
         "value": _money(activity.value),
-        "sources": [{"provider": s.provider, "external_id": s.external_id} for s in activity.sources.all()],
+        "sources": [
+            {
+                "provider": s.provider,
+                "external_id": s.external_id,
+                "canonical": s.canonical,
+                "imported_on": _time(s.imported_on),
+                "last_synced_on": _time(s.last_synced_on),
+            }
+            for s in activity.sources.all()
+        ],
         "badges": [
             {"natural_key": b.badge.natural_key, "name": b.badge.name, "achieved_on": _time(b.achieved_on)}
             for b in activity.badges.all()
@@ -211,6 +235,10 @@ def _profile(user):
         "is_premium": profile.is_premium,
         "premium_plan": profile.premium_plan,
         "premium_expires_at": _time(profile.premium_expires_at),
+        "premium_granted_at": _time(profile.premium_granted_at),
+        "premium_payment_source": profile.premium_payment_source,
+        "last_strava_sync": _time(profile.last_strava_sync),
+        "beta_tester": profile.beta_tester,
     }
 
 
@@ -242,6 +270,7 @@ def _account(user):
             for address in EmailAddress.objects.filter(user=user).order_by("pk")
         ],
         "date_joined": _time(user.date_joined),
+        "last_login": _time(user.last_login),
     }
 
 
@@ -250,6 +279,8 @@ def _strava(user):
     return {
         "connected": account is not None,
         "athlete_id": account.uid if account else None,
+        "date_joined": _time(account.date_joined) if account else None,
+        "last_login": _time(account.last_login) if account else None,
         "profile": _without_secrets(account.extra_data) if account else {},
     }
 
@@ -295,9 +326,11 @@ def _general(user):
         ],
         "uploads": [
             {
+                "id": u.pk,
                 "original_name": u.original_name,
                 "size_bytes": u.size_bytes,
                 "status": u.status,
+                "error": u.error,
                 "created_on": _time(u.created_on),
                 "processed_on": _time(u.processed_on),
                 "activity_id": u.source.activity_id if u.source else None,
@@ -325,19 +358,46 @@ def entries(user):
             yield f"tracks/{activity.pk}.gpx", _gpx(activity)
 
 
-def build_export(user, fileobj, deadline):
-    """Write the user's ZIP to ``fileobj``. ``deadline`` is a ``time.monotonic()`` value.
+def upload_name(upload_id, original_name):
+    """The name of an uploaded file in the download: safe on every system, with the ending of what was uploaded."""
+    name = unicodedata.normalize("NFC", original_name)
+    stem, ending = re.fullmatch(r"(.*?)(\.gpx|\.fit)?(?:\.gz)?", name, re.IGNORECASE | re.DOTALL).groups()
+    # At most 50 characters: some systems allow 255 bytes for a name
+    stem = re.sub(r"[^\w ()+-]", "_", stem)[:50].strip()
+    return f"uploads/{upload_id}-{stem}{(ending or '.gpx').lower()}.gz"
 
-    Raises ExportTooLarge once the deadline has passed or the ZIP outgrows MAX_ZIP_BYTES.
+
+def _most_bytes(name, data):
+    """The most that ``data`` can take up in a ZIP, with both of its headers.
+
+    Text that doesn't compress grows a little: the same bound as zlib's ``compressBound``.
     """
+    return len(data) + (len(data) >> 12) + (len(data) >> 14) + (len(data) >> 25) + 13 + 30 + 46 + 2 * len(name)
 
-    def check():
-        if monotonic() > deadline or fileobj.tell() > MAX_ZIP_BYTES:
+
+def build_parts(user, files):
+    """Write the user's download as ZIPs of at most MAX_ZIP_BYTES each. README and slopelog.json come first.
+
+    Appends one unnamed temporary file per part to ``files``, which the caller closes, also after an error. Raises
+    ExportTooLarge if the parts outgrow MAX_DOWNLOAD_BYTES, or a single file MAX_ZIP_BYTES.
+    """
+    remaining = entries(user)
+    entry = next(remaining, None)
+    finished = 0
+    while entry is not None:
+        part = TemporaryFile()
+        files.append(part)
+        index = 22  # the central directory, written at the end
+        with closing(zipfile.ZipFile(part, "w", compression=zipfile.ZIP_DEFLATED)) as archive:
+            while entry is not None:
+                name, data = entry[0], entry[1].encode()
+                if index > 22 and part.tell() + index + _most_bytes(name, data) > MAX_ZIP_BYTES:
+                    break
+                archive.writestr(name, data)
+                index += 46 + len(name)
+                if finished + part.tell() + index > MAX_DOWNLOAD_BYTES:
+                    raise ExportTooLarge
+                entry = next(remaining, None)
+        if part.tell() > MAX_ZIP_BYTES:
             raise ExportTooLarge
-
-    with zipfile.ZipFile(fileobj, "w", compression=zipfile.ZIP_DEFLATED) as archive:
-        for name, text in entries(user):
-            check()
-            archive.writestr(name, text)
-    # Again after the last entry and the central directory are written
-    check()
+        finished += part.tell()

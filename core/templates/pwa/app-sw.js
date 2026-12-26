@@ -1,10 +1,12 @@
 // The worker of the new client, served at /app/sw.js with scope /app/. It stores program files only: never an answer
-// of /api/, never a page with user data, never a map tile. core/client_shell.py fills in the four values.
+// of /api/, never a page with user data, never a map tile. core/client_shell.py fills in the values.
 // It also takes the files another app shares: they wait in a cache of their own for a tap (web/src/import/shared.ts).
 const CACHE = {{ cache }}; // one per build
 const SHELL = {{ shell }}; // the page as the build wrote it, the same for everyone
 const ASSETS = {{ assets }};
 const POLICY = {{ policy }}; // as the server's page: {} when switched off
+const LANGUAGE = {{ language }}; // of this build: another one has an address of its own (`?lang`)
+const TEXTS = {{ texts }};
 
 // What the server sends with the page, for the built-in one
 const HEADERS = {
@@ -16,15 +18,15 @@ const HEADERS = {
   ...POLICY,
 };
 // Marked, so that the client gives it the stored theme: the server's page comes with its own
-const PAGE = SHELL.replace('<html lang="en">', '<html lang="en" data-stored>');
+const PAGE = SHELL.replace(`<html lang="${LANGUAGE}">`, `<html lang="${LANGUAGE}" data-stored>`);
 const ENTRY = /<script[^>]* src="([^"]+)"/.exec(SHELL)?.[1];
 // Shown when there is neither the stored page nor an answer: never an empty window
-const NOTE = `<!doctype html><html lang="en"><meta charset="utf-8"><title>Slopelog</title>
+const NOTE = `<!doctype html><html lang="${LANGUAGE}"><meta charset="utf-8"><title>Slopelog</title>
 <meta name="viewport" content="width=device-width, initial-scale=1"><meta name="color-scheme" content="light dark">
 <body style="font: 1.125rem/1.5 system-ui, sans-serif; margin: 2rem 1rem; text-align: center">
-<p>Slopelog couldn't load. Check your connection.</p>
-<p><a href="" style="display: inline-block; padding: 0.75rem 1.5rem; color: inherit">Try again</a></p>
-<p><a href="/old-app/" style="display: inline-block; padding: 0.75rem 1.5rem; color: inherit">Open the old app</a></p>`;
+<p>${TEXTS.failed}</p>
+<p><a href="" style="display: inline-block; padding: 0.75rem 1.5rem; color: inherit">${TEXTS.again}</a></p>
+<p><a href="/old-app/" style="display: inline-block; padding: 0.75rem 1.5rem; color: inherit">${TEXTS.old_app}</a></p>`;
 
 const match = (path) => caches.match(path, { cacheName: CACHE, ignoreVary: true });
 

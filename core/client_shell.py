@@ -15,21 +15,24 @@ from django.views.decorators.csrf import csrf_exempt
 from django.views.decorators.http import require_http_methods
 
 from .csp import policy_header
+from .languages import KNOWN, language_of
 from .moved import uses_new, way_back
 from .new_client import client_enabled_for, worker_enabled
+from .shell_texts import SHELL_TEXTS
 
 logger = logging.getLogger(__name__)
 
 INDEX = Path(settings.BASE_DIR) / "static" / "app" / "index.html"  # written by the client build, not committed
-HTML_TAG = '<html lang="en">'
+# As the build of each language writes it: English is index.html, the others <language>.html beside it
+HTML_TAG = {language: f'<html lang="{language}">' for language in KNOWN}
 MARKS = Path(settings.BASE_DIR) / "static" / "brand"  # served from /static/brand/, outside the client build
 PAGE_COLOURS = {False: "#f8fafc", True: "#0f172a"}  # --sl-bg-page of static/css/design-tokens.css, by dark mode
 MANIFEST_URL = "/app/manifest.webmanifest"
 ROOT = '<div id="root"></div>'
 # What is read of a client that doesn't start, or not yet: JavaScript off, a file blocked, a browser too old. CSS alone shows it,
 # after 8 s, and until then it is hidden from screen readers too. The first render replaces it.
-BOOT_NOTE = (
-    "<style>.boot-note{visibility:hidden;animation:boot-note 0s 8s forwards;max-width:24rem;margin:0 auto;"
+BOOT_NOTE = {
+    language: "<style>.boot-note{visibility:hidden;animation:boot-note 0s 8s forwards;max-width:24rem;margin:0 auto;"
     "padding:3rem 1rem;text-align:center;font:1.125rem/1.5 system-ui,sans-serif;overflow-wrap:anywhere}"
     "@keyframes boot-note{to{visibility:visible}}"
     ".boot-note img{display:block;margin:0 auto}.boot-note p{margin:1.5rem 0}"
@@ -38,25 +41,34 @@ BOOT_NOTE = (
     "border:1px solid;border-radius:.5rem;color:inherit;font-weight:700}</style>"
     '<div class="boot-note"><img class="on-light" src="/static/brand/mark.svg" alt="" width="48" height="48">'
     '<img class="on-dark" src="/static/brand/mark-dark.svg" alt="" width="48" height="48">'
-    "<p>Slopelog is taking longer than usual to start. If nothing happens, this browser may be too old: "
-    "Slopelog needs JavaScript and a recent version.</p>"
-    '<p><a href="/old-app/">Open the old app</a></p></div>'
-)
+    f"<p>{texts['slow']}</p>"
+    f'<p><a href="/old-app/">{texts["old_app"]}</a></p></div>'
+    for language, texts in SHELL_TEXTS.items()
+}
 
 
-def _page(dark=False):
-    """The built page with what Django adds to it: the manifest, theme colour, dark mode and the note for a failed start."""
-    html = INDEX.read_text(encoding="utf-8")
+def _index(language):
+    return INDEX if language == "en" else INDEX.with_name(f"{language}.html")
+
+
+def _built(language):
+    """``language`` if there is a build in it, else English. Not whether it is live: staff have it before."""
+    return language if language in KNOWN and _index(language).is_file() else "en"
+
+
+def _page(language, dark=False):
+    """A built page and what Django adds: the manifest, theme colour, dark mode and the note for a failed start."""
+    html = _index(language).read_text(encoding="utf-8")
     head = f'<link rel="manifest" href="{MANIFEST_URL}" /><meta name="theme-color" content="{PAGE_COLOURS[dark]}" />'
     html = html.replace("</head>", f"{head}</head>", 1)
-    html = html.replace(ROOT, f'<div id="root">{BOOT_NOTE}</div>', 1)
+    html = html.replace(ROOT, f'<div id="root">{BOOT_NOTE[language]}</div>', 1)
     if dark:
-        html = html.replace(HTML_TAG, '<html lang="en" class="dark">', 1)
+        html = html.replace(HTML_TAG[language], f'<html lang="{language}" class="dark">', 1)
     return html
 
 
 def client_shell(request):
-    """The built page with the user's theme set, so dark mode doesn't flash.
+    """The built page in the user's language, with the user's theme set, so dark mode doesn't flash.
 
     Who doesn't get the client is led back to the old page (core/moved.py), signed out by way of sign-in.
     """
@@ -72,8 +84,12 @@ def client_shell(request):
     if not reading:
         return HttpResponseNotAllowed(["GET", "HEAD"])
     profile = getattr(request.user, "userprofile", None)
+    wanted = language_of(request.user)
+    language = _built(wanted)
+    if language != wanted:
+        logger.error("The client has no build in %s", wanted)
     try:
-        html = _page(dark=bool(profile and profile.dark_mode))
+        html = _page(language, dark=bool(profile and profile.dark_mode))
     except FileNotFoundError:
         logger.error("The client has not been built (see docs/dev-guide.md)")
         return HttpResponse("The app is not built.", status=503, content_type="text/plain")
@@ -81,6 +97,7 @@ def client_shell(request):
     list(get_messages(request))
     response = HttpResponse(html, headers=policy_header())
     response["Cache-Control"] = "private, no-cache"
+    response["Content-Language"] = language  # before LocaleMiddleware, which only fills in a missing one
     return response
 
 
@@ -98,20 +115,29 @@ def client_share(request):
     return response
 
 
-def _worker_values(policy):
-    """What app-sw.js needs: the built page, the addresses it stores, a name for the two and the page's policy."""
-    shell = _page()
+def _worker_values(language, policy):
+    """What app-sw.js needs: the built page, the addresses it stores, a name for the two, the page's policy and texts."""
+    shell = _page(language)
     built = INDEX.parent / "assets"
-    # .gz and .br are the same files again, compressed for the server to pick
-    assets = [p for p in sorted(built.rglob("*")) if p.is_file() and p.suffix not in (".gz", ".br")]
+    if language != "en":
+        built /= language
+    # The folders in it are the other languages'. .gz and .br are the same files again, compressed for the server to pick
+    assets = [p for p in sorted(built.glob("*")) if p.is_file() and p.suffix not in (".gz", ".br")]
     marks = sorted(MARKS.glob("mark*.svg"))
-    addresses = [f"{settings.STATIC_URL}app/assets/{p.relative_to(built).as_posix()}" for p in assets]
+    addresses = [f"{settings.STATIC_URL}app/{p.relative_to(INDEX.parent).as_posix()}" for p in assets]
     addresses += [f"{settings.STATIC_URL}brand/{p.name}" for p in marks]
     # The built files carry a hash in their names; the marks don't, so their content counts
     digest = hashlib.sha256(json.dumps([shell, addresses]).encode())
     for mark in marks:
         digest.update(mark.read_bytes())
-    values = {"cache": f"slopelog-app-{digest.hexdigest()[:16]}", "shell": shell, "assets": addresses, "policy": policy}
+    values = {
+        "cache": f"slopelog-app-{digest.hexdigest()[:16]}",
+        "shell": shell,
+        "assets": addresses,
+        "policy": policy,
+        "language": language,
+        "texts": SHELL_TEXTS[language],
+    }
     return {name: mark_safe(json.dumps(value)) for name, value in values.items()}  # a script, not HTML
 
 
@@ -125,14 +151,17 @@ def client_manifest(request):
 
 @require_http_methods(["GET", "HEAD"])
 def client_worker(request):
-    """The client's service worker, scope /app/. The same for everyone, signed in or not.
+    """The client's service worker, scope /app/. The same for everyone, signed in or not: the address names the language.
 
     Switched off, it is the worker that removes itself: never a 404, which would leave the old one on the devices.
     """
     policy = policy_header()
+    # The one that removes itself has no sentences of its own
+    language = "en"
     if worker_enabled():
+        language = _built(request.GET.get("lang", "en"))
         try:
-            body = render_to_string("pwa/app-sw.js", _worker_values(policy))
+            body = render_to_string("pwa/app-sw.js", _worker_values(language, policy))
         except FileNotFoundError:
             logger.error("The client has not been built (see docs/dev-guide.md)")
             return HttpResponse("The app is not built.", status=503, content_type="text/plain")
@@ -140,4 +169,5 @@ def client_worker(request):
         body = render_to_string("pwa/app-sw-off.js")
     response = HttpResponse(body, content_type="application/javascript", headers=policy)
     response["Cache-Control"] = "no-cache"
+    response["Content-Language"] = language
     return response

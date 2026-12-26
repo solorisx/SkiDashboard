@@ -44,6 +44,7 @@ STAYS = {
     "activity_detail_strava",
     # Downloads
     *("generate_share_image generate_season_share_image".split()),
+    *("data_export_delete data_export_part data_export_files".split()),
     # Data and actions of pages that are open already
     *("upload_known upload_file upload_status upload_cancel upload_remove sync_strava sync_status".split()),
     *("restore_deleted_activity reprocess_activity skiarea-autocomplete skiarea-autocomplete2".split()),

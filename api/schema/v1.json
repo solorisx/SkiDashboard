@@ -458,7 +458,7 @@
         "properties": {
           "asset": {
             "maxLength": 100,
-            "pattern": "^[A-Za-z0-9_.-]+\\.m?js$",
+            "pattern": "^(?:(?:de|fr)/)?[A-Za-z0-9_.-]+\\.m?js$",
             "title": "Asset",
             "type": "string"
           },
@@ -4654,6 +4654,10 @@
             "title": "Excluded Lift Types",
             "type": "array"
           },
+          "language": {
+            "title": "Language",
+            "type": "string"
+          },
           "newsletter": {
             "title": "Newsletter",
             "type": "boolean"
@@ -4692,6 +4696,27 @@
               "type": "string"
             },
             "title": "Excluded Lift Types",
+            "type": "array"
+          },
+          "language": {
+            "enum": [
+              "en",
+              "de",
+              "fr"
+            ],
+            "title": "Language",
+            "type": "string"
+          },
+          "languages": {
+            "items": {
+              "enum": [
+                "en",
+                "de",
+                "fr"
+              ],
+              "type": "string"
+            },
+            "title": "Languages",
             "type": "array"
           },
           "lift_types": {
@@ -4733,6 +4758,8 @@
           }
         },
         "required": [
+          "language",
+          "languages",
           "time_zone",
           "time_zones",
           "season_start",

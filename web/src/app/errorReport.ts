@@ -23,6 +23,8 @@ const UNREACHABLE =
   /^(failed to fetch|networkerror when|load failed|cancelled$|the network connection was lost|the internet connection appears|error loading dynamically imported module|importing a module script failed|unable to preload css)/i;
 // A frame of a stack: "    at name (url:line:column)" in Chrome, "name@url:line:column" in Firefox and Safari
 const FRAME = /^(?:\s+at (?:async )?(?:.*\()?|[^@\n]*@)(\S+):(\d+):(\d+)\)?$/;
+/** A script below the asset folder, or below that of a language in it: the names the API takes (api/client_errors.py). */
+const ASSET = /^(?:(?:de|fr)\/)?[A-Za-z0-9_.-]+\.m?js$/;
 const PER_PAGE = 2;
 // The paths of routes.tsx that the API knows; a new route goes into api/client_errors.py too
 const PATTERNS: Record<string, Report["route"]> = {
@@ -57,13 +59,19 @@ const PATTERNS: Record<string, Report["route"]> = {
 const sent = new Set<string>();
 let policySent = false;
 
-/** The first frame in a built asset of this site; none for errors of extensions and other hosts. */
-function position(stack: string): Pick<Report, "asset" | "line" | "column"> | undefined {
+/** The name of a built script of this site; none for extensions and other hosts. */
+function assetOf(url: string | undefined): string | undefined {
   const assets = `${window.location.origin}/static/app/assets/`;
+  const name = url?.startsWith(assets) ? url.slice(assets.length) : "";
+  return ASSET.test(name) ? name : undefined;
+}
+
+/** The first frame in a built script. */
+function position(stack: string): Pick<Report, "asset" | "line" | "column"> | undefined {
   for (const text of stack.split("\n")) {
     const [, url, line, column] = FRAME.exec(text) ?? [];
-    if (!url?.startsWith(assets)) continue;
-    return { asset: url.slice(assets.length), line: Number(line), column: Number(column) };
+    const asset = assetOf(url);
+    if (asset) return { asset, line: Number(line), column: Number(column) };
   }
   return undefined;
 }
@@ -107,10 +115,8 @@ function send(report: Report): void {
  */
 function reportViolation({ sourceFile, lineNumber, columnNumber }: SecurityPolicyViolationEvent): void {
   try {
-    const assets = `${window.location.origin}/static/app/assets/`;
-    if (policySent || !sourceFile?.startsWith(assets)) return;
-    const asset = sourceFile.slice(assets.length);
-    if (!/^[\w.-]+\.m?js$/.test(asset)) return;
+    const asset = assetOf(sourceFile);
+    if (policySent || !asset) return;
     policySent = true;
     // The API takes no 0
     send({ name: "Other", route: route(), asset, line: lineNumber || 1, column: columnNumber || 1 });
