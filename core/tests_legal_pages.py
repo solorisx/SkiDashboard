@@ -44,9 +44,9 @@ class SourceTests(SimpleTestCase):
             english = hashlib.sha256(source(page).encode()).hexdigest()
             for language in TRANSLATIONS:
                 with self.subTest(page, language=language):
-                    self.assertIn(
-                        f"{{# English text: {english} #}}",
-                        source(page, language),
+                    self.assertEqual(
+                        re.search(r"{# English text: (\w+) #}", source(page, language))[1],
+                        english,
                         f"base/{page}.html is not the text that base/{page}_{language}.html translates. Change the "
                         f"translation too, also its date, and then its line to: {{# English text: {english} #}}",
                     )
