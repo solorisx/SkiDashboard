@@ -447,6 +447,16 @@ test("a saved language: written once by a double tap, and only then the page loa
   expect(counted()).toEqual({ me: false, others: ["days", "rides", "areas", "passes"] });
 });
 
+test("a reload that didn't come, as the user stayed, doesn't stop the next one", async () => {
+  await show(merged, SEVERAL);
+  const reload = reloads();
+  speak("de");
+  await vi.waitFor(() => expect(reload).toHaveBeenCalledOnce());
+  speak("fr");
+  await vi.waitFor(() => expect(reload).toHaveBeenCalledTimes(2));
+  expect(sent).toEqual([{ language: "de" }, { language: "fr" }]);
+});
+
 test("a stored language is followed by the reload also with the screen left", async () => {
   const write = held(() => merged({ language: "de" }));
   await show(write.answer, SEVERAL);
