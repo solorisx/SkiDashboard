@@ -419,8 +419,7 @@ describe("an account without a time zone", () => {
     fireEvent.change(month, { target: { value: "9" } });
     await vi.waitFor(() => expect(sent).toHaveLength(1));
     give();
-    const zone = () => screen.getByLabelText(settingsText("settings.zone")) as HTMLSelectElement;
-    await vi.waitFor(() => expect(zone().value).toBe("Europe/Zurich"));
+    await vi.waitFor(() => expect(screen.getByLabelText(settingsText("settings.zone"))).toHaveProperty("value", "Europe/Zurich"));
     expect(screen.getByLabelText(settingsText("settings.month"))).toBe(month);
     expect(month.value).toBe("9");
   });
