@@ -10,7 +10,7 @@
     "dev": "npm run generate && vite --config vite.config.ts",
     "build": "npm run generate && node scripts/build.mjs",
     "check": "npm run generate && tsc --noEmit -p tsconfig.json && oxlint -c .oxlintrc.json --disable-nested-config --no-ignore=vcs,cli --deny-warnings src scripts e2e vite.config.ts playwright.config.ts && node scripts/check-source.mjs && vitest run --config vite.config.ts && node scripts/build.mjs && node scripts/check-bundle.mjs",
-    "e2e": "npm run build && playwright test --config playwright.config.ts"
+    "e2e": "npm run build && playwright test --config playwright.config.ts --workers=1"
   },
   "dependencies": {
     "@tanstack/react-query": "5.108.9",

@@ -19,7 +19,7 @@ export const app: Texts<typeof english> = {
   "nav.title": "Principale",
   "nav.days": "Jours",
   "nav.season": "Saison",
-  "nav.areas": "Stations",
+  "nav.areas": "Domaines",
   "nav.next": "Où aller",
   "nav.passes": "Abos",
   "nav.more": "Plus",

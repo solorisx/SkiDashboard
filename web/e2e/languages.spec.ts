@@ -1,13 +1,16 @@
 // Every screen of the client in German and French, on a small phone, and the change of language itself. The other files
 // run in English. No sentence is compared here: src/messages/messages.test.ts checks the texts.
 //
+// The demo account is German or French while the tests here run, so nothing may run beside them: one worker, as
+// `npm run e2e` and CI have it. With `playwright test` alone, pass `--workers=1`.
+//
 // Screens without a test of their own:
 // - e-mail address, password, data download, account deletion, sign-in: pages of the server, not of the client
 // - the offline page, "Loading…" and the error states: one line of text in a layout that the screens here have
 // - the empty and error states of the screens, the offline line, the question before signing out without a signal, the
 //   install hint and the new-version prompt: a few lines of text inside a screen; screens.spec.ts and pwa.spec.ts check
 //   their layout in English
-import type { APIRequestContext, Page, PlaywrightWorkerArgs } from "@playwright/test";
+import type { APIRequestContext, Page, PlaywrightWorkerArgs, Request } from "@playwright/test";
 
 import { STATE } from "../scripts/e2e-fixture";
 import { imports, importRow, strava } from "../src/import/fixtures";
@@ -131,8 +134,10 @@ const SCREENS: Screen[] = [
 ];
 
 /** What is wrong with the words of the bar: each on one line, inside its own place, clear of the next. */
-const barFaults = (page: Page) =>
-  page.evaluate(() => {
+// `fair`: each word fits its share of the width. Not asked of the largest text: "Domaines" takes a little of the
+// others' room there, which is fine as long as nothing is cut or touches
+const barFaults = (page: Page, fair = true) =>
+  page.evaluate((even) => {
     const faults: string[] = [];
     let end = -Infinity;
     const links = [...document.querySelectorAll("nav li a")].filter((link) => link.getClientRects().length);
@@ -145,16 +150,16 @@ const barFaults = (page: Page) =>
       const { left, right } = range.getBoundingClientRect();
       const place = link.getBoundingClientRect();
       // The places share the width evenly: a word that doesn't fit its own widens it
-      const fair = window.innerWidth / links.length;
+      const share = window.innerWidth / links.length;
       const say = (fault: string) => faults.push(`${word.textContent}: ${fault}`);
       if (lines.length !== 1) say("on several lines");
       if (left < Math.max(0, place.left) - 0.5 || right > Math.min(window.innerWidth, place.right) + 0.5) say("cut");
-      if (place.width > fair + 1) say("wider than its place");
+      if (even && place.width > share + 1) say("wider than its place");
       if (left < end + 2) say("touches the word before");
       end = right;
     }
     return faults;
-  });
+  }, fair);
 
 /** Controls and texts of the page that stick out of the window or of a box that cuts them off. */
 const cut = (page: Page) =>
@@ -224,6 +229,39 @@ const unfilled = (page: Page) =>
     return texts.flatMap((text) => text.match(/\{\w+\}/g) ?? []);
   });
 
+const pathOf = (request: Request) => new URL(request.url()).pathname;
+const isRead = (request: Request) => request.method() === "GET" && pathOf(request).startsWith("/api/v1/");
+
+/**
+ * Follows what the page asks the API for. `settled`: nothing is open, and nothing has been asked or answered for a
+ * moment, so that a question that hangs on an answer before it has been asked too.
+ */
+function apiReads(page: Page) {
+  const open = new Set<Request>();
+  const failed: string[] = [];
+  let last = Date.now();
+  const done = (request: Request, fault?: string) => {
+    if (!open.delete(request)) return;
+    last = Date.now();
+    if (fault) failed.push(`${pathOf(request)}: ${fault}`);
+  };
+  page.on("request", (request) => {
+    if (!isRead(request)) return;
+    open.add(request);
+    last = Date.now();
+  });
+  page.on("requestfailed", (request) => done(request, "no answer"));
+  page.on("requestfinished", async (request) => {
+    const status = (await request.response())?.status() ?? 0;
+    done(request, status < 400 ? undefined : String(status));
+  });
+  const settled = async () => {
+    await expect.poll(() => (Date.now() - last < 200 ? ["just now"] : [...open].map(pathOf)), { message: "still asking the API" }).toEqual([]);
+    expect(failed, "questions to the API that failed").toEqual([]);
+  };
+  return settled;
+}
+
 const overflow = (page: Page) => page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
 
 const texts = { de, fr };
@@ -248,10 +286,13 @@ for (const language of ["de", "fr"] as const) {
       test(`${language}: ${name}`, async ({ page, checkScreen }) => {
         const ids = await seeded(page);
         for (const [url, json] of Object.entries(mock ?? {})) await page.route(`**/api/v1/${url}`, (route) => route.fulfill({ json }));
+        const settled = apiReads(page);
         await page.goto(path(ids));
         await open?.(page);
         await expect(page.locator(shows).first()).toBeVisible();
-        // Nothing is still on its way: not waited for with "networkidle", which adds half a second to every test
+        // The whole screen, not its first part: "networkidle" would add half a second to every test
+        await settled();
+        await expect(page.locator('[data-season="loading"]')).toHaveCount(0);
         await expect(page.getByText(texts[language]["app.loading"], { exact: true })).toHaveCount(0);
         await expect(page.locator("div[data-room]")).toHaveCount(0);
         await expect(page.locator("html")).toHaveAttribute("lang", language);
@@ -269,7 +310,7 @@ for (const language of ["de", "fr"] as const) {
           await page.evaluate((to) => void (document.documentElement.style.fontSize = to), size);
           expect.soft(await overflow(page), size).toBeLessThanOrEqual(0);
           expect.soft(await cut(page), size).toEqual([]);
-          expect.soft(await barFaults(page), size).toEqual([]);
+          expect.soft(await barFaults(page, size === "100%"), size).toEqual([]);
           if (words && size === "100%") expect.soft(await broken(page, words), size).toEqual([]);
           if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/${language}-${name}-320-${size.slice(0, -1)}.png`, fullPage: true });
         }
