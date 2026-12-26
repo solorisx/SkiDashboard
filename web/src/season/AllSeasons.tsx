@@ -79,7 +79,7 @@ function Seasons({ seasons }: { seasons: Season[] }) {
   return (
     <div
       {...(wide && { role: "region", "aria-label": t("recap.months"), tabIndex: 0 })}
-      className={`@container mt-5 overflow-x-auto rounded-xl border border-border bg-bg-card py-2 ${focus}`}
+      className={`@container relative mt-5 overflow-x-auto rounded-xl border border-border bg-bg-card py-2 ${focus}`}
     >
       <table aria-label={t("recap.months")} className="w-full text-center text-sm whitespace-nowrap">
         <thead className="text-xs text-text-muted">

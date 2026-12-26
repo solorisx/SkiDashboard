@@ -501,11 +501,14 @@ test("coming back to the window doesn't ask for them again", async () => {
   const { also } = show("/season?season=2025-2026");
   await screen.findByRole("link", { name: /Alpha Gondola/ });
   await settled();
-  act(() => {
-    focusManager.setFocused(false);
-    focusManager.setFocused(true);
-  });
-  await settled();
-  expect(also).toHaveLength(2);
-  focusManager.setFocused(undefined);
+  try {
+    act(() => {
+      focusManager.setFocused(false);
+      focusManager.setFocused(true);
+    });
+    await settled();
+    expect(also).toHaveLength(2);
+  } finally {
+    focusManager.setFocused(undefined);
+  }
 });

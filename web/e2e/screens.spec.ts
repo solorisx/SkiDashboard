@@ -6248,11 +6248,11 @@ for (const theme of ["light", "dark"] as const) {
         await checkScreen(name);
         await page.setViewportSize({ width: 320, height: 740 });
         await page.addStyleTag({ content: "html { font-size: 200% }" });
-        // The sections alone: the months of all seasons are a table of their own
+        // The sections alone: the months of all seasons scroll inside a box of their own
         for (const found of await page.locator("section:has(#recap-most) *, section:has(#recap-badges) *").all()) {
           expect(await found.evaluate((at) => at.getBoundingClientRect().right <= innerWidth && at.scrollWidth - at.clientWidth <= 1 || getComputedStyle(at).position === "absolute" || getComputedStyle(at).display === "inline")).toBe(true);
         }
-        if (name === "season-highlights") expect(await overflow(page)).toBeLessThanOrEqual(0);
+        expect(await overflow(page)).toBeLessThanOrEqual(0);
         await checkScreen(`${name}-large-text`);
       });
     }
