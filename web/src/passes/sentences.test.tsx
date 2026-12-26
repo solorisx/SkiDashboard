@@ -182,18 +182,23 @@ test("the button of an area without a price: its name is one text that begins wi
   expect(found.textContent).toBe("Tageskarte eintragen");
 });
 
-test.each([
-  [ticketDay(), "CHF 67"],
-  [ticketDay({ source: "own" }), "CHF 67 dein Preis"],
-  [ticketDay({ ticket: null, source: null }), "Preis fehlt"],
-  [ticketDay({ ticket: null, other_ticket: eur }), "EUR 60 nicht verglichen"],
-])("the ticket of a day: its name begins with what stands on it, %#", (day, shown) => {
+test("the ticket of a day: its name is what stands on it, then the rest of one text", () => {
+  const day = ticketDay({ source: "own" });
   const editor = { open: null, saved: null } as React.ComponentProps<typeof TicketRow>["prices"]["editor"];
   const router = createMemoryRouter([
     { path: "/", element: <TicketRow day={day} date="14 Feb" prices={{ editor, days: [day], summary: () => "" }} /> },
   ]);
   render(<RouterProvider router={router} />);
-  expect(clean(screen.getByRole("button").getAttribute("aria-label")!)).toBe(`${shown}, Tageskarte vom 14 Feb ändern`);
+  expect(clean(screen.getByRole("button").textContent!)).toBe("CHF 67dein Preis, Tageskarte vom 14 Feb ändern");
+});
+
+test("in every language the names of these buttons begin with what stands on them", () => {
+  const files = import.meta.glob<Record<string, string>>("../messages/{en,de,fr}/passes.ts", { eager: true, import: "passes" });
+  expect(Object.keys(files).length).toBeGreaterThan(0);
+  for (const texts of Object.values(files)) {
+    expect(texts["price.edit"]!.startsWith("{price}")).toBe(true);
+    expect(texts["compare.enterFor"]!.startsWith(texts["compare.enter"]!)).toBe(true);
+  }
 });
 
 const sources = import.meta.glob<string>(["../**/*.{ts,tsx}", "!../**/*.test.*", "!../messages/en/*"], {

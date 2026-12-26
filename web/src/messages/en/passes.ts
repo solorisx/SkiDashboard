@@ -83,7 +83,7 @@ export const passes = {
   "pass.anotherPass": "Another pass",
   "pass.nothingListed": "There is no ski day to list.",
   "pass.nothingListedYet": "Ski days will be listed here.",
-  // The button's name: {price} is what stands on it, so that the name begins with it
+  // The button's name: {price} is what stands on it. It has to come first
   "price.edit": "{price}, change the day ticket of {date}",
   "price.title": "Day ticket in {area}, season {season}",
   "price.scope": "Counts for every day of this season, and only for you.",

@@ -15,28 +15,19 @@ import { buttonId, Outcome, PriceForm, type Prices, useTicketEditor } from "./Pr
 const focus = "focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-link";
 export const list = "rounded-xl border border-border bg-bg-card";
 
-/** What stands on a day's ticket: its amount, or why there is none to count, and what is said of it. */
-function ticketTexts({ ticket, ticket_high, other_ticket, other_ticket_high, source }: TicketDay) {
-  const other = other_ticket && priceText(other_ticket, other_ticket_high);
-  return {
-    amount: ticket ? priceText(ticket, ticket_high) : (other ?? t("pass.noPrice")),
-    notCompared: !ticket && other ? t("pass.notCompared") : "",
-    alsoNotCounted: ticket && other ? t("pass.alsoNotCounted", { amount: other }) : "",
-    // Not beside a range: another area of the day can cost more than the user's own price
-    own: source === "own" && !(ticket ? ticket_high : other_ticket_high) ? t("pass.yourPrice") : "",
-  };
-}
-
 /** The one ticket of the day, or why there is none to count. */
 function Ticket({ day }: { day: TicketDay }) {
-  const { amount, notCompared, alsoNotCounted, own } = ticketTexts(day);
-  const look = day.ticket ? "font-bold" : day.other_ticket ? "text-sm text-text-muted" : "text-sm font-semibold text-link";
+  const { ticket, ticket_high, other_ticket, other_ticket_high, source } = day;
+  const other = other_ticket && priceText(other_ticket, other_ticket_high);
   return (
     <>
-      <span className={`block tabular-nums ${look}`}>{amount}</span>
-      {notCompared && <span className="block text-xs text-text-muted">{notCompared}</span>}
-      {alsoNotCounted && <span className="ml-auto block max-w-24 text-xs text-text-muted">{alsoNotCounted}</span>}
-      {own && <span className="block text-xs text-text-muted">{own}</span>}
+      <span className={`block tabular-nums ${ticket ? "font-bold" : other ? "text-sm text-text-muted" : "text-sm font-semibold text-link"}`}>
+        {ticket ? priceText(ticket, ticket_high) : (other ?? t("pass.noPrice"))}
+      </span>
+      {!ticket && other && <span className="block text-xs text-text-muted">{t("pass.notCompared")}</span>}
+      {ticket && other && <span className="ml-auto block max-w-24 text-xs text-text-muted">{t("pass.alsoNotCounted", { amount: other })}</span>}
+      {/* Not beside a range: another area of the day can cost more than the user's own price */}
+      {source === "own" && !(ticket ? ticket_high : other_ticket_high) && <span className="block text-xs text-text-muted">{t("pass.yourPrice")}</span>}
     </>
   );
 }
@@ -49,7 +40,6 @@ function TicketButton({ day, date, prices }: { day: TicketDay; date: string; pri
     <button
       type="button"
       id={buttonId(day.date)}
-      aria-label={t("price.edit", { price: Object.values(ticketTexts(day)).filter(Boolean).join(" "), date })}
       aria-expanded={open}
       aria-controls={open ? `form-${day.date}` : undefined}
       onClick={() => (open ? editor.close() : editor.show(day.date))}
@@ -59,6 +49,8 @@ function TicketButton({ day, date, prices }: { day: TicketDay; date: string; pri
       } ${open ? "bg-bg-subtle" : "bg-bg-card"} focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-link`}
     >
       <Ticket day={day} />
+      {/* The name is one text that begins with what stands on the button, which is read from the button itself */}
+      <span className="sr-only">{t("price.edit", { price: "", date })}</span>
     </button>
   );
 }
