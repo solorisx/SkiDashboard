@@ -1,0 +1,14 @@
+{% extends "base/account.html" %}
+{% load i18n %}
+
+{% block title %}{% trans "Bad request" %} - Slopelog{% endblock %}
+{% block heading %}{% trans "Bad request" %}{% endblock %}
+
+{% block card %}
+  <p>{% trans "Your browser sent a request that could not be processed." %}</p>
+  {% if user.is_authenticated %}
+    <a class="button" href="{% url 'home' %}">{% trans "Go to your dashboard" %}</a>
+  {% else %}
+    <a class="button" href="{% url 'landing' %}">{% trans "Back to Slopelog" %}</a>
+  {% endif %}
+{% endblock %}

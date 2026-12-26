@@ -152,6 +152,7 @@ class TranslatedPageTests(TestCase):
                     translation.activate("it")
                     response = self.client.get(address, HTTP_ACCEPT_LANGUAGE="de")
                     self.assertEqual(response.status_code, status)
+                    self.assertEqual(response["Content-Language"], "en" if status == 500 else "de")
                     # What the unlisted pages' middleware had chosen, not the page's German
                     self.assertEqual(translation.get_language(), "en")
                     self.assertEqual(self.text("de", "/now/"), "en")

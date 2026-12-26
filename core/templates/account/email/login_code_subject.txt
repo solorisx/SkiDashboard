@@ -1,1 +1,1 @@
-Confirm it's you
+{% load i18n %}{% trans "Confirm it's you" %}

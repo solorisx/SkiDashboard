@@ -1,0 +1,14 @@
+{% extends "base/account.html" %}
+{% load i18n %}
+
+{% block title %}{% trans "This form has expired" %} - Slopelog{% endblock %}
+{% block heading %}{% trans "This form has expired" %}{% endblock %}
+
+{% block card %}
+  <p>{% trans "Go back, reload the page and submit the form again." %}</p>
+  {% if user.is_authenticated %}
+    <a class="button" href="{% url 'home' %}">{% trans "Go to your dashboard" %}</a>
+  {% else %}
+    <a class="button" href="{% url 'landing' %}">{% trans "Back to Slopelog" %}</a>
+  {% endif %}
+{% endblock %}
