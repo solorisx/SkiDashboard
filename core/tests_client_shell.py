@@ -153,6 +153,12 @@ class LanguageTests(TestCase):
         self.assertIn(SHELL_TEXTS["de"]["slow"], page)
         self.assertNotIn(SHELL_TEXTS["en"]["old_app"], page)
 
+    def test_the_answer_names_the_language_of_the_page(self):
+        self.assertEqual(self.client.get("/app/", HTTP_ACCEPT_LANGUAGE="fr")["Content-Language"], "de")
+        self.german.unlink()
+        with self.assertLogs("core.client_shell", "ERROR"):
+            self.assertEqual(self.client.get("/app/", HTTP_ACCEPT_LANGUAGE="de")["Content-Language"], "en")
+
     def test_dark_from_the_first_paint(self):
         self.profile.dark_mode = True
         self.profile.save()

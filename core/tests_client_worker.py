@@ -158,6 +158,18 @@ class ClientWorkerTests(TestCase):
             with self.subTest(language):
                 self.assertEqual(self.client.get(URL, {"lang": language}).content.decode(), english)
 
+    def test_the_answer_names_the_language_of_the_worker(self):
+        self.add_german()
+        for address, header, expected in (
+            (f"{URL}?lang=de", "en", "de"),
+            (URL, "de", "en"),
+            (f"{URL}?lang=fr", "fr", "en"),
+        ):
+            with self.subTest(address):
+                self.assertEqual(self.client.get(address, HTTP_ACCEPT_LANGUAGE=header)["Content-Language"], expected)
+        with mock.patch.dict(os.environ, {"NEW_CLIENT_WORKER": "off"}):
+            self.assertEqual(self.client.get(f"{URL}?lang=de", HTTP_ACCEPT_LANGUAGE="de")["Content-Language"], "en")
+
     def test_a_language_reads_no_user_either(self):
         self.add_german()
         url = f"{URL}?lang=de"

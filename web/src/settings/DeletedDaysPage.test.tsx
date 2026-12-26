@@ -19,6 +19,8 @@ const days = (count: number, total = count) => ({
 });
 
 const settings = {
+  language: "en",
+  languages: ["en"],
   time_zone: "Europe/Zurich",
   time_zones: ["Europe/Zurich"],
   season_start: { month: 7, day: 1 },

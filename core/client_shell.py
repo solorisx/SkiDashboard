@@ -97,6 +97,7 @@ def client_shell(request):
     list(get_messages(request))
     response = HttpResponse(html, headers=policy_header())
     response["Cache-Control"] = "private, no-cache"
+    response["Content-Language"] = language  # before LocaleMiddleware, which only fills in a missing one
     return response
 
 
@@ -155,9 +156,12 @@ def client_worker(request):
     Switched off, it is the worker that removes itself: never a 404, which would leave the old one on the devices.
     """
     policy = policy_header()
+    # The one that removes itself has no sentences of its own
+    language = "en"
     if worker_enabled():
+        language = _built(request.GET.get("lang", "en"))
         try:
-            body = render_to_string("pwa/app-sw.js", _worker_values(_built(request.GET.get("lang", "en")), policy))
+            body = render_to_string("pwa/app-sw.js", _worker_values(language, policy))
         except FileNotFoundError:
             logger.error("The client has not been built (see docs/dev-guide.md)")
             return HttpResponse("The app is not built.", status=503, content_type="text/plain")
@@ -165,4 +169,5 @@ def client_worker(request):
         body = render_to_string("pwa/app-sw-off.js")
     response = HttpResponse(body, content_type="application/javascript", headers=policy)
     response["Cache-Control"] = "no-cache"
+    response["Content-Language"] = language
     return response

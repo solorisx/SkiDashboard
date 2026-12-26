@@ -1,4 +1,4 @@
-"""Lifts near a point, and pistes near a run."""
+"""Lifts near a point, and pistes near a run or a point."""
 
 import math
 
@@ -97,6 +97,20 @@ PISTES_NEAR_SQL = f"""
         AND {_PISTE_ON_DAY_SQL}
 """
 
+# As above around a point; ``metres``: how near the way comes to it
+PISTES_FROM_SQL = f"""
+    SELECT piste.id, ST_Distance(piste.geom::geography, here.geom::geography)
+    FROM (SELECT ST_GeomFromEWKT(%(point)s) AS geom) here
+    JOIN osm_piste piste ON piste.geom && ST_Expand(
+        here.geom,
+        %(metres)s / (100000 * GREATEST(cos(radians(ST_Y(here.geom))), 0.1)),
+        %(metres)s / 100000.0
+    )
+    WHERE piste.piste_type = 'downhill'
+        AND ST_DWithin(piste.geom::geography, here.geom::geography, %(metres)s)
+        AND {_PISTE_ON_DAY_SQL}
+"""
+
 # Only around the run: a name or number as "1" is on gone ways everywhere
 GONE_PARTS_SQL = f"""
     SELECT piste.id
@@ -158,6 +172,15 @@ def pistes_near(line, start, day, redrawn, on_day=()):
     params = _day_params(day, on_day, redrawn)
     params |= {"run": (line or start).ewkt, "metres": PISTE_NEAR_M if line else PISTE_NEAR_START_M}
     return dict(_without_jit(PISTES_NEAR_SQL, params))
+
+
+def pistes_from(point, day, redrawn, on_day=()):
+    """{id: metres} of the downhill ways that come within ``PISTE_NEAR_START_M`` of the point. ``day``, ``redrawn``
+    and ``on_day`` as for ``pistes_near``.
+    """
+    params = _day_params(day, on_day, redrawn)
+    params |= {"point": point.ewkt, "metres": PISTE_NEAR_START_M}
+    return dict(_without_jit(PISTES_FROM_SQL, params))
 
 
 def gone_parts(line, start, names, refs, day, redrawn):
