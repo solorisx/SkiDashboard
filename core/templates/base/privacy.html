@@ -37,8 +37,9 @@
     <p>Cookies keep you signed in, protect forms and carry notices. Your browser stores display choices and your account number. Your browser may keep copies of your ski days and areas for offline use. Signing out deletes them. Server logs of actions and errors can identify accounts. Railway handles every request, including IP addresses.</p>
 
     <h2 class="h5 mt-4">Your data</h2>
-    <p>You can <a href="{% url 'data_export' %}">download your data</a> (without original uploads and some recording details), correct it, <a href="{% url 'strava-connection' %}">disconnect Strava</a> and <a href="{% url 'account_delete' %}">delete your account</a>.</p>
+    <p>You can <a href="{% url 'data_export' %}">download your data</a>, with your original uploads (without some recording details, uploads above {{ upload_limit }} MB on request), correct it, <a href="{% url 'strava-connection' %}">disconnect Strava</a> and <a href="{% url 'account_delete' %}">delete your account</a>.</p>
     <ul>
+        <li>A prepared download is kept for 24 hours and then deleted. Until then it holds what you had when you prepared it, even if you delete a day. Backups made in that time can contain it.</li>
         <li>Disconnecting deletes the Strava link and tokens. Imported activities stay.</li>
         <li>Deleting an activity deletes its uploaded file. Its Strava number is kept to prevent a new import.</li>
         <li>Deleting your account deletes everything under "What is stored". Server logs, any backups, feedback you sent and the operator's sign-up notice (account number and date) stay.</li>

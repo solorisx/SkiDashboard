@@ -57,7 +57,7 @@ a:hover { color: var(--sl-link-hover); }
 h1 { margin: 0 0 1rem; font-size: 1.375rem; line-height: 1.25; hyphens: auto; }
 p { margin: 0 0 1rem; }
 ul { margin: 0 0 1rem; padding-left: 1.25rem; }
-.card > :last-child, .card form > :last-child { margin-bottom: 0; }
+.card > :last-child, .card form > :last-child, [data-state] > :last-child { margin-bottom: 0; }
 
 .field { margin-bottom: 1rem; }
 .field label { display: block; margin-bottom: 0.25rem; font-weight: 600; }
@@ -172,3 +172,9 @@ h2 { margin: 1.5rem 0 0.75rem; padding-top: 1rem; font-size: 1.125rem; border-to
 
 footer { display: flex; flex-wrap: wrap; justify-content: center; gap: 1.5rem; margin-top: auto; }
 footer a { display: inline-flex; align-items: center; min-height: 2.75rem; color: var(--sl-text-muted); }
+
+/* The parts of a download: each on a line of its own, big enough for a finger */
+.parts { padding: 0; list-style: none; }
+.parts li { display: flex; flex-wrap: wrap; align-items: center; column-gap: 0.75rem; }
+.parts a { display: inline-flex; align-items: center; min-height: 2.75rem; }
+.parts .help { margin: 0; }

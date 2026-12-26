@@ -76,8 +76,15 @@ class PrivacyPageTests(TestCase):
 
     def test_what_the_download_leaves_out(self):
         self.assertIn(
-            "You can download your data (without original uploads and some recording details), correct it, "
-            "disconnect Strava and delete your account.",
+            "You can download your data, with your original uploads (without some recording details, uploads above "
+            "10 MB on request), correct it, disconnect Strava and delete your account.",
+            self.text(),
+        )
+
+    def test_how_long_a_prepared_download_is_kept(self):
+        self.assertIn(
+            "A prepared download is kept for 24 hours and then deleted. Until then it holds what you had when you "
+            "prepared it, even if you delete a day. Backups made in that time can contain it.",
             self.text(),
         )
 

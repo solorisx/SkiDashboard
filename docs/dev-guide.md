@@ -855,7 +855,7 @@ A finding is an `ERROR`, so it is mailed with its class name, on the first day, 
 
 ### Data download
 
-`core/data_download.py` (ADR-0017): `request_download` queues `core.tasks.prepare_data_download`, which builds the ZIP files (`build_parts` in `core/export.py`) and saves them for 24 hours. No page uses it yet.
+`core/data_download.py` (ADR-0017): `request_download` queues `core.tasks.prepare_data_download`, which builds the ZIP files (`build_parts` in `core/export.py`) and saves them for 24 hours. The page is `/accounts/export/`; uploaded files are sent from where they are stored, up to `MAX_UPLOAD_MB` each.
 
 - Read a status through `current_status`: it knows what has expired, and that a download still waiting after an hour has failed
 - One download is prepared at a time over all users; other tasks try again every 30 s. Limits: 5 minutes, 10 MB per part, 100 MB together. Beyond them the status is `too_large`
