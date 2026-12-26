@@ -261,13 +261,15 @@ def data_export(request):
     """Download all of the signed-in user's data as a ZIP, built within the request."""
     if request.method != "POST":
         return _export_page(request)
+    # The own limit first, so that a request over it leaves the lock alone
+    allowance = hit("data_export", request.user)
+    if not allowance.allowed:
+        return _export_page(request, f"You can export again in {wait_text(allowance)}.", 429)
     # One export at a time, so that the other web worker stays free
     if not cache.add(EXPORT_LOCK_KEY, 1, EXPORT_LOCK_SECONDS):
+        refund(allowance)
         return _export_page(request, "Another export is running. Please try again in a minute.", 429)
     try:
-        allowance = hit("data_export", request.user)
-        if not allowance.allowed:
-            return _export_page(request, f"You can export again in {wait_text(allowance)}.", 429)
         archive = tempfile.SpooledTemporaryFile(max_size=8 * 1024 * 1024)
         try:
             build_export(request.user, archive, monotonic() + EXPORT_SECONDS)
