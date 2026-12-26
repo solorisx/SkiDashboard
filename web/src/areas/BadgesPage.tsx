@@ -6,7 +6,7 @@ import { allTotalsQuery } from "../api/areas";
 import { type Badges, badgesQuery } from "../api/badges";
 import { columns, Failed, Heading, link, Page } from "../app/ui";
 import { areaName, badgeName, isPlaces, KNOWN, placeName } from "../days/Medals";
-import { formatDate } from "../format";
+import { formatCountry, formatDate } from "../format";
 import { Medal } from "../lines/Medal";
 import { t, tn } from "../messages/badges";
 import { Chevron } from "./Totals";
@@ -21,10 +21,11 @@ const LICENCE = "https://opendatacommons.org/licenses/odbl/";
 /** So many of those within reach show before "Show all". */
 const FIRST = 4;
 
-const countries = new Intl.DisplayNames(["en"], { type: "region" });
 /** As the cards of countries name them. */
 const countryName = (code: string | null) =>
-  code && /^[A-Z]{2}$/.test(code) ? placeName({ code, name_en: countries.of(code)!, name: "", name_de: "", name_fr: "" }) : null;
+  code && /^[A-Z]{2}$/.test(code)
+    ? placeName({ code, name: "", name_en: formatCountry(code, "en"), name_de: formatCountry(code, "de"), name_fr: formatCountry(code, "fr") })
+    : null;
 
 /** A family the app has no words for yet is left out. */
 const isKnown = ({ family }: Badge) => KNOWN.has(family);
