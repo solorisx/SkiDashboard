@@ -12,19 +12,19 @@ import { buttonId, type Editor, PriceForm, useTicketEditor } from "./PriceForm";
 
 type ComparedPass = ComparisonRow["passes"][number];
 
-const label = (season: string) => `${season.slice(0, 4)}/${season.slice(7)}`;
+export const label = (season: string) => `${season.slice(0, 4)}/${season.slice(7)}`;
 
 /** The total of a row; a lower bound while ticket days lack a price. */
-function total({ low, high, unpriced_days }: ComparisonRow) {
+export function total({ low, high, unpriced_days }: ComparisonRow) {
   if (unpriced_days) return t("passes.atLeast", { amount: money(low) });
   return priceText(low, low.amount === high.amount ? null : high);
 }
 
 /** "Fictive Card + Home Hill", or day tickets only. */
-const title = ({ passes }: ComparisonRow) => passes.map((pass) => pass.name).join(" + ") || t("compare.ticketsOnlyTitle");
+export const title = ({ passes }: ComparisonRow) => passes.map((pass) => pass.name).join(" + ") || t("compare.ticketsOnlyTitle");
 
 /** A row, or the user's own passes, as it stands within a sentence. */
-function inSentence(found: Comparison, at: number | null) {
+export function inSentence(found: Comparison, at: number | null) {
   if (at === null) return tn("compare.yourPass", found.mine!.passes.length);
   const row = found.rows[at]!;
   return row.passes.length ? title(row) : t("compare.ticketsOnly");
@@ -42,7 +42,7 @@ function headline(found: Comparison) {
   return t("compare.cheapest", { what: inSentence(found, first!), amount: total(found.rows[first!]!) });
 }
 
-const large = "text-[length:max(1rem,min(1.5rem,8vw))] leading-tight font-extrabold tracking-tight text-balance";
+export const large = "text-[length:max(1rem,min(1.5rem,8vw))] leading-tight font-extrabold tracking-tight text-balance";
 
 function Top({ found }: { found: Comparison }) {
   return (
@@ -62,7 +62,7 @@ function Top({ found }: { found: Comparison }) {
 }
 
 /** The areas without a price, each with its form. */
-function Missing({ found, season, editor }: { found: Comparison; season: string; editor: Editor }) {
+export function Missing({ found, season, editor }: { found: Comparison; season: string; editor: Editor }) {
   return (
     <ul className="mt-3 rounded-xl border border-border bg-bg-card">
       {found.missing.map((area) => {
@@ -113,7 +113,7 @@ function Missing({ found, season, editor }: { found: Comparison; season: string;
 }
 
 /** What was saved. The row of the area is gone by then, so it stands here and takes the focus. */
-function Saved({ found, editor }: { found: Comparison; editor: Editor }) {
+export function Saved({ found, editor }: { found: Comparison; editor: Editor }) {
   const { saved } = editor;
   const ref = useRef<HTMLOutputElement>(null);
   // Gone once the new figures are drawn, which can be a moment after the save
@@ -145,9 +145,11 @@ function Saved({ found, editor }: { found: Comparison; editor: Editor }) {
 const count = (key: "compare.onPass" | "compare.onPasses" | "compare.dayTickets" | "compare.unpriced", n: number) =>
   tn(key, n, { count: formatNumber(n) });
 
-type RowProps = { row: ComparisonRow; badge?: string | undefined; note?: string | undefined; mine?: boolean };
+/** `ahead`: a row of next season, where the pre-sale is still on. */
+type RowProps = { row: ComparisonRow; badge?: string | undefined; note?: string | undefined; mine?: boolean; ahead?: boolean };
 
-function Row({ row, badge, note, mine = false }: RowProps) {
+export function Row({ row, badge, note, mine = false, ahead = false }: RowProps) {
+  const [presale, presaleOne] = ahead ? (["next.presale", "next.presaleOne"] as const) : (["compare.presale", "compare.presaleOne"] as const);
   const tickets = row.ticket_days - row.unpriced_days;
   const parts = [
     row.passes.length ? count(row.passes.length > 1 ? "compare.onPasses" : "compare.onPass", row.days_on_passes) : "",
@@ -170,7 +172,7 @@ function Row({ row, badge, note, mine = false }: RowProps) {
         .filter((pass) => pass.presale_until)
         .map((pass) => (
           <p key={pass.name} className="text-sm text-text-muted">
-            {t(row.passes.length > 1 ? "compare.presale" : "compare.presaleOne", {
+            {t(row.passes.length > 1 ? presale : presaleOne, {
               name: pass.name,
               amount: money(pass.price),
               date: fullDate(pass.presale_until!),
@@ -179,15 +181,15 @@ function Row({ row, badge, note, mine = false }: RowProps) {
           </p>
         ))}
       {mine && row.passes.some((pass) => pass.limited) && (
-        <p className="pt-1 text-sm text-text-muted">{t("compare.limited")}</p>
+        <p className="pt-1 text-sm text-text-muted">{t(ahead ? "next.limited" : "compare.limited")}</p>
       )}
       {note && <p className="pt-1 text-sm font-semibold">{note}</p>}
     </div>
   );
 }
 
-const box = "rounded-xl border border-border bg-bg-card";
-const heading = "pt-5 pb-1.5 font-semibold text-text-secondary";
+export const box = "rounded-xl border border-border bg-bg-card";
+export const heading = "pt-5 pb-1.5 font-semibold text-text-secondary";
 
 function Rows({ found }: { found: Comparison }) {
   const badge = (at: number | null) => {
@@ -245,7 +247,15 @@ function passesOf(found: Comparison) {
 /** ": CHF 80, your price", after a name. */
 const after = (parts: string[]) => t("compare.terms", { terms: parts.filter(Boolean).join(", ") });
 
-function Counted({ found }: { found: Comparison }) {
+type CountedProps = {
+  found: Comparison;
+  /** The days, in a sentence. */
+  days: string;
+  /** Areas whose day ticket is not the season's own. */
+  earlier?: Set<number>;
+};
+
+export function Counted({ found, days, earlier }: CountedProps) {
   const line = "py-1";
   return (
     <details className={`${box} mt-5 px-[min(1rem,4vw)]`}>
@@ -253,7 +263,7 @@ function Counted({ found }: { found: Comparison }) {
         {t("compare.counted")}
       </summary>
       <div data-counted className="pb-3">
-        <p className="text-sm">{tn("compare.days", found.days, { count: formatNumber(found.days) })}</p>
+        <p className="text-sm">{days}</p>
         {found.days_without_area > 0 && (
           <p className="pt-1 text-sm">
             {tn("without.noArea", found.days_without_area, { count: formatNumber(found.days_without_area) })}
@@ -281,6 +291,7 @@ function Counted({ found }: { found: Comparison }) {
               {after([
                 priceText(area.low, area.low.amount === area.high.amount ? null : area.high),
                 area.own ? t("pass.yourPrice") : "",
+                earlier?.has(area.id) ? t("next.thisSeasons") : "",
                 tn("passes.days", area.days, { count: formatNumber(area.days) }),
               ])}
             </li>
@@ -322,7 +333,7 @@ function Found({ found, season }: { found: Comparison; season: string }) {
       <Saved found={found} editor={editor} />
       {found.verdict === "incomplete" && <Missing found={found} season={season} editor={editor} />}
       <Rows found={found} />
-      <Counted found={found} />
+      <Counted found={found} days={tn("compare.days", found.days, { count: formatNumber(found.days) })} />
     </>
   );
 }

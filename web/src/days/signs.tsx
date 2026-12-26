@@ -1,5 +1,6 @@
 import type { Day } from "../api/days";
 import { beside, gradeOf, type Lift, liftName, LiftSign, liftType, type Piste, pisteName, PisteSign, schemeOf } from "../lines/signs";
+import { NewChip } from "../lines/NewChip";
 import { t } from "../messages";
 
 export type Run = Day["runs"][number];
@@ -43,7 +44,7 @@ export function NewList({ day }: { day: Day }) {
 }
 
 function Tag({ ride }: { ride: Lift | Piste }) {
-  if (ride.is_new_ever) return <b className="rounded-sm bg-new px-1.5 py-0.5 text-xs leading-none font-bold text-on-new">{t("day.new")}</b>;
+  if (ride.is_new_ever) return <NewChip>{t("day.new")}</NewChip>;
   return ride.is_new_season ? <span className="text-xs text-text-muted">{t("day.newSeason")}</span> : null;
 }
 

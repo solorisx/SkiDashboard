@@ -38,7 +38,7 @@ test("boxes of lifts ridden before, new on this day and left", () => {
   const found = [...container.querySelectorAll("[data-box]")];
   const kinds = [...Array(7).fill("ridden"), ...Array(2).fill("new"), ...Array(6).fill("left")];
   expect(found.map((box) => box.getAttribute("data-box"))).toEqual(kinds);
-  const fill = { ridden: "bg-text-primary", new: "bg-new", left: "border" };
+  const fill = { ridden: "bg-ridden", new: "bg-new", left: "border" };
   for (const [i, box] of found.entries()) {
     const has = Object.values(fill).filter((name) => box.classList.contains(name));
     expect(has).toEqual([fill[kinds[i] as keyof typeof fill]]);
@@ -71,7 +71,7 @@ test.each([
   const parts = [...container.querySelectorAll<HTMLElement>("[aria-hidden=true] > span")];
   expect(parts.map((part) => part.style.width)).toEqual(widths);
   expect(parts.map((part) => part.classList.contains("bg-new"))).toEqual(fresh ? [false, true] : [false]);
-  expect(parts[0]?.classList.contains("bg-text-primary")).toBe(true);
+  expect(parts[0]?.classList.contains("bg-ridden")).toBe(true);
 });
 
 test("201 lifts are a bar", () => {

@@ -434,7 +434,8 @@ class AreaPageParts(GoneTestCase):
         gone = run(self.area, "Blue Run", (0, 0), (0, 10))
         import_without(gone)
         self.assertEqual(
-            self.ridden(self.area), {"lifts": [], "pistes": [], "piste_share": None, "excluded_lift_types": ANY}
+            self.ridden(self.area),
+            {"lifts": [], "pistes": [], "piste_share": None, "excluded_lift_types": ANY, "days": 0},
         )
         run(self.area, "Blue Run", (0, 10), (0, 20))
         import_without(gone)

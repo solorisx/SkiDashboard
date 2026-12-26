@@ -67,3 +67,8 @@ test.each([
   // No ribbon and no metal before it is earned
   expect(medal.querySelector('[class*="rarity"], .fill-sign-red')).toBeNull();
 });
+
+test("what a ring has filled has the colour of ridden", () => {
+  const circles = draw({ family: "lifts", rarity: "gold", share: 0.5 }).querySelectorAll("g > circle");
+  expect([...circles].map((circle) => circle.getAttribute("class"))).toEqual(["stroke-border", "stroke-ridden"]);
+});

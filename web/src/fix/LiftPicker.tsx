@@ -1,17 +1,17 @@
 import { useQuery, type UseQueryResult } from "@tanstack/react-query";
-import { type ReactNode, useEffect, useState } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 
 import { ApiError } from "../api/client";
 import { type NearbyLift, nearbyQuery } from "../api/rides";
-import { Failed, link, Loading } from "../app/ui";
+import { Failed, link, Loading, secondary } from "../app/ui";
 import { formatNumber } from "../format";
 import { LiftSign, liftType } from "../lines/signs";
 import { noteUrl } from "../map/osm";
 import { t, tn } from "../messages/fix";
 import { field, quiet } from "./styles";
 
-const NEAREST = 8;
-const MOST = 25;
+/** Rows drawn at once; the search covers all of them. */
+const PAGE = 50;
 
 /** A lift without a name is told by its type. */
 export function liftLabel({ name, type }: { name: string | null; type: string | null }) {
@@ -48,10 +48,11 @@ const matches = (lift: NearbyLift, words: string) =>
 /** The name, and what tells equal names apart. */
 export function LiftText({ lift }: { lift: { name: string | null; type: string | null; metres?: number; counts?: boolean } }) {
   const facts = [liftType(lift).text, lift.metres === undefined ? "" : distance(lift.metres)].filter(Boolean);
+  // The text goes under the sign where large text leaves it no room beside it
   return (
-    <span className="flex min-w-0 items-center gap-2.5 text-left">
+    <span className="flex min-w-0 grow flex-wrap items-center gap-x-2.5 text-left">
       <LiftSign lift={lift} />
-      <span className="min-w-0">
+      <span className="min-w-0 flex-[1_1_7rem]">
         <span className="block font-semibold">{liftLabel(lift)}</span>
         <span className="block text-sm text-text-muted first-letter:uppercase">{facts.join(" · ")}</span>
         {lift.counts === false && <span className="block text-sm text-text-muted">{t("fix.notCounted")}</span>}
@@ -62,13 +63,31 @@ export function LiftText({ lift }: { lift: { name: string | null; type: string |
 
 type PickerTexts = {
   label: string;
+  /** The field's name once it is known how many there are. */
+  searchAll: (count: number) => string;
   found: (count: number) => string;
-  typeAll: (count: number) => string;
   noMatch: string;
   noNearby: string;
 };
 
-/** A search field over what is near the run, the best match first. */
+/** The frame of the list while it is read, so that nothing below it jumps far when it arrives. */
+function Frame() {
+  return (
+    <div data-frame className="mt-2 rounded-lg border border-border bg-bg-card">
+      <Loading />
+      <div aria-hidden="true" className="divide-y divide-border border-t border-border">
+        {[0, 1, 2, 3].map((row) => (
+          <div key={row} className="flex min-h-14 items-center gap-2.5 px-3">
+            <span className="size-7 shrink-0 rounded-md bg-bg-subtle" />
+            <span className="h-4 w-2/5 rounded bg-bg-subtle" />
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+/** A search field over all that is near the run, the best match first. The field stays in view while the list scrolls. */
 export function Picker<T>({
   query,
   keyOf,
@@ -94,9 +113,24 @@ export function Picker<T>({
   gone: () => void;
 }) {
   const [text, setText] = useState("");
+  const [limit, setLimit] = useState(PAGE);
+  // The list as it was first shown: a later answer doesn't move rows under the finger. Only a query that was reset,
+  // and so has no data, lets go of it
+  const [kept, setKept] = useState(query.data);
+  if (kept === undefined ? query.data !== undefined : query.data === undefined) setKept(query.data);
+  const list = useRef<HTMLUListElement>(null);
+  // The first of the new rows takes the focus once it is drawn: the button stands behind them, or is gone
+  const next = useRef<number | null>(null);
+  useEffect(() => {
+    if (next.current === null) return;
+    list.current?.querySelectorAll("button")[next.current]?.focus();
+    next.current = null;
+  });
   const words = plain(text);
-  const found = words ? search(query.data ?? [], words) : (query.data ?? []);
-  const shown = found.slice(0, words ? MOST : NEAREST);
+  const found = words ? search(kept ?? [], words) : (kept ?? []);
+  const shown = found.slice(0, limit);
+  const rest = found.length - shown.length;
+  const label = kept?.length ? texts.searchAll(kept.length) : texts.label;
   const missing = query.error instanceof ApiError && query.error.status === 404;
   useEffect(() => {
     if (missing) gone();
@@ -108,17 +142,20 @@ export function Picker<T>({
   );
   return (
     <div>
-      <search>
+      <search className="sticky top-0 z-[1] -mx-3 block bg-bg-subtle px-3 py-1">
         <input
           type="search"
           enterKeyHint="search"
           autoComplete="off"
           maxLength={100}
-          aria-label={texts.label}
-          placeholder={texts.label}
+          aria-label={label}
+          placeholder={label}
           ref={focus ? (node) => node?.focus({ preventScroll: true }) : undefined}
           value={text}
-          onChange={(event) => setText(event.target.value)}
+          onChange={(event) => {
+            setText(event.target.value);
+            setLimit(PAGE);
+          }}
           // Enter would save the form
           onKeyDown={(event) => {
             if (event.key === "Enter") event.preventDefault();
@@ -127,29 +164,34 @@ export function Picker<T>({
         />
       </search>
       <output data-found className="sr-only">
-        {words && query.data ? (found.length ? texts.found(found.length) : texts.noMatch) : ""}
+        {words && kept ? (found.length ? texts.found(found.length) : texts.noMatch) : ""}
       </output>
-      {query.isPending && <Loading />}
-      {!query.data && query.error && !missing && <Failed error={query.error} texts={{}} retry={() => void query.refetch()} />}
+      {!kept && !query.error && <Frame />}
+      {!kept && query.error && !missing && <Failed error={query.error} texts={{}} retry={() => void query.refetch()} />}
       {shown.length > 0 && (
-        <ul data-choices className="mt-2 divide-y divide-border rounded-lg border border-border bg-bg-card">
+        <ul ref={list} data-choices className="mt-1 divide-y divide-border rounded-lg border border-border bg-bg-card">
           {shown.map((item) => (
             <li key={keyOf(item)}>
-              <button type="button" className={`${quiet} w-full scroll-mb-28 px-3 py-2`} onClick={() => choose(item)}>
+              <button type="button" className={`${quiet} w-full scroll-mt-20 scroll-mb-28 px-3 py-2`} onClick={() => choose(item)}>
                 {renderRow(item)}
               </button>
             </li>
           ))}
         </ul>
       )}
-      {query.data && found.length > shown.length && (
-        <p className="pt-2 text-sm text-text-muted">
-          {words
-            ? tn("fix.more", found.length - shown.length, { count: formatNumber(found.length - shown.length) })
-            : texts.typeAll(found.length)}
-        </p>
+      {rest > 0 && (
+        <button
+          type="button"
+          className={`${secondary} mt-2 w-full scroll-mb-28`}
+          onClick={() => {
+            next.current = shown.length;
+            setLimit(limit + PAGE);
+          }}
+        >
+          {t("fix.showMore", { count: formatNumber(Math.min(PAGE, rest)) })}
+        </button>
       )}
-      {query.data && !found.length && (
+      {kept && !found.length && (
         <div className="pt-2">
           <p>{words ? texts.noMatch : texts.noNearby}</p>
           <p className="flex flex-wrap items-center gap-x-2">
@@ -176,14 +218,15 @@ export function LiftPicker({
 }) {
   return (
     <Picker
+      key={runId}
       query={useQuery(nearbyQuery(dayId, runId))}
       keyOf={(lift) => lift.id}
       search={(lifts, words) => lifts.filter((lift) => matches(lift, words))}
       renderRow={(lift) => <LiftText lift={lift} />}
       texts={{
         label: t("fix.search"),
+        searchAll: (count) => tn("fix.searchAll", count, { count: formatNumber(count) }),
         found: (count) => tn("fix.found", count),
-        typeAll: (count) => tn("fix.typeAll", count, { count: formatNumber(count) }),
         noMatch: t("fix.noMatch"),
         noNearby: t("fix.noNearby"),
       }}

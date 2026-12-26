@@ -281,6 +281,32 @@ def comparison_case():
     return Case(make=make, shared_setup=setup, plain={"query.season": "2025-2026"})
 
 
+def next_comparison_case():
+    """An offer for next season in an area where each user has a day; their passes and prices stay their own."""
+    made = {}
+
+    def setup():
+        made["area"] = make_area("Tickets")
+        today = date.today()
+        PassOffer.objects.create(
+            skiarea=made["area"], price=100, valid_from=today + timedelta(days=200), valid_until=today + timedelta(560)
+        )
+        # The caller's own day, so that the caller has one to plan with; ``make`` is for the other user here
+        make_activity(User.objects.get(username="b"), ski_area_id=made["area"].pk, start_time=timezone.now())
+        return {"query.days[]": f"{made['area'].pk}:2"}
+
+    def make(owner, shared):
+        make_activity(owner, ski_area_id=made["area"].pk, start_time=timezone.now())
+        make_pass(owner, today_in(200), today_in(560), skiarea=made["area"])
+        TicketPrice.objects.create(
+            skiarea=made["area"], price=60, user=owner, valid_from=date(2020, 1, 1), valid_until=date(2040, 1, 1)
+        )
+        return {}
+
+    today_in = lambda days: date.today() + timedelta(days=days)  # noqa: E731
+    return Case(make=make, shared_setup=setup, shared=frozenset({"query.days[]"}), plain={"query.basis": ""})
+
+
 def price_case(**body):
     """A write of the caller's own price in an area where the other user has one."""
     made = {}
@@ -447,6 +473,7 @@ CASES = {
     ("GET", "/api/v1/passes/{pass_id}"): pass_case(),
     ("GET", "/api/v1/ticket-days"): ticket_days_case(),
     ("GET", "/api/v1/pass-comparison"): comparison_case(),
+    ("GET", "/api/v1/pass-comparison/next"): next_comparison_case(),
     ("GET", "/api/v1/areas"): areas_case(make=on_new_area),
     ("GET", "/api/v1/areas/totals"): Case(make=on_new_area, plain={"query.season": ""}),
     ("GET", "/api/v1/areas/most-ridden"): Case(make=on_new_favourite, plain={"query.season": ""}),

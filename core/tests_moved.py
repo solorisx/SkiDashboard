@@ -102,6 +102,7 @@ BACK = [
     ("/app/days/7/fix", "activity_detail", [7]),
     ("/app/areas", "ski_area_completeness_all", []),
     ("/app/areas/3", "ski_area_completeness_detail", [3]),
+    ("/app/areas/3/days", "ski_area_completeness_detail", [3]),
     ("/app/areas/3/lifts/9", "ski_area_completeness_detail", [3]),
     ("/app/areas/3/pistes/9/", "ski_area_completeness_detail", [3]),
     ("/app/passes", "cost", []),
