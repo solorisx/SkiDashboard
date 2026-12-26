@@ -1322,6 +1322,9 @@ class AddedLapTestCase(RideTestCase):
         Activity.objects.filter(pk=self.activity.pk).update(total_elapsed_time=timedelta(minutes=90))
         self.new_way = make_piste(self.area)
         self.new_way.name = "Missed run"
+        # Beside the others, so that it is a piste of its own
+        x, y = self.new_way.geom.coords[0]
+        self.new_way.geom = LineString((x, y + 0.005), (x + 0.01, y + 0.015), srid=4326)
         self.new_way.save()
 
     def lap_body(self, time="09:15", lifts=None, pistes=None, **fields):
@@ -1376,6 +1379,9 @@ class AddedLaps(AddedLapTestCase):
                 data = self.added(time=time_of_day)
                 expected = [run_one]
                 expected.insert(place, (tokyo(time_of_day), *lap))
+                if time_of_day == "08:50":
+                    # Later than the lift before the run: the run shows its own start
+                    expected[1] = (tokyo("09:00"), *run_one[1:])
                 self.assertEqual(self.entries(), expected)
                 (added,) = data["laps"]
                 self.assertEqual(added["at"], self.at(time_of_day))
@@ -1456,7 +1462,7 @@ class AddedLaps(AddedLapTestCase):
 
         _, row, unchanged, track = figures()
         with patch.object(ride_edits, "assign_badges", wraps=ride_edits.assign_badges) as badges:
-            self.added(time="08:10", lifts=[self.other_lift], pistes=[[self.new_way], [self.ways[0]]])
+            self.added(time="08:10", lifts=[self.other_lift], pistes=[[self.new_way], self.ways])
         badges.assert_called_once()
         day, after_row, after_unchanged, after_track = figures()
         self.assertEqual((after_unchanged, after_track), (unchanged, track))
@@ -1471,34 +1477,35 @@ class AddedLaps(AddedLapTestCase):
         self.assertEqual([piste["is_new_ever"] for piste in run["pistes"] if piste["name"] == "Long run"], [False])
         self.assertIn("2 lift rides", summary_mail.build(Activity.objects.get(pk=self.activity.pk), "a@b.test").body)
 
-    def test_a_piste_on_the_added_lap_and_on_the_run(self):
-        long = [self.ways[0]]
-        for change in ("swap", "remove"):
-            with self.subTest(change=change):
-                data = self.added(time="08:10", pistes=[long])
-                names = [sorted(entry[2]) for entry in self.entries()]
-                self.assertEqual(names, [["Long run"], ["", "Long run"]])
-                lap_rides = data["laps"][0]["pistes"][0]["ride_ids"]
-                url = self.url(f"/runs/{self.laps[0].pk}/pistes/{self.ways[0].pk}")
-                if change == "swap":
-                    body = {"piste_ids": [self.new_way.pk], "revision": self.revision()}
-                    response = self.client.put(url, json.dumps(body), content_type="application/json")
-                else:
-                    response = self.client.delete(f"{url}?revision={self.revision()}")
-                self.assertEqual(response.status_code, 200, response.content)
-                self.assertEqual(response.json()["laps"][0]["pistes"][0]["ride_ids"], lap_rides)
-                self.assertNotIn("Long run", [piste["name"] for piste in response.json()["runs"][0]["pistes"]])
-                # The run has it no longer: it can be added to the run again, although the lap has it
-                body = {"run_id": self.laps[0].pk, "piste_ids": [self.ways[0].pk], "revision": self.revision()}
-                response = self.client.post(
-                    self.url("/rides/pistes"), json.dumps(body), content_type="application/json"
-                )
-                self.assertEqual(response.status_code, 201, response.content)
-                # Removing the lap leaves the run's
-                response = self.delete_lap(self.at("08:10"))
-                self.assertEqual(response.status_code, 200, response.content)
-                self.assertIn("Long run", [piste["name"] for piste in response.json()["runs"][0]["pistes"]])
-                self.assertEqual(response.json()["laps"], [])
+    def test_a_piste_on_the_added_lap_and_swapped_on_the_run(self):
+        self.change_the_piste_of_the_run("swap")
+
+    def test_a_piste_on_the_added_lap_and_removed_from_the_run(self):
+        self.change_the_piste_of_the_run("remove")
+
+    def change_the_piste_of_the_run(self, change):
+        data = self.added(time="08:10", pistes=[[self.ways[0]]])
+        names = [sorted(entry[2]) for entry in self.entries()]
+        self.assertEqual(names, [["Long run"], ["", "Long run"]])
+        lap_rides = data["laps"][0]["pistes"][0]["ride_ids"]
+        url = self.url(f"/runs/{self.laps[0].pk}/pistes/{self.ways[0].pk}")
+        if change == "swap":
+            body = {"piste_ids": [self.new_way.pk], "revision": self.revision()}
+            response = self.client.put(url, json.dumps(body), content_type="application/json")
+        else:
+            response = self.client.delete(f"{url}?revision={self.revision()}")
+        self.assertEqual(response.status_code, 200, response.content)
+        self.assertEqual(response.json()["laps"][0]["pistes"][0]["ride_ids"], lap_rides)
+        self.assertNotIn("Long run", [piste["name"] for piste in response.json()["runs"][0]["pistes"]])
+        # The run has it no longer: it can be added to the run again, although the lap has it
+        body = {"run_id": self.laps[0].pk, "piste_ids": [self.ways[0].pk], "revision": self.revision()}
+        response = self.client.post(self.url("/rides/pistes"), json.dumps(body), content_type="application/json")
+        self.assertEqual(response.status_code, 201, response.content)
+        # Removing the lap leaves the run's
+        response = self.delete_lap(self.at("08:10"))
+        self.assertEqual(response.status_code, 200, response.content)
+        self.assertIn("Long run", [piste["name"] for piste in response.json()["runs"][0]["pistes"]])
+        self.assertEqual(response.json()["laps"], [])
 
     def test_the_run_swaps_to_a_piste_of_the_added_lap(self):
         self.added(time="09:15", pistes=[[self.new_way]])

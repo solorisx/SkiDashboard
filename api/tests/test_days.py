@@ -772,3 +772,49 @@ class DeleteADay(DaysTestCase):
         self.assertEqual(self.left(), (0, 1))
         self.assertIn("ConnectionError", logs.output[0])
         self.assertNotIn("secret", logs.output[0])
+
+
+class AddedLapOfAParsedDay(DaysTestCase):
+    def setUp(self):
+        super().setUp()
+        self.activity = self.ride(on(2026, 1, 15), "gondola_and_chair")
+        Activity.objects.filter(pk=self.activity.pk).update(processed_on=on(2026, 1, 15, 12))
+        lift = Aerialway.objects.get(name="Alpha Gondola")
+        piste = Piste.objects.get(name="Ridge Traverse")
+        self.before = self.day(self.activity)
+        body = {
+            "time": "11:00",  # in Zurich; the recording starts at 09:00 and ends long before
+            "lifts": [lift.pk],
+            "pistes": [{"piste_ids": [piste.pk]}],
+            "revision": self.get(f"/days/{self.activity.pk}/rides")["revision"],
+        }
+        url = f"/api/v1/days/{self.activity.pk}/laps"
+        response = self.client.post(url, body, content_type="application/json")
+        self.assertEqual(response.status_code, 201, response.content)
+
+    def parse_again(self, **kwargs):
+        track = tracks.day("gondola_and_chair")
+        activity = Activity.objects.get(pk=self.activity.pk)
+        shift = activity.start_time - tracks.START
+        points = [replace(point, time=point.time + shift) for point in track.points]
+        track = replace(track, external_id=f"{activity.start_time.isoformat()} gondola_and_chair", points=points)
+        process_track(self.user, track, activity=activity, notify=False, notify_admin=False, **kwargs)
+
+    def test_it_is_an_entry_of_its_own_and_no_recorded_one(self):
+        data = self.day(self.activity)
+        self.assertEqual(data["runs"][:2], self.before["runs"])
+        added = data["runs"][2]
+        self.assertEqual(summary(data)[2], (["Alpha Gondola"], ["Ridge Traverse"]))
+        self.assertEqual(added["started_at"], "2026-01-15T10:00:00Z")
+        self.assertFalse(added["lifts"][0]["recorded"])
+        for key in ("distance", "longest_run", "descent", "started_at", "ended_at"):
+            self.assertEqual(data[key], self.before[key], key)
+        self.assertEqual(data["lift_rides"], self.before["lift_rides"] + 1)
+
+    def test_an_automatic_parse_keeps_it_and_a_forced_one_drops_it(self):
+        with_it = self.day(self.activity)
+        self.parse_again()
+        self.assertEqual(self.day(self.activity), with_it)
+        self.parse_again(force=True)
+        self.assertEqual(summary(self.day(self.activity)), summary(self.before))
+        self.assertEqual(self.get(f"/days/{self.activity.pk}/rides")["laps"], [])
