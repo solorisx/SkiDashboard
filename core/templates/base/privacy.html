@@ -26,7 +26,7 @@
 
     <h2>Other services</h2>
     <p>An email service receives your address, the messages sent to you and the feedback you send.{% if error_reports %} It also sends the operator error reports: type, code location, page or job.{% endif %}</p>
-    <p>Pages load files from Google Fonts, jsDelivr, cdnjs, unpkg, jQuery and Font Awesome. Maps load tiles from {% if tiles_are_osm %}<a href="https://wiki.osmfoundation.org/wiki/Privacy_Policy">OpenStreetMap</a>{% else %}{{ tile_host }}{% endif %}. These services receive your IP address, user agent and sometimes this site's address, but no account data. Tile requests reveal the area you view. For the picture of a ski day, Slopelog loads the tiles itself: the map service learns the area, but not your IP address.</p>
+    <p>The old app loads files from Google Fonts, jsDelivr, cdnjs, unpkg, jQuery and Font Awesome. Maps load tiles from {% if tiles_are_osm %}<a href="https://wiki.osmfoundation.org/wiki/Privacy_Policy">OpenStreetMap</a>{% else %}{{ tile_host }}{% endif %}. These services receive your IP address, user agent and sometimes this site's address, but no account data. Tile requests reveal the area you view. For the picture of a ski day, Slopelog loads the tiles itself: the map service learns the area, but not your IP address.</p>
     {% if turnstile_on %}
     <p>Sign-up uses Cloudflare Turnstile, which receives your IP address and browser details.</p>
     {% endif %}
