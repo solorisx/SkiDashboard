@@ -100,8 +100,9 @@ export const fix = {
   "fix.lapChanged": "Lap changed: {time}.",
   "fix.lapRemoved": "Lap removed: {time}.",
   "fix.lapOnlyLifts": "Lifts saved: {time}. Without a piste it isn't a lap of its own, so they stand with a run.",
+  "fix.lapEarlier": "An earlier try was saved: {time}. Save again to change it.",
   "fix.lapGone": "This lap is gone.",
   "fix.lapNotOne": "The map has changed. Choose the pistes again.",
   "fix.lapCantPutBack": "This lap can't be put back: the day or the map has changed.",
-  "fix.partUndone": "A part of it is undone. Undo again for the rest.",
+  "fix.partUndone": "Only a part of it is undone.",
 } as const;

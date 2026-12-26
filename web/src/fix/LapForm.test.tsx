@@ -444,7 +444,7 @@ test("an Undo of several writes that fails in between keeps the rest", async () 
   await vi.waitFor(() => expect(said()).toMatch(/^Lifts saved/));
   write = (request) => (request.method === "POST" ? refusal(500, "server_error") : apply(request));
   press(UNDO);
-  await saying(t("fix.server"));
+  await saying(`${t("fix.partUndone")} ${t("fix.server")}`);
   expect(liftsShown()).toEqual(["Sunny Chair", "Second Chair"]);
   write = null;
   press(t("fix.undoLast"));
@@ -541,6 +541,204 @@ test("a change whose answer got lost is told once the day is read, and Undo give
   await saying("Lap changed: 08:50.");
   await undo();
   expect(sent.at(-1)).toMatchObject({ method: "PUT", path: `laps/${seconds("08:50")}`, body: OLD });
+});
+
+const pause = () => new Promise((resolve) => setTimeout(resolve, 30));
+
+test("an Undo of several writes that meets a day changed elsewhere says that a part is undone", async () => {
+  state = { ...state, laps: [addedLap()] };
+  await show();
+  press(EDIT);
+  await tick("Long Run");
+  press(t("fix.save"));
+  await vi.waitFor(() => expect(said()).toMatch(/^Lifts saved/));
+  write = (request) => {
+    const answer = apply(request);
+    // Another device, right after the first of the two
+    state = { ...state, revision: "1-9" };
+    return answer;
+  };
+  press(UNDO);
+  await saying(`${t("fix.partUndone")} ${t("fix.dayChanged")}`);
+  expect(screen.queryByRole("button", { name: /Undo/ })).toBeNull();
+});
+
+test("a lap changed elsewhere and read since the form was opened isn't overwritten unsaid, and Undo gives that one", async () => {
+  state = { ...state, laps: [addedLap()] };
+  await show();
+  press(EDIT);
+  await tick("Home Run");
+  const theirs = [...addedLap().pistes, runPiste({ piste_ids: [6], name: "Back Bowl", ref: "6" })];
+  state = { ...state, revision: "1-7", laps: [addedLap({ pistes: theirs })] };
+  await readAgain();
+  await pause();
+  press(t("fix.save"));
+  await vi.waitFor(() => expect(wrong()).toBe(t("fix.dayChanged")));
+  expect(sent).toEqual([]);
+  expect(tickedRows()).toEqual(["Long Run", "Home Run"]);
+  press(t("fix.save"));
+  await saying("Lap changed: 08:40.");
+  await undo();
+  expect(sent.at(-1)!.body!.pistes).toEqual([{ piste_ids: [8, 9] }, { piste_ids: [6] }]);
+});
+
+test("the same told by a 409: the next save goes through, and Undo gives the other one's lap", async () => {
+  state = { ...state, laps: [addedLap()] };
+  await show();
+  press(EDIT);
+  await tick("Home Run");
+  state = { ...state, revision: "1-7", laps: [addedLap({ pistes: [runPiste({ piste_ids: [6], name: "Back Bowl", ref: "6" })] })] };
+  press(t("fix.save"));
+  await vi.waitFor(() => expect(wrong()).toBe(t("fix.dayChanged")));
+  press(t("fix.save"));
+  await saying("Lap changed: 08:40.");
+  expect(sent).toHaveLength(2);
+  await undo();
+  expect(sent.at(-1)!.body!.pistes).toEqual([{ piste_ids: [6] }]);
+});
+
+test("Undo with the form of the moved lap open closes it and says Undone", async () => {
+  state = { ...state, laps: [addedLap()] };
+  await show();
+  press(EDIT);
+  setTime("08:50");
+  press(t("fix.save"));
+  await saying("Lap changed: 08:50.");
+  press(t("fix.lapEditWhat", { time: "08:50" }));
+  await undo();
+  await pause();
+  expect(said()).toBe(t("fix.undone"));
+  expect([form(), cards()[0]]).toEqual([null, "lap 08:40"]);
+});
+
+test.each(["08:50", "08:40"])("a lost answer, then an edited form with the time %s: said, and it goes on as a change of the one lap", async (time) => {
+  await show();
+  await fill("08:40");
+  loseAnswers();
+  press(t("fix.save"));
+  await vi.waitFor(() => expect(wrong()).toBe(t("fix.offline")));
+  connected();
+  setTime(time);
+  await tick("Home Run");
+  press(t("fix.save"));
+  await vi.waitFor(() => expect(wrong()).toBe("An earlier try was saved: 08:40. Save again to change it."));
+  expect(document.querySelector("[data-lap] form")).not.toBeNull();
+  expect(timeField().value).toBe(time);
+  expect(state.laps).toHaveLength(1);
+  press(t("fix.save"));
+  await saying(`Lap changed: ${time}.`);
+  expect(sent.at(-1)).toMatchObject({ method: "PUT", path: `laps/${seconds("08:40")}`, body: { time, pistes: [{ piste_ids: [8, 9] }, { piste_ids: [5] }] } });
+  expect(state.laps).toHaveLength(1);
+  await undo();
+  expect(state.laps.map((lap) => [lap.at, lap.pistes.length])).toEqual([[seconds("08:40"), 1]]);
+});
+
+test("two tries without an answer, the second edited: the first is found", async () => {
+  await show();
+  await fill("08:40");
+  loseAnswers();
+  press(t("fix.save"));
+  await vi.waitFor(() => expect(wrong()).toBe(t("fix.offline")));
+  setTime("08:50");
+  press(t("fix.save"));
+  await vi.waitFor(() => expect(sent).toHaveLength(2));
+  await vi.waitFor(() => expect(wrong()).toBe(t("fix.offline")));
+  connected();
+  await readAgain();
+  await vi.waitFor(() => expect(wrong()).toMatch(/^An earlier try was saved: 08:40/));
+  press(t("fix.save"));
+  await saying("Lap changed: 08:50.");
+  expect(state.laps.map((lap) => lap.at)).toEqual([seconds("08:50")]);
+});
+
+test("a change that arrived unanswered, then edited: it goes on from there", async () => {
+  state = { ...state, laps: [addedLap()] };
+  await show();
+  press(EDIT);
+  setTime("08:50");
+  loseAnswers();
+  press(t("fix.save"));
+  await vi.waitFor(() => expect(wrong()).toBe(t("fix.offline")));
+  connected();
+  setTime("08:55");
+  press(t("fix.save"));
+  await vi.waitFor(() => expect(wrong()).toMatch(/^An earlier try was saved: 08:50/));
+  press(t("fix.save"));
+  await saying("Lap changed: 08:55.");
+  expect(state.laps.map((lap) => lap.at)).toEqual([seconds("08:55")]);
+});
+
+test("lifts without pistes that arrived unanswered, then edited: said, with their Undo", async () => {
+  await show();
+  await fill("08:40", ["Far Gondola"], []);
+  loseAnswers();
+  press(t("fix.save"));
+  await vi.waitFor(() => expect(wrong()).toBe(t("fix.offline")));
+  connected();
+  await tick("Long Run");
+  press(t("fix.save"));
+  await vi.waitFor(() => expect(wrong()).toMatch(/Lifts saved: 08:40/));
+  expect(tickedRows()).toEqual(["Long Run"]);
+  press(/^Undo/);
+  await saying(t("fix.undone"));
+  press(t("fix.save"));
+  await saying("Lap added: 08:40.");
+  expect(state.laps).toHaveLength(1);
+  expect(liftsShown()).toEqual(["Sunny Chair", "Second Chair"]);
+});
+
+test("a try of a form that was cancelled isn't taken over by the next form", async () => {
+  await show();
+  await fill("08:40");
+  loseAnswers();
+  press(t("fix.save"));
+  await vi.waitFor(() => expect(wrong()).toBe(t("fix.offline")));
+  press(t("fix.cancel"));
+  connected();
+  await fill("09:45");
+  await readAgain();
+  await vi.waitFor(() => expect(cards()).toHaveLength(3));
+  press(t("fix.save"));
+  await saying("Lap added: 09:45.");
+  expect(state.laps.map((lap) => lap.at)).toEqual([seconds("08:40"), seconds("09:45")]);
+});
+
+const tap = (name: string, y: number) => fireEvent.click(screen.getByRole("button", { name }), { detail: 1, clientX: 100, clientY: y });
+
+test("the second tap of a double tap does nothing in the form that it opened, nor on the button that comes back", async () => {
+  await show();
+  tap(t("fix.lapAdd"), 200);
+  clock += 100;
+  tap(t("fix.cancel"), 210);
+  expect(form()).not.toBeNull();
+  clock += 500;
+  tap(t("fix.cancel"), 210);
+  expect(form()).toBeNull();
+  clock += 100;
+  tap(t("fix.lapAdd"), 205);
+  expect(form()).toBeNull();
+});
+
+test("a cancelled form's try that arrived doesn't hide why the next form isn't saved", async () => {
+  await show();
+  await fill("08:40");
+  loseAnswers();
+  press(t("fix.save"));
+  await vi.waitFor(() => expect(wrong()).toBe(t("fix.offline")));
+  press(t("fix.cancel"));
+  await fill("09:45");
+  // Reads work again, the write is refused
+  connected();
+  write = () => refusal(422, "no_room");
+  await readAgain();
+  press(t("fix.save"));
+  await vi.waitFor(() => expect(wrong()).toBe(t("fix.noRoom")));
+});
+
+test("the lifts are those of the run that follows the time", async () => {
+  await show();
+  await fill("08:40", ["Far Gondola"], []);
+  expect(reads.filter((path) => path.endsWith("/lifts"))).toEqual(["/api/v1/days/7/runs/100/lifts"]);
 });
 
 test("409: the entries stay, Undo goes, nothing is overwritten, and the next save has the new revision", async () => {

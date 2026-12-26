@@ -44,14 +44,28 @@ type LapOpen = {
   entries: LapEntries;
   /** Counts how often the map has changed. */
   round: number;
+  /** Tells this form from one opened before or after it, also once it goes on as the change of a lap it has added. */
+  form: number;
   error: FormError | null;
 };
 type Open = Form | PisteOpen | LapOpen | null;
 /** A write as it was sent, and what to do once it is done. */
-type Attempt = { key: string; action: Action; known: number[]; finish: (answer: Answer) => void };
-/** Where the last change can be taken back to, and what has the focus after that. */
-/** `ways`: what a run had before a piste write, to tell whether its Undo gave that. `rest`: the writes after `write`. */
-type Back = { write: Action; rest?: Action[]; focus: string; ways?: { runId: number; ids: number[] } };
+type Attempt = {
+  key: string;
+  action: Action;
+  known: number[];
+  /** `stays`: the form goes on. */
+  finish: (answer: Answer, stays?: boolean) => void;
+  form?: number;
+  older?: Attempt | null;
+};
+/** A lap's tries that got no answer, the last first: any of them can have arrived. */
+const triesOf = (last: Attempt | null | undefined): Attempt[] => (last ? [last, ...triesOf(last.older)] : []);
+/**
+ * Where the last change can be taken back to, and what has the focus after that. `ways`: what a run had before a piste
+ * write, to tell whether its Undo gave that. `rest`: the writes after `write`. `partly`: some before it are done.
+ */
+type Back = { write: Action; rest?: Action[]; partly?: boolean; focus: string; ways?: { runId: number; ids: number[] } };
 /** The write, for a day that is at this revision. */
 const from = (write: Action, revision: string): Action => ("body" in write ? ({ ...write, body: { ...write.body, revision } } as Action) : { ...write, revision });
 
@@ -92,7 +106,7 @@ function runOf(form: Form | PisteOpen, runs: FixRun[]) {
   return Math.max(0, runs.findLastIndex((run) => Date.parse(run.from) <= Date.parse(form.from)));
 }
 
-const hasLap = (now: Rides, lap: AddedLap) => lapsOf(now).some(({ at }) => at === lap.at);
+const lapNow = (now: Rides, lap: AddedLap) => lapsOf(now).find(({ at }) => at === lap.at);
 
 /** What the form would send, and how a try of it is told from another. */
 const lapSent = ({ lap, entries: { time, lifts, pistes } }: LapOpen, revision: string) => {
@@ -118,6 +132,7 @@ export function FixPage({ id }: { id: number }) {
   // From the send until its outcome is on the page
   const [running, setRunning] = useState(false);
   const [lapSaved, setLapSaved] = useState(false);
+  const forms = useRef(0);
   // What gets the focus once it is drawn: every change of it comes with a change of the page
   const focus = useRef<string | null>(null);
   const setFocus = (target: string) => {
@@ -256,7 +271,7 @@ export function FixPage({ id }: { id: number }) {
       return null;
     }
     const unknown = done.failure === "offline" || done.failure === "server";
-    const lost = earlier ?? (unknown ? next : null);
+    const lost = earlier ?? (unknown ? { ...next, older: next.form ? unanswered : null } : null);
     // Only a read made after this send: an older one says nothing about it, and its revision is no use to Undo
     const arrived = lost && done.read ? landed(lost, done.read) : null;
     if (lost && arrived) {
@@ -270,15 +285,24 @@ export function FixPage({ id }: { id: number }) {
   const landed = (sent: Attempt, now: Rides) => (written(sent.action, now) ? outcome(sent.action, now, timeOf, sent.known) : null);
   // What the open form changes is gone from the fresh runs: it has nothing left to change
   const openLap = open?.kind === "lap" ? open : null;
-  const isGone = openLap ? openLap.lap !== null && rides !== undefined && !hasLap(rides, openLap.lap) : runIndex < 0;
+  const isGone = openLap ? openLap.lap !== null && rides !== undefined && !lapNow(rides, openLap.lap) : runIndex < 0;
   const vanished = open !== null && rides !== undefined && isGone && !busy;
-  // An answer that got lost, and a later read that shows the write. An open form settles it with its next save, that of a lap
-  // at once: its own time would be taken
-  const same = openLap !== null && unanswered?.key === lapSent(openLap, "").key;
-  const shownSince = unanswered && (!open || vanished || same) && !running && rides ? landed(unanswered, rides) : null;
-  if (unanswered && shownSince) {
+  // An answer that got lost, and a later read that shows the write. An open form settles it with its next save, that of a
+  // lap at once: its own time would be taken
+  const lapKey = openLap && lapSent(openLap, "").key;
+  const settles = (sent: Attempt) => !open || vanished || (openLap && (sent.key === lapKey || sent.form === openLap.form));
+  const arrivedTry = !running && rides && triesOf(unanswered).find((sent) => settles(sent) && landed(sent, rides));
+  if (arrivedTry) {
+    const { key, action, form, finish } = arrivedTry;
+    // Edited since that try: the form goes on, as a change of what is there now
+    const stays = form !== undefined && form === openLap?.form && key !== lapKey;
     setUnanswered(null);
-    unanswered.finish(shownSince);
+    finish(landed(arrivedTry, rides)!, stays);
+    if (stays && (action.type === "addLap" || action.type === "changeLap")) {
+      const lap = lapAs(rides, action.body, timeOf) ?? null;
+      setOpen({ ...openLap, lap, error: { text: t(lap ? "fix.lapEarlier" : "fix.lapOnlyLifts", { time: action.body.time }) } });
+      setNote(null);
+    }
   } else if (vanished) {
     setOpen(null);
     setNote({ text: t(openLap ? "fix.lapGone" : "fix.gone"), isChange: false });
@@ -433,39 +457,44 @@ export function FixPage({ id }: { id: number }) {
     const entries = lap
       ? { time: timeOf(instantOf(lap)), lifts: lap.lifts.map(({ lift_id, name, type }) => ({ id: lift_id, name, type })), pistes: lap.pistes }
       : { time: "", lifts: [], pistes: [] };
-    setOpen({ kind: "lap", lap, entries, round: 0, error: null });
+    setOpen({ kind: "lap", lap, entries, round: 0, form: ++forms.current, error: null });
   };
 
   const saveLap = async () => {
     if (!openLap || !free || !rides || busy || !openLap.entries.lifts.length) return;
     const { lap } = openLap;
     const { action, body, key } = lapSent(openLap, rides.revision);
+    const before = lap && bodyOf(lap, rides.revision, timeOf);
+    if (lap) {
+      // Changed elsewhere, and read since the form was opened: no 409 would tell
+      const now = lapNow(rides, lap)!;
+      if (JSON.stringify(bodyOf(now, rides.revision, timeOf)) !== JSON.stringify(before)) {
+        return setOpen({ ...openLap, lap: now, error: { text: t("fix.dayChanged") } });
+      }
+      // A try without an answer may still have changed it
+      if (!unanswered && JSON.stringify(before) === JSON.stringify(body)) return cancel();
+    }
     const wrong = free.wrong(body.time);
     if (wrong) return setOpen({ ...openLap, error: { field: "time", text: wrong } });
-    let before: LapBody | null = null;
-    if (lap) {
-      const tried = unanswered?.action.type === "changeLap" && unanswered.action.at === lap.at ? unanswered.action.body : null;
-      const now = lapsOf(rides).find(({ at }) => at === lap.at)!;
-      // What the form opened with, where the lap shows what a try without an answer sent; else someone else changed it
-      before = bodyOf(tried && lapAs(rides, tried, timeOf) === now ? lap : now, rides.revision, timeOf);
-      if (!tried && JSON.stringify(before) === JSON.stringify(body)) return cancel();
-    }
     const known = rideIds(rides);
     const failure = await attempt({
       key,
       action,
       known,
-      finish: (answer) => {
+      form: openLap.form,
+      finish: (answer, stays) => {
         const [write, ...rest] = lapUndo(action, answer, timeOf, known, before);
         keepUndo(write ? { write, rest, focus: lap ? lapId(lap.at) : ADD_LAP_ID } : null);
         say(t(body.pistes.length ? (lap ? "fix.lapChanged" : "fix.lapAdded") : "fix.lapOnlyLifts", { time: body.time }), true);
         setLapSaved(true);
-        close(write && "at" in write ? lapId(write.at) : write?.type === "remove" ? changeId(write.rideId) : ADD_LAP_ID);
+        if (!stays) close(write && "at" in write ? lapId(write.at) : write?.type === "remove" ? changeId(write.rideId) : ADD_LAP_ID);
       },
     });
     if (!failure) return;
-    // The page closes the form of a lap that is gone, and says so
-    if (failure === "gone" && lap && !hasLap(client.getQueryData<Rides>(ridesKey(id)) ?? rides, lap)) return;
+    const fresh = client.getQueryData<Rides>(ridesKey(id)) ?? rides;
+    const now = lap && lapNow(fresh, lap);
+    // The page closes the form of a lap that is gone, and tells of an earlier try that has arrived
+    if ((failure === "gone" && lap && !now) || triesOf(unanswered).some((sent) => settles(sent) && landed(sent, fresh))) return;
     const mapped = failure === "notOne";
     if (mapped) void client.resetQueries({ queryKey: liftPistesKey(id) });
     const error: FormError =
@@ -473,10 +502,10 @@ export function FixPage({ id }: { id: number }) {
         ? { field: "time", text: t("fix.noRoom") }
         : { text: t(mapped ? "fix.lapNotOne" : failure === "gone" ? "fix.dayChanged" : FAILURES[failure]) };
     setNote(null);
-    setOpen((now) =>
-      now?.kind === "lap"
-        ? { ...now, error, ...(mapped && { round: now.round + 1, entries: { ...now.entries, pistes: [] } }) }
-        : now,
+    setOpen((form) =>
+      form?.kind === "lap"
+        ? { ...form, ...(now && { lap: now }), error, ...(mapped && { round: form.round + 1, entries: { ...form.entries, pistes: [] } }) }
+        : form,
     );
   };
 
@@ -499,13 +528,15 @@ export function FixPage({ id }: { id: number }) {
   };
 
   const takeBack = async () => {
+    // It may move or remove the lap whose form is open
+    if (undo && !busy && openLap?.lap) setOpen(null);
     // The lifts of a lap without pistes go one by one. After a failure the rest is kept
     for (let next = undo; next; ) next = await takeBackStep(next);
   };
   /** Answers the write that comes next, or null after the last one or a failure. */
   const takeBackStep = async (step: Back): Promise<Back | null> => {
     if (!rides || busy) return null;
-    const { write, focus: target, ways, rest = [] } = step;
+    const { write, focus: target, ways, rest = [], partly } = step;
     let next: Back | null = null;
     let waiting = true;
     const key = `undo ${JSON.stringify(write)}`;
@@ -516,7 +547,7 @@ export function FixPage({ id }: { id: number }) {
       finish: (answer) => {
         const [following, ...others] = rest;
         if (following) {
-          next = { ...step, write: from(following, answer.revision), rest: others };
+          next = { ...step, write: from(following, answer.revision), rest: others, partly: true };
           keepUndo(next);
           // Told by a later read
           if (!waiting) say(t("fix.partUndone"));
@@ -532,14 +563,16 @@ export function FixPage({ id }: { id: number }) {
     });
     waiting = false;
     if (!failure) return next;
+    const tell = (text: string) => {
+      say(partly ? `${t("fix.partUndone")} ${text}` : text);
+      return null;
+    };
     // Outside its run, there already, no room, or no piste any more: it will not be different the next time
     if (failure === "outside" || failure === "there" || failure === "notOne" || failure === "noRoom") keepUndo(null);
     if (write.type.endsWith("Lap") && (failure === "notOne" || failure === "noRoom" || failure === "gone")) {
-      say(t(failure === "gone" && write.type !== "addLap" ? "fix.lapGone" : "fix.lapCantPutBack"));
-      return null;
+      return tell(t(failure === "gone" && write.type !== "addLap" ? "fix.lapGone" : "fix.lapCantPutBack"));
     }
-    say(t(write.type === "addPiste" && failure === "there" ? "fix.pisteThere" : FAILURES[failure]));
-    return null;
+    return tell(t(write.type === "addPiste" && failure === "there" ? "fix.pisteThere" : FAILURES[failure]));
   };
 
   const areas = [...(day.area ? [day.area] : []), ...day.other_areas].map((area) => area.name);
