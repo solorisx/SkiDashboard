@@ -35,7 +35,7 @@ One file of any size, and the web service doesn't send it. A new service and sec
 
 **`DataDownload`** (new, app `core`): at most one per user.
 - `user`: one to one, deleted with the user
-- `status`: `waiting`, `ready` or `failed`
+- `status`: `waiting`, `ready`, `failed` or `too_large`
 - `requested_on`
 - `expires_on`: empty until ready, then 24 hours later
 
@@ -45,19 +45,19 @@ One file of any size, and the web service doesn't send it. A new service and sec
 - `data`: the ZIP, binary
 - `size_bytes`
 
-**Preparing.** One download at a time over all users; others wait. The parts and the status `ready` are saved together, so a half-finished download is never offered. Preparing again replaces the earlier download.
+**Preparing.** One download at a time over all users; others wait. The parts and the status `ready` are saved in one transaction, so a half-finished download is never offered. Preparing again replaces the earlier download.
 
 **Limits.**
 - A part is at most 10 MB. An uploaded file is never split: one that is larger (at most 25 MB) is a part of its own.
-- Preparing takes at most 10 minutes and gives at most 100 MB without the uploaded files, enough for about 2,800 days like those measured. Beyond that it fails, and the page names the contact address.
+- Preparing takes at most 5 minutes and gives at most 100 MB without the uploaded files, enough for about 2,800 days like those measured. Beyond that the status is `too_large`, and the page names the contact address.
 
-**Access.** Only the signed-in owner, after confirming. No link works without signing in. Details: planning #443.
+**Access.** Only the signed-in owner, after confirming; one hour later the password or code is asked for again. No link works without signing in. One part at a time per user. Details: planning #443.
 
 **Deletion.**
 - After 24 hours nothing is served any more; an hourly task deletes the rows.
 - The user can delete the download earlier.
-- Deleting the account deletes both tables' rows with it, in the same transaction.
-- If the task dies, nothing of its work is saved. A download that still waits after an hour counts as failed. The user can prepare a new one, and the hourly task deletes the old row.
+- Deleting the account deletes both tables' rows with it, in the same transaction. The database does this itself (`ON DELETE CASCADE`), so it also works for a version that doesn't know the tables.
+- If the task dies, nothing of its work is saved. After 12 minutes the user can start the same download again; one that still waits after an hour counts as failed. The hourly task deletes what is left.
 
 **Contents.** Tokens and the password hash are never included. Times and heights per point are not stored for Strava days, so they can't be included; the README in the download says so.
 
@@ -65,10 +65,10 @@ One file of any size, and the web service doesn't send it. A new service and sec
 
 - **Schema:** one additive, reversible migration with two tables. No existing row changes.
 - **Personal data:** a second copy of the days exists for up to 24 hours and a little longer until it is deleted. A day the user deletes meanwhile stays in a prepared download until then. Backups made meanwhile hold it too. The privacy page says this.
-- **Going back to the previous version:** it doesn't know the tables, so nothing there expires, and it can't delete an account that has a download. Both tables must therefore be emptied when going back; nothing is lost, as they hold only copies. Reversing the migration does the same.
+- **Going back to the previous version:** it works on the new schema without a manual step, deleting accounts included. It offers no prepared download, but doesn't delete what is stored either: rows stay longer than 24 hours unless the two tables are emptied. Nothing is lost by that, as they hold only copies. Reversing the migration drops them.
 - **Easier:** more ski days than fit into one request; web requests stay short.
 - **Harder:** a user with many files downloads several parts. The format changes from one JSON file to one per day.
-- **Load:** one of the two worker places is taken for as long as a download is prepared.
+- **Load:** one worker place is taken while a download is prepared.
 - **Follow-ups:** contents of the download; tables, task and clean-up; page and parts.
 
 ## Open questions
