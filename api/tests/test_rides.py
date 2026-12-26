@@ -149,6 +149,12 @@ class Reading(RideTestCase):
             (first["id"], first["from"], first["until"], first["add_at"]),
             (self.laps[0].pk, "2026-01-14T23:30:00Z", "2026-01-15T00:05:00Z", "2026-01-14T23:45:00Z"),
         )
+        # When the recording has the run, whatever was ridden before it, and also for a run without a lift
+        self.assertEqual(
+            [run["started_at"] for run in data["runs"]],
+            [lap.start_time.strftime("%Y-%m-%dT%H:%M:%SZ") for lap in self.laps],
+        )
+        self.assertNotEqual(second["started_at"], second["from"])
         self.assertEqual(first["start"], {"lat": 46.0, "lon": 7.0})
         self.assertEqual(
             first["lifts"],

@@ -44,6 +44,7 @@ class RunPisteOut(PisteRideOut):
 class RidesRun(Schema):
     id: int
     from_: Instant = Field(alias="from")  # a keyword: the operations answer by alias
+    started_at: Instant  # of the recording: ``from`` is the end of the run before
     until: Instant
     add_at: Instant
     start: StartPoint
@@ -164,6 +165,7 @@ def _rides(request, activity):
             {
                 "id": lap.pk,
                 "from": start,
+                "started_at": lap.start_time,
                 "until": ride_edits.lap_end(lap),
                 "add_at": add_at,
                 "start": {"lat": round(lap.start_position.y, 3), "lon": round(lap.start_position.x, 3)},

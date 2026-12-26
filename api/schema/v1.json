@@ -4147,6 +4147,11 @@
           "start": {
             "$ref": "#/components/schemas/StartPoint"
           },
+          "started_at": {
+            "format": "date-time",
+            "title": "Started At",
+            "type": "string"
+          },
           "until": {
             "format": "date-time",
             "title": "Until",
@@ -4156,6 +4161,7 @@
         "required": [
           "id",
           "from",
+          "started_at",
           "until",
           "add_at",
           "start",
