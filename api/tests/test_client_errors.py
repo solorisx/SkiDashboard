@@ -45,6 +45,11 @@ class ClientErrorTestCase(TestCase):
             (self.assets / name).touch()
         (self.assets / "folder.js").mkdir()
         (self.assets.parent / "outside.js").touch()
+        for language in ("de", "xx"):
+            (self.assets / language).mkdir()
+            (self.assets / language / ASSET).touch()
+        (self.assets / "de" / "folder").mkdir()
+        (self.assets / "de" / "folder" / ASSET).touch()
         self.user = User.objects.create_user("skier", PROBE, "pw")
         UserProfile.objects.create(user=self.user, profile_confirmed=True)
         overrides = override_settings(BASE_DIR=self.base, NEW_CLIENT_USER_IDS={self.user.pk})
@@ -103,6 +108,13 @@ class AcceptedTests(ClientErrorTestCase):
             self.assertIn(line, message.body)
         for absent in ("only in the server logs", "Logger:", "Task:", "None", PROBE, "last client report"):
             self.assertNotIn(absent, message.body)
+
+    def test_a_script_of_another_language(self):
+        with self.queue() as queued:
+            self.assertEqual(self.post(self.body(asset=f"de/{ASSET}")).status_code, 204)
+        send_error_report(queued[0])
+        self.assertEqual(mail.outbox[0].subject, f"[SlopeLog] TypeError in static/app/assets/de/{ASSET}")
+        self.assertIn(f"  static/app/assets/de/{ASSET}:3:14\n", mail.outbox[0].body)
 
     def test_every_name_route_and_script(self):
         fields = ClientErrorIn.model_json_schema()["properties"]
@@ -181,6 +193,18 @@ class RefusedTests(ClientErrorTestCase):
                 f"{ASSET}\n",
                 f"{'a' * 98}.js",
                 f"/{ASSET}",
+                f"xx/{ASSET}",
+                f"fr/{ASSET}",
+                f"de//{ASSET}",
+                f"de/de/{ASSET}",
+                f"de/folder/{ASSET}",
+                f"de/../{ASSET}",
+                f"de/../de/{ASSET}",
+                f"../assets/{ASSET}",
+                f"de\\{ASSET}",
+                "de/missing.js",
+                "de/",
+                "de",
             ],
             "line": [0, 1_000_001, "3", 3.5, True, None],
             "column": [0, 10_000_001, "14", False],
