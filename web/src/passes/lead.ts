@@ -1,4 +1,5 @@
 import type { Money, SeasonPass, TicketDays } from "../api/passes";
+import { formatNumber } from "../format";
 import { t, tn } from "../messages/passes";
 import { atLeastTotals, hasEnded, isZero, lowerBound, money, name, totalsText } from "./PassesPage";
 
@@ -14,13 +15,21 @@ const rank = (pass: SeasonPass) => (inUse(pass) ? ["open", "unpriced", "paid_off
 export const inOrder = (passes: SeasonPass[]) =>
   passes.toSorted((a, b) => rank(a) - rank(b) || (rank(a) === 0 ? openFirst(a, b) : 0));
 
-/** What the passes saved together, added up in whole cents; `null` across currencies and when it is nothing. */
+/** The pass needs more days than there are from today to its last day, both counted. Unknown days are not too many. */
+const outOfTime = (pass: SeasonPass, now: string) =>
+  (pass.verdict.more_days ?? 0) > (Date.parse(pass.valid_until) - Date.parse(now)) / 86_400_000 + 1;
+
+/**
+ * What the passes saved together, added up in whole cents; `null` across currencies, and unless two or more saved
+ * something: a single saving stands on its card already.
+ */
 function saved(passes: SeasonPass[]): Money | null {
   const savings = passes.flatMap((pass) => pass.verdict.saving ?? []);
   const currency = savings[0]?.currency;
   if (!currency || savings.some((saving) => saving.currency !== currency)) return null;
-  const cents = savings.reduce((sum, { amount }) => sum + Math.round(Number(amount) * 100), 0);
-  return cents > 0 ? { amount: (cents / 100).toFixed(2), currency } : null;
+  const cents = savings.map(({ amount }) => Math.round(Number(amount) * 100)).filter(Boolean);
+  if (cents.length < 2) return null;
+  return { amount: (cents.reduce((sum, each) => sum + each) / 100).toFixed(2), currency };
 }
 
 /**
@@ -42,16 +51,30 @@ export function passLead(
   const used = current.filter(inUse);
   if (!used.length) return { text: tn("lead.waiting", current.length) };
 
-  if (used.every((pass) => pass.verdict.state === "paid_off")) {
+  const paid = used.filter((pass) => pass.verdict.state === "paid_off");
+  if (paid.length === used.length) {
     if (used.length === 1) return { text: t("lead.paidOff", { pass: name(used[0]!) }) };
+    // Another current pass has no ski day: what is said of the others is not said of it
+    const some = used.length < current.length;
     const sum = saved(used);
-    if (!sum) return { text: t("lead.allPaidOff") };
+    if (!sum) return { text: t(some ? "lead.usedPaidOff" : "lead.allPaidOff") };
     const amount = money(sum);
     const atLeast = used.some((pass) => lowerBound(pass.verdict));
-    return { text: t("lead.saved", { amount: atLeast ? t("passes.atLeast", { amount }) : amount }) };
+    return { text: t(some ? "lead.usedSaved" : "lead.saved", { amount: atLeast ? t("passes.atLeast", { amount }) : amount }) };
   }
-  const [next] = used.filter((pass) => pass.verdict.state === "open").toSorted(openFirst);
-  if (next) return { text: t(used.length === 1 ? "lead.onItsWay" : "lead.next", { pass: name(next) }) };
+  const open = used.filter((pass) => pass.verdict.state === "open").toSorted(openFirst);
+  if (open.length) {
+    const next = open.find((pass) => !outOfTime(pass, now));
+    if (next) return { text: t(used.length === 1 ? "lead.onItsWay" : "lead.next", { pass: name(next) }) };
+    const [late] = open;
+    const { more_days, from_lowest } = late!.verdict;
+    // Counted at the lowest price of a range, the days are at most that many
+    const key = from_lowest ? "lead.needsAtMost" : "lead.needs";
+    return { text: tn(key, more_days!, { pass: name(late!), count: formatNumber(more_days!) }) };
+  }
+  // None is open, so another in use lacks prices: what is known of the rest is said
+  if (paid.length === 1) return { text: t("lead.paidOff", { pass: name(paid[0]!) }) };
+  if (paid.length) return { text: t("lead.somePaidOff", { count: formatNumber(paid.length), total: formatNumber(current.length) }) };
   if (used.some((pass) => pass.verdict.state === "unpriced")) return { text: tn("lead.unpriced", used.length) };
   return null;
 }

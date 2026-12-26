@@ -245,6 +245,9 @@ test("all time: a row per season with the days of each month, leading to the sea
   expect(cells[1]).toEqual(["Season26/273 days", "0", "3", "0", "0", "0", "0", "3"]);
   expect(cells[2]).toEqual(["Season25/2645 days", "4", "9", "8", "11", "8", "5", "45"]);
   expect(cells).toHaveLength(9);
+  // Six days and more stand out, in the colour of what is ridden
+  const ridden = [...table.querySelectorAll("tr")[2]!.querySelectorAll("td > span")].map((mark) => mark.classList.contains("bg-ridden"));
+  expect(ridden.slice(0, 6)).toEqual([false, true, true, true, true, false]);
   expect(screen.getByRole("link", { name: /^Season\s*25\/26$/ }).getAttribute("href")).toBe("/season?season=2025-2026");
   expect(screen.getByRole("table", { name: "Ski days by month" })).toBe(table);
   // Six months fit: no region to scroll
@@ -365,4 +368,5 @@ test("only a day with something new has a sign besides its colour, and the legen
   await screen.findByRole("heading", { name: "Ski days" });
   expect(marks().map((mark) => mark.querySelectorAll('[data-sign][aria-hidden="true"]').length)).toEqual([0, 1, 1, 0]);
   expect(["Something new", "Ski day"].map((text) => screen.getByText(text).querySelectorAll("[data-sign]").length)).toEqual([1, 0]);
+  expect(screen.getByText("Ski day").querySelector(".bg-ridden")).not.toBeNull();
 });

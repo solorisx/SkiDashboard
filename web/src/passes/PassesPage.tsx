@@ -360,7 +360,7 @@ export function PassesPage() {
           {t("passes.title")}
         </Heading>
         {(lead || loading) && (
-          <p data-lead className="min-h-[1lh] py-1 text-[length:max(1rem,min(1.75rem,9vw))] leading-tight font-extrabold tracking-tight text-balance wrap-break-word hyphens-auto">
+          <p data-lead className={`box-content min-h-[1lh] py-1 ${lead ? "" : "max-sm:min-h-[2lh]"} text-[length:max(1rem,min(1.75rem,9vw))] leading-tight font-extrabold tracking-tight text-balance wrap-break-word hyphens-auto`}>
             {lead?.text}
           </p>
         )}
