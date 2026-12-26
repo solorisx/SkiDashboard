@@ -44,7 +44,7 @@ Polar users can bring ski days only through Strava or as files. Polar's [API v4]
 
 **Deleted days.** `IgnoredSource` gets optional `start` and `end`. Every delete here fills them, also for days from files, which so far left no row; such a row doesn't stop a new upload. All rows are in the list of deleted days; restoring one lets Polar's copy come. Polar sessions that overlap a deleted day are skipped. Rows from before have no times: such a day can return once. Sessions deleted at Polar are not reported, so the day stays.
 
-**Disconnecting** deletes the connection; days stay. The agreement (3.3) also demands that the token is **revoked**; v4 documents no way. Polar is asked before others can connect.
+**Disconnecting** deletes the connection; days stay. The agreement (3.3) also demands that the token is **revoked**; v4 documents no way. So our tokens are deleted and the screen links to Polar's account page. The owner decided not to ask Polar.
 
 **Privacy.** The list returns all sports, with heart rate and notes. The Polar card and the privacy page say that it is read and only ski days are kept. The page and the download also name the times kept of a deleted day.
 
@@ -68,8 +68,7 @@ Polar users can bring ski days only through Strava or as files. Polar's [API v4]
 For the owner:
 
 1. Accept Polar's agreement in your own name, with the duty to delete? *Yes.*
-2. No launch for others before Polar has answered on revoking? *Yes.*
-3. A day deleted **on Strava** can return from Polar, where it still exists. *Accept.*
-4. Tokens readable like Strava's, not encrypted as first proposed? *Yes.*
+2. A day deleted **on Strava** can return from Polar, where it still exists. *Accept.*
+3. Tokens readable like Strava's, not encrypted as first proposed? *Yes.*
 
 With a real account: are a route's heights good enough for lifts, is a missing offset always zero, which ids do the two sports have?
