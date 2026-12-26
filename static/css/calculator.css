@@ -23,6 +23,9 @@
 .box > * + * { margin-top: 0.75rem; }
 .calculator .box h2 { margin: 0; font-size: 1.125rem; }
 .calculator .verdict h2 { font-size: 1.5rem; line-height: 1.25; overflow-wrap: break-word; }
+@media (max-width: 30em) {
+    .calculator .verdict h2:where(:lang(de), :lang(fr)) { font-size: min(1.5rem, 11vw); }
+}
 .verdict > * + * { margin-top: 0.25rem; }
 .total { font-size: 1.125rem; font-weight: 800; }
 .small, .box small { font-size: 0.875rem; color: var(--sl-text-muted); }
@@ -50,6 +53,7 @@
 .calculator .own { margin-top: 0.5rem; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.25rem 0.5rem; }
 .own label { flex: 1 1 10em; min-width: 0; font-size: 0.875rem; color: var(--sl-text-secondary); overflow-wrap: break-word; }
 .calculator .own input { width: 6.5rem; }
+.calculator .own input[aria-invalid="true"] { border-color: var(--sl-danger-text); }
 .own, .copy, .enter { scroll-margin-top: 1rem; }
 .enter { display: inline-block; min-height: 1.5rem; }
 .copy .button + p { margin-top: 0.25rem; }

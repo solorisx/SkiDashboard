@@ -39,7 +39,7 @@ urlpatterns = [
     path("page/", page, name="page"),
     path("broken/", broken, name="broken"),
     path("now/", language_now, name="now"),
-    path("de/", include(([path("page/", page, name="page")], "app"), namespace="de")),
+    path("other/", include(([path("page/", page, name="page")], "app"), namespace="other")),
 ]
 
 
@@ -138,11 +138,11 @@ class TranslatedPageTests(TestCase):
             self.assertEqual(self.text("de"), "en Yes")
 
     def test_only_the_listed_one_of_two_routes_with_one_name(self):
-        with live_languages("de"), listed("de:page"):
-            self.assertEqual(self.text("de", "/de/page/"), "de Ja")
+        with live_languages("de"), listed("other:page"):
+            self.assertEqual(self.text("de", "/other/page/"), "de Ja")
             self.assertEqual(self.text("de"), "en Yes")
         with live_languages("de"), listed("page"):
-            self.assertEqual(self.text("de", "/de/page/"), "en Yes")
+            self.assertEqual(self.text("de", "/other/page/"), "en Yes")
 
     def test_the_next_request_is_english_again(self):
         self.client.raise_request_exception = False
@@ -212,7 +212,15 @@ class OtherPagesTests(TestCase):
         return before[1].decode()
 
     def test_the_front_page(self):
-        self.assert_unchanged(reverse("landing"))
+        """Only its links to the other languages are new (core/tests_public_pages.py)."""
+        with live_languages(""):
+            before = self.answer(reverse("landing"))
+        with live_languages("de"):
+            status, html, headers = self.answer(reverse("landing"), HTTP_ACCEPT_LANGUAGE="de")
+        html = re.sub(rb'\s*<link rel="alternate" hreflang[^>]*>', b"", html)
+        html = re.sub(rb'<nav class="languages".*?</nav>', b"", html, flags=re.S)
+        self.assertEqual((status, html), before[:2])
+        self.assertEqual(headers.keys(), before[2].keys())
 
     def test_an_old_page_with_a_percentage_in_a_style_and_the_admin(self):
         self.client.force_login(self.staff)

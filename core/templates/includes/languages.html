@@ -1,0 +1,4 @@
+{% load i18n %}{% if languages %}<nav class="languages" aria-label="{% trans "Language" %}">
+            {% for language in languages %}<a href="{{ language.address }}" lang="{{ language.code }}" hreflang="{{ language.code }}"{% if language.current %} aria-current="page"{% endif %}>{{ language.name }}</a>{% if not forloop.last %}<span aria-hidden="true">·</span>{% endif %}
+            {% endfor %}
+        </nav>{% endif %}

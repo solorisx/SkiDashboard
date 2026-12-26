@@ -1,23 +1,24 @@
-{% extends "base/account.html" %}
-{% load i18n static %}
+{% extends "base/public.html" %}
+{% load i18n public_links static %}
 {# The public front page. The example card is the one of the new client's welcome (web/src/days/Welcome.tsx), made up. #}
 
-{% block title %}Slopelog · Which lifts and pistes did you ride?{% endblock %}
+{% block title %}Slopelog · {% trans "Which lifts and pistes did you ride?" %}{% endblock %}
 
 {% block head %}
-    <meta name="description" content="Slopelog reads the recording of your ski day. It names the lifts and pistes, and marks the ones that were new to you.">
+    {{ block.super }}
+    <meta name="description" content="{% trans "Slopelog reads the recording of your ski day. It names the lifts and pistes, and marks the ones that were new to you." %}">
     <link rel="stylesheet" href="{% static 'css/landing.css' %}">
 {% endblock %}
 
 {% block page_class %} landing{% endblock %}
 
-{% block top %}<a class="sign-in" href="{% url 'account_login' %}">Sign in</a>{% endblock %}
+{% block top %}<a class="sign-in" href="{% url 'account_login' %}">{% trans "Sign in" %}</a>{% endblock %}
 
 {% block main %}
 <div class="hero">
     <div class="intro">
-        <h1>Which lifts and pistes did you ride?</h1>
-        <p>Slopelog reads the recording of your ski day. It names the lifts and pistes, and marks the ones that were new to you.</p>
+        <h1>{% trans "Which lifts and pistes did you ride?" %}</h1>
+        <p>{% trans "Slopelog reads the recording of your ski day. It names the lifts and pistes, and marks the ones that were new to you." %}</p>
     </div>
 
     <figure class="example" aria-labelledby="example">
@@ -30,45 +31,45 @@
                 <rect x="107" y="28" width="10" height="8" rx="2"/>
             </g>
         </svg>
-        <figcaption id="example">Example</figcaption>
-        <p class="fresh"><mark>2 new lifts · 1 new piste</mark></p>
+        <figcaption id="example">{% trans "Example" %}</figcaption>
+        <p class="fresh"><mark>{% trans "2 new lifts · 1 new piste" %}</mark></p>
         <ul>
             <li>
                 <span class="sign lift" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M2 4.5 22 2.5M12 3.5V8M6.5 8h11A2.5 2.5 0 0 1 20 10.5V18a3.5 3.5 0 0 1-3.5 3.5h-9A3.5 3.5 0 0 1 4 18v-7.5A2.5 2.5 0 0 1 6.5 8ZM4 15h16M12 8v7"/></svg></span>
-                <span><strong>Marmot Gondola</strong> <small>gondola</small></span>
+                <span><strong>{% trans "Marmot Gondola" %}</strong> <small>{% trans "gondola" %}</small></span>
             </li>
             <li>
                 <span class="sign lift" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M2 4.5 22 2.5M12 3.5V13M4.5 10v9M19.5 10v9M4.5 13h15M2.5 19h19"/></svg></span>
-                <span><strong>Larch Chairlift</strong> <small>chairlift</small></span>
+                <span><strong>{% trans "Larch Chairlift" %}</strong> <small>{% trans "chairlift" %}</small></span>
             </li>
             <li>
                 <span class="sign piste" aria-hidden="true">7</span>
-                <span><strong>Chamois Run</strong> <small>red</small></span>
+                <span><strong>{% trans "Chamois Run" %}</strong> <small>{% trans "red" %}</small></span>
             </li>
         </ul>
     </figure>
 
     <div class="start">
-        <a class="button" href="{% url 'account_signup' %}">Create account</a>
+        <a class="button" href="{% url 'account_signup' %}">{% trans "Create account" %}</a>
     </div>
 </div>
 
 <div class="points">
     <section>
-        <h2>What is left</h2>
-        <p>A map of each ski area shows what you have ridden and which lifts and pistes are still to come.</p>
+        <h2>{% trans "What is left" %}</h2>
+        <p>{% trans "A map of each ski area shows what you have ridden and which lifts and pistes are still to come." %}</p>
     </section>
     <section>
-        <h2>Did your pass pay off?</h2>
-        <p>Enter what your season pass and the day tickets cost, and see on which day it paid off, or how many days are missing.</p>
-        {% if compare_passes %}<a class="covered" href="{% url 'season_pass_calculator' %}">{% trans "Compare season passes" %}</a>{% endif %}
+        <h2>{% trans "Did your pass pay off?" %}</h2>
+        <p>{% trans "Enter what your season pass and the day tickets cost, and see on which day it paid off, or how many days are missing." %}</p>
+        {% if compare_passes %}<a class="covered" href="{% public_url 'season_pass_calculator' %}">{% trans "Compare season passes" %}</a>{% endif %}
     </section>
     <section>
-        <h2>From your watch or Strava</h2>
-        <p>Connect Strava, or add GPX or FIT files. Works with Garmin, Apple Watch, Polar, Suunto and COROS.</p>
+        <h2>{% trans "From your watch or Strava" %}</h2>
+        <p>{% trans "Connect Strava, or add GPX or FIT files. Works with Garmin, Apple Watch, Polar, Suunto and COROS." %}</p>
     </section>
 </div>
 
-<a class="covered" href="{% url 'coverage' %}">Is my ski area covered? {% if area_count %}See all {{ area_count }}{% else %}See the list{% endif %}</a>
-<a class="covered" href="{% url 'coverage_passes' %}">Season passes and their ski areas</a>
+<a class="covered" href="{% public_url 'coverage' %}">{% if area_count %}{% blocktrans %}Is my ski area covered? See all {{ area_count }}{% endblocktrans %}{% else %}{% trans "Is my ski area covered? See the list" %}{% endif %}</a>
+<a class="covered" href="{% public_url 'coverage_passes' %}">{% trans "Season passes and their ski areas" %}</a>
 {% endblock %}

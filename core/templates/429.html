@@ -1,10 +1,10 @@
 {% extends "base/account.html" %}
-{% load i18n %}
+{% load i18n public_links %}
 
 {% block title %}{% trans "Too many tries" %} - Slopelog{% endblock %}
 {% block heading %}{% trans "Too many tries" %}{% endblock %}
 
 {% block card %}
   <p>{% trans "Please wait a while and try again." %}</p>
-  <a class="button" href="/">{% trans "Go to home" %}</a>
+  <a class="button" href="{% public_url 'landing' %}">{% trans "Go to home" %}</a>
 {% endblock %}

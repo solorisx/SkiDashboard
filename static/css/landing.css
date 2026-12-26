@@ -64,6 +64,11 @@
 
 .covered { display: inline-flex; align-self: flex-start; align-items: center; min-height: 2.75rem; font-weight: 700; }
 
+/* The longer words of the other languages stay whole too with large text on a narrow screen */
+@media (max-width: 30em) {
+    .landing h1:where(:lang(de), :lang(fr)) { font-size: min(2rem, 12vw); }
+}
+
 /* Two columns from 800 px; in em, so that a larger text setting keeps one */
 @media (min-width: 50em) {
     .page.landing { max-width: 62.5rem; }
@@ -76,3 +81,8 @@
     .points { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 2.5rem; padding-top: 2rem; }
     .points p { font-size: 0.9375rem; }
 }
+
+/* The languages of the page, on a line of their own */
+.languages { display: flex; flex: 1 0 100%; flex-wrap: wrap; align-items: center; justify-content: center; gap: 0 0.75rem; color: var(--sl-text-muted); }
+.languages a { min-width: 2.75rem; justify-content: center; }
+.languages [aria-current] { font-weight: 700; text-decoration: none; }

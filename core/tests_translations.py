@@ -1,4 +1,7 @@
-"""The German and French texts of the account pages, the mails and the pictures (core/locale): complete, in the right tone, and compiled."""
+"""The German and French texts of the account pages, the mails, the pictures and the public pages (core/locale).
+
+Complete, in the right tone, and compiled.
+"""
 
 import gettext as plain_gettext
 import re
@@ -84,13 +87,18 @@ OUR_TEMPLATES = [
     *sorted((TEMPLATES / "emails").glob("unsubscribe*.html")),
     *sorted((TEMPLATES / "emails").glob("activity_summary.*")),
     *sorted((TEMPLATES / "account/email").glob("*")),
+    TEMPLATES / "landing.html",
+    *sorted((TEMPLATES / "base").glob("coverage*.html")),
+    TEMPLATES / "includes/languages.html",
+    CORE.parent / "cost/templates/cost/calculator.html",
 ]
 OUR_PYTHON = [
-    *(CORE / f"{name}.py" for name in ("forms", "views", "ratelimit", "signals", "signup_forms")),
+    *(CORE / f"{name}.py" for name in ("forms", "views", "ratelimit", "signals", "signup_forms", "public_pages")),
     *(
         CORE.parent / f"activities/{name}.py"
         for name in ("summary_mail", "utils/counts", "utils/day_image", "utils/season_image")
     ),
+    *(CORE.parent / f"cost/{name}.py" for name in ("calculator", "views")),
 ]
 ALLAUTH_TEMPLATES = [
     *sorted((ALLAUTH / "templates/account/messages").glob("*.txt")),
@@ -167,7 +175,17 @@ NOT_SHOWN = {
 }
 # The same on purpose
 SAME = {
-    "de": {"Code", "Piste %(ref)s", "%(label)s: %(error)s", "%s KB", "%s MB", "%s GB", "%s TB", "%s PB"},
+    "de": {
+        "Code",
+        "Piste %(ref)s",
+        "%(label)s: %(error)s",
+        "%(first)s: %(first_cost)s. %(second)s: %(second_cost)s.",
+        "%s KB",
+        "%s MB",
+        "%s GB",
+        "%s TB",
+        "%s PB",
+    },
     "fr": {"Code", "Piste %(ref)s", "%(count)s piste", "%(count)s pistes"},
 }
 # English -> the text's name in the app, and how the app's sentence holds it

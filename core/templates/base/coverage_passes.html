@@ -1,9 +1,10 @@
-{% extends "base/account.html" %}
-{% load i18n static %}
+{% extends "base/public.html" %}
+{% load i18n public_links static %}
 
 {% block title %}Slopelog — {% trans "Season passes and their ski areas" %}{% endblock %}
 
 {% block head %}
+    {{ block.super }}
     <link rel="stylesheet" href="{% static 'css/landing.css' %}">
     <link rel="stylesheet" href="{% static 'css/coverage.css' %}">
 {% endblock %}
@@ -16,8 +17,8 @@
 <div class="intro">
     <h1>{% trans "Season passes and their ski areas" %}</h1>
     <p>{% blocktrans %}Passes for several ski areas, in the season {{ season }}.{% endblocktrans %}
-        <a href="{% url 'coverage' %}">{% trans "See all covered ski areas" %}</a></p>
-    <p><a href="{% url 'season_pass_calculator' %}">{% trans "Season pass calculator" %}</a></p>
+        <a href="{% public_url 'coverage' %}">{% trans "See all covered ski areas" %}</a></p>
+    <p><a href="{% public_url 'season_pass_calculator' %}">{% trans "Season pass calculator" %}</a></p>
 </div>
 
 {% for pass in passes %}

@@ -46,9 +46,9 @@ class Page(HTMLParser):
         return next(href for href in self.links() if urlsplit(href).path == path)
 
     def fetched(self):
-        """Everything the browser would load for the page."""
+        """Everything the browser would load for the page. An address for search engines isn't."""
         urls = [a.get("src") for tag in ("script", "img", "iframe", "source") for a in self.all(tag)]
-        urls += [a.get("href") for a in self.all("link")]
+        urls += [a.get("href") for a in self.all("link") if a.get("rel") not in ("canonical", "alternate")]
         return [url for url in urls if url]
 
     def hidden_next(self):

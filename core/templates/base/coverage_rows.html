@@ -1,5 +1,5 @@
-{% load i18n %}{# The areas of one country. With anchors: the list of all areas, whose rows the list of passes links to. #}
-{% url 'coverage' as list_url %}
+{% load i18n public_links %}{# The areas of one country. With anchors: the list of all areas, whose rows the list of passes links to. #}
+{% public_url 'coverage' as list_url %}
 <ul class="rows">
     {% if anchors %}{% for area in areas %}
     <li id="area-{{ area.id }}">
