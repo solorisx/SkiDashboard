@@ -3,7 +3,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 
 import { action, link } from "../app/ui";
-import { formatNumber, formatTime } from "../format";
+import { deviceZone, formatNumber, formatTime } from "../format";
 import { PROBLEMS, t, tn } from "../messages/import";
 import { chooseType, NEEDS_FOLDER, type Preview, start, stop, typesDecide, useBulk } from "./bulk";
 import { end } from "./firstRun";
@@ -135,7 +135,7 @@ function PreviewCard({ preview, busy }: { preview: Preview; busy: boolean }) {
   );
 }
 
-function runText(snapshot: Snapshot | null, timeZone: string) {
+function runText(snapshot: Snapshot | null) {
   if (!snapshot || snapshot.state === "idle" || snapshot.state === "checking") return t("bulk.checking");
   const { state, waitUntil } = snapshot;
   const counts = { done: formatNumber(snapshot.done), total: formatNumber(snapshot.total) };
@@ -143,16 +143,16 @@ function runText(snapshot: Snapshot | null, timeZone: string) {
   if (state === "needs-file") return t("bulk.needsFile");
   // A short pause is not worth a word
   if (state === "waiting" && waitUntil! - Date.now() > 90_000) {
-    return t("bulk.waiting", { ...counts, time: formatTime(new Date(waitUntil!), timeZone) });
+    return t("bulk.waiting", { ...counts, time: formatTime(new Date(waitUntil!), deviceZone()) });
   }
   return t("bulk.sent", counts);
 }
 
-function Running({ timeZone, choose }: { timeZone: string; choose: Choose }) {
+function Running({ choose }: { choose: Choose }) {
   const { snapshot, stopping } = useBulk();
   const button = useRef<HTMLButtonElement>(null);
   useEffect(() => button.current?.focus({ preventScroll: true }), []);
-  const text = runText(snapshot, timeZone);
+  const text = runText(snapshot);
   const done = snapshot?.done ?? 0;
   const total = snapshot?.total ?? 0;
   // Not every file is read out: a change of state, and every tenth of the way
@@ -253,7 +253,7 @@ function chosenText(chosen: NonNullable<ReturnType<typeof useBulk>["chosen"]>) {
 }
 
 /** `busy`: files are being sent one by one, and the two never send at once. */
-export function ExportCard({ busy, timeZone, choose }: { busy: boolean; timeZone: string; choose: Choose }) {
+export function ExportCard({ busy, choose }: { busy: boolean; choose: Choose }) {
   const { phase, chosen, trouble, preview, snapshot } = useBulk();
   return (
     <>
@@ -266,7 +266,7 @@ export function ExportCard({ busy, timeZone, choose }: { busy: boolean; timeZone
         </div>
       )}
       {phase === "preview" && preview && <PreviewCard preview={preview} busy={busy} />}
-      {phase === "running" && <Running timeZone={timeZone} choose={choose} />}
+      {phase === "running" && <Running choose={choose} />}
       {phase === "result" && snapshot && <ResultCard snapshot={snapshot} busy={busy} />}
     </>
   );

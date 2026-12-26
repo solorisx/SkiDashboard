@@ -153,6 +153,8 @@ test("Save is active only after a change, and sends only what changed", async ()
   await show();
   expect(save(dates()).getAttribute("aria-disabled")).toBe("true");
   fireEvent.click(save(dates()));
+  // Each option's value is the month it names
+  expect(dates().getByRole<HTMLOptionElement>("option", { name: "July" }).value).toBe("7");
   choose(t("settings.month"), "9");
   choose(t("settings.month"), "7");
   expect(save(dates()).getAttribute("aria-disabled")).toBe("true");

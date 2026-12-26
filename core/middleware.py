@@ -1,8 +1,15 @@
 from django.conf import settings
 from django.http import HttpResponse
+from django.utils import translation
+from django.utils.cache import patch_vary_headers
 import logging
 
+from core.languages import browser_language, language_of, live
+
 logger = logging.getLogger(__name__)
+
+# The pages that exist in every language, by ``resolver_match.view_name`` (with the namespace)
+TRANSLATED = frozenset()
 
 
 class RequestBodyLimitMiddleware:
@@ -42,10 +49,35 @@ class RequestBodyLimitMiddleware:
 
 
 class ProfileConfirmationMiddleware:
-    """No-op: settings are offered on the dashboard instead. Remove from MIDDLEWARE with the next owner edit of settings.py."""
+    """
+    Answers the pages in ``TRANSLATED`` in the reader's language; all others stay as they are.
+
+    The class keeps its old name, which the settings have; rename it with the next owner edit of them.
+    """
 
     def __init__(self, get_response):
         self.get_response = get_response
 
     def __call__(self, request):
-        return self.get_response(request)
+        before = translation.get_language()
+        try:
+            response = self.get_response(request)
+            if language := getattr(request, "page_language", None):
+                response["Content-Language"] = language
+                patch_vary_headers(response, ("Accept-Language",))
+            return response
+        finally:
+            # The active language belongs to the thread, which answers the next request too
+            if hasattr(request, "page_language"):
+                if before:
+                    translation.activate(before)
+                else:
+                    translation.deactivate()
+
+    def process_view(self, request, view_func, view_args, view_kwargs):
+        if request.resolver_match.view_name not in TRANSLATED:
+            return
+        user = request.user
+        language = language_of(user) if user.is_authenticated else browser_language(request, live())
+        translation.activate(language)
+        request.page_language = request.LANGUAGE_CODE = language
