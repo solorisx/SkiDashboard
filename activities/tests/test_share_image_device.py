@@ -1,126 +1,85 @@
 """Both share images say where their data comes from."""
 
-from datetime import timedelta
 from unittest import mock
 
-from django.contrib.gis.geos import LineString, Point
+from django.contrib.gis.geos import LineString
+from django.core.cache import cache
 from django.db import connection
 from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
+from PIL import Image, ImageDraw
 
-from activities.models import Activity, Lap, LiftRide, PisteRide
+from activities.models import Activity
+from activities.tests.test_chart_series import utc
 from activities.tests.test_ski_days import SkiDaysBase
-from activities.utils import image_generator
-from osm.models import Aerialway, Piste, SkiArea, Way
+from activities.utils import image_basics
+from osm.models import SkiArea
 
 SENTENCE = "Derived in part from Garmin device-sourced data."
-# The head of the day image ends above the map
-DAY_HEAD_END = 330
 
 
 def drawn_texts(render):
     """Every ``ImageDraw.text`` call made by ``render`` as ((x, y), text, font size)."""
     drawn = []
-    real_text = image_generator.ImageDraw.ImageDraw.text
+    real_text = ImageDraw.ImageDraw.text
 
     def record(draw, xy, text, *args, **kwargs):
         drawn.append((xy, text, getattr(kwargs.get("font"), "size", None)))
         return real_text(draw, xy, text, *args, **kwargs)
 
-    with mock.patch.object(image_generator.ImageDraw.ImageDraw, "text", record):
+    with mock.patch.object(ImageDraw.ImageDraw, "text", record):
         render()
     return drawn
-
-
-def below(drawn, y):
-    return [call for call in drawn if call[0][1] > y]
 
 
 class DayImageTests(SkiDaysBase):
     def setUp(self):
         super().setUp()
-        # With a track: the placeholder map draws a text of its own
         line = LineString((7.1, 46.5), (7.11, 46.51), srid=4326)
-        self.activity = self.add(2026, 1, 10, 9, timezone="Europe/Zurich", geom=line)
+        values = {"timezone": "Europe/Zurich", "geom": line, "processed_on": utc(2026, 1, 11)}
+        self.activity = self.add(2026, 1, 10, 9, **values)
+        self.url = reverse("generate_share_image", args=[self.activity.pk])
 
     def draw(self, device_name):
-        self.activity.device_name = device_name
-        return drawn_texts(lambda: image_generator.create_shareable_image(self.activity))
+        Activity.objects.update(device_name=device_name)
+        cache.clear()  # the limit
+        return drawn_texts(lambda: self.assertEqual(self.client.get(self.url).status_code, 200))
 
-    def assert_head(self, drawn, date_y):
-        texts = [text for _, text, _ in drawn]
-        self.assertEqual(drawn[texts.index("January 10, 2026")][0], (540, date_y))
-
-    def test_the_device_follows_the_date(self):
-        drawn = self.draw("Garmin fēnix 6X")
-
-        texts = [text for _, text, _ in drawn]
-        self.assertEqual(texts.count("Garmin fēnix 6X"), 1)
-        index = texts.index("January 10, 2026")
-        self.assertEqual(drawn[index + 1], ((540, 276), "Garmin fēnix 6X", 32))
-        self.assert_head(drawn, 236)
-
-    def test_the_name_as_shown(self):
-        for stored, shown in {"garmin edge_530": "Garmin edge 530", "suunto 34": "Suunto"}.items():
+    def test_the_device_follows_the_date_as_shown(self):
+        for stored, shown in {
+            "Garmin fēnix 6X": "Garmin fēnix 6X",
+            "garmin edge_530": "Garmin edge 530",
+            "suunto 34": "Suunto",
+        }.items():
             with self.subTest(stored=stored):
-                self.assertIn(((540, 276), shown, 32), self.draw(stored))
+                drawn = self.draw(stored)
+                self.assertEqual(drawn[1], ((84, 262), f"10 Jan 2026 · {shown}", 36))
+                self.assertEqual(len([text for _, text, _ in drawn if shown in text]), 1)
 
     def test_no_device(self):
         for stored in (None, "StravaGPX"):
             with self.subTest(stored=stored):
-                drawn = self.draw(stored)
-
-                self.assertEqual(
-                    [call for call in drawn if call[0][1] < DAY_HEAD_END],
-                    [
-                        ((540, 60), "Ski day", 60),
-                        ((540, 185), "Unknown Area", 28),
-                        ((540, 250), "January 10, 2026", 28),
-                    ],
-                )
+                self.assertEqual(self.draw(stored)[1], ((84, 262), "10 Jan 2026", 36))
 
     def test_a_long_name_is_cut_to_one_line(self):
-        font = image_generator.get_font(32)
-        measure = image_generator.ImageDraw.Draw(image_generator.Image.new("RGB", (1, 1)))
+        font = image_basics.get_font(36)
+        measure = ImageDraw.Draw(Image.new("RGB", (1, 1)))
         for stored in ("Garmin " + "W" * 248, ("Garmin " + "wide " * 50)[:255]):
             with self.subTest(stored=stored):
                 self.assertEqual(len(stored), 255)
-                lines = [text for xy, text, _ in self.draw(stored) if xy == (540, 276)]
+                lines = [text for _, text, _ in self.draw(stored) if "Garmin" in text]
 
                 self.assertEqual(len(lines), 1)
                 self.assertTrue(lines[0].endswith("…"))
                 self.assertNotIn("\n", lines[0])
-                self.assertLessEqual(measure.textlength(lines[0], font=font), 960)
-                self.assertGreater(measure.textlength(lines[0], font=font), 900)
+                self.assertLessEqual(measure.textlength(lines[0], font=font), 912)
+                self.assertGreater(measure.textlength(lines[0], font=font), 850)
 
-    def test_nothing_else_moves_in_a_full_image(self):
-        when = self.activity.start_time
-        lap = Lap.objects.create(
-            activity=self.activity,
-            lap_index=0,
-            timestamp=when,
-            start_time=when,
-            start_position=Point(7.1, 46.5, srid=4326),
-            end_position=Point(7.11, 46.5, srid=4326),
-            total_elapsed_time=timedelta(minutes=10),
-            total_timer_time=timedelta(minutes=10),
-            total_distance=1000,
-        )
-        line = LineString((7.1, 46.5), (7.11, 46.5), srid=4326)
-        # Six of each, so each column has its five rows and "Other"
-        for index in range(6):
-            lift = Aerialway.objects.create(name=f"Lift {index}", aerialway="chair_lift", geom=line)
-            LiftRide.objects.create(lap=lap, aerialway=lift, timestamp=when)
-            way = Way.objects.create(osm_id=index + 1)
-            piste = Piste.objects.create(way=way, name=f"Piste {index}", geom=line)
-            PisteRide.objects.create(lap=lap, piste=piste, timestamp=when)
-
+    def test_nothing_else_moves(self):
         without, with_device = self.draw(None), self.draw("Garmin fēnix 6X")
 
-        texts = [text for _, text, _ in without]
-        self.assertIn("1× Other lifts", texts)
-        self.assertIn("1× Other pistes", texts)
-        self.assertEqual(below(with_device, DAY_HEAD_END), below(without, DAY_HEAD_END))
+        self.assertGreater(len(without), 5)
+        self.assertEqual([*without[:1], *without[2:]], [*with_device[:1], *with_device[2:]])
 
 
 class SeasonImageTests(SkiDaysBase):

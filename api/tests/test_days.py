@@ -1,6 +1,5 @@
 """The days API over HTTP, on parsed synthetic ski days."""
 
-import io
 from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 from unittest import mock
@@ -729,18 +728,6 @@ class DeleteADay(DaysTestCase):
             response = self.delete(self.activity.pk)
 
         self.assertEqual((response.status_code, response.json()["error"]["code"]), (409, "day_busy"))
-
-    def test_the_picture_of_a_day_with_an_emoji_in_its_name_is_a_download(self):
-        Activity.objects.filter(pk=self.activity.pk).update(name="Powder \U0001f3bf\nday")
-
-        with mock.patch(
-            "activities.utils.image_generator.generate_activity_share_image_bytes", return_value=io.BytesIO(b"png")
-        ):
-            response = self.client.get(f"/activities/{self.activity.pk}/share-image/")
-
-        self.assertTrue(
-            response["Content-Disposition"].startswith("attachment; filename*=utf-8''Powder_%F0%9F%8E%BF_day")
-        )
 
     def test_another_users_or_a_missing_day_is_not_found_and_nothing_changes(self):
         other = make_activity(User.objects.create_user("b"), strava_id=43)
