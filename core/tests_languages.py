@@ -196,7 +196,10 @@ class OtherPagesTests(TestCase):
 
     def answer(self, address, **headers):
         response = self.client.get(address, **headers)
-        return response.status_code, self.TOKEN.sub(rb"\1TOKEN\2", response.content), dict(response.headers)
+        compared = dict(response.headers)
+        # A never-cached page says the second it was sent
+        compared.pop("Expires", None)
+        return response.status_code, self.TOKEN.sub(rb"\1TOKEN\2", response.content), compared
 
     def assert_unchanged(self, address):
         with live_languages(""):
