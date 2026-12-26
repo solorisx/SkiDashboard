@@ -178,7 +178,7 @@ function Save({ dirty, saving, saved, unknown, wrong }: Saving) {
         </button>
       )}
       <div className="pt-3">
-        <button type="submit" aria-disabled={idle || undefined} className={`${action} ${idle ? "opacity-60" : ""}`}>
+        <button type="submit" aria-disabled={idle || undefined} className={`${action} [&:not(:lang(en))]:hyphens-auto ${idle ? "opacity-60" : ""}`}>
           {t(saving ? "settings.saving" : "settings.save")}
         </button>
       </div>

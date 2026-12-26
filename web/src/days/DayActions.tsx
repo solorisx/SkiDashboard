@@ -95,7 +95,7 @@ export function Picture({ day }: { day: Day }) {
     <div className="pt-6">
       {/* No `download`: the server's answer is a file anyway, and what it says instead of one is to be read */}
       <a
-        className={`${bare ? secondary : action} gap-2 py-2`}
+        className={`${bare ? secondary : action} gap-2 py-2 [&:not(:lang(en))]:hyphens-auto`}
         href={`/activities/${id}/share-image/`}
         onClick={(event) => {
           // The browser's own page for a failed load would take the app's place

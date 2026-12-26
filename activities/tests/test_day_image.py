@@ -230,7 +230,7 @@ class DrawingTests(SimpleTestCase):
                 *("slopelog.com", "Données de la carte © OpenStreetMap"),
                 *("Remontée sans nom", "Lift", "Piste 5a", "Piste sans nom"),
                 *("11 sur 17 remontées", " déjà parcourues", "7\u202f075", "m de descente"),
-                *("Distance à ski", "45,5 km", "Plus longue descente", "6,2 km"),
+                *("Distance", "45,5 km", "Plus longue descente", "6,2 km"),
                 *("Trajets en remontée", "2", "Jour de la saison", "4"),
             ],
         )
@@ -260,7 +260,7 @@ class DrawingTests(SimpleTestCase):
         with translation.override("fr"):
             _, texts = self.render(make_day(descent=0.4, distance=49.0, longest_run=50.0))
 
-        self.assertNotIn("Distance à ski", texts)
+        self.assertNotIn("Distance", texts)
         self.assertIn("0,1 km", texts)
 
     def test_the_labels_keep_their_distance_from_the_figures(self):

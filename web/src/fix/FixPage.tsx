@@ -885,11 +885,11 @@ function RunCard({
         <div className="pt-2">{form}</div>
       ) : (
         <div className="mt-2 flex flex-wrap gap-3 border-t border-border px-3 py-2">
-          <button id={addId(run.id)} type="button" className={`${rowButton} gap-x-1`} aria-label={t("fix.addWhat", { time: when })} aria-disabled={busy || undefined} onPointerEnter={() => soon("lifts")} onFocus={() => soon("lifts")} onClick={once(showAdd)}>
+          <button id={addId(run.id)} type="button" className={`${rowButton} gap-x-1 [&:not(:lang(en))]:px-2`} aria-label={t("fix.addWhat", { time: when })} aria-disabled={busy || undefined} onPointerEnter={() => soon("lifts")} onFocus={() => soon("lifts")} onClick={once(showAdd)}>
             <span aria-hidden="true" className="before:content-['+']" />
             {t("fix.add")}
           </button>
-          <button id={addPisteId(run.id)} type="button" className={`${rowButton} gap-x-1`} aria-label={t("fix.addPisteWhat", { time: when })} aria-disabled={busy || undefined} onPointerEnter={() => soon("pistes")} onFocus={() => soon("pistes")} onClick={once(() => showPiste(null))}>
+          <button id={addPisteId(run.id)} type="button" className={`${rowButton} gap-x-1 [&:not(:lang(en))]:px-2`} aria-label={t("fix.addPisteWhat", { time: when })} aria-disabled={busy || undefined} onPointerEnter={() => soon("pistes")} onFocus={() => soon("pistes")} onClick={once(() => showPiste(null))}>
             <span aria-hidden="true" className="before:content-['+']" />
             {t("fix.addPiste")}
           </button>

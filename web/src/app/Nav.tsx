@@ -74,7 +74,7 @@ export function Nav() {
               to={to}
               aria-current={at.test(pathname) && to !== moved ? "page" : undefined}
               onClick={() => isShown(pathname, to) && focusHeading()}
-              className="flex h-full flex-col items-center justify-center gap-1 text-[length:min(0.75rem,5vw)] leading-tight whitespace-nowrap text-text-secondary focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-link aria-[current=page]:font-bold aria-[current=page]:text-link min-[992px]:h-16"
+              className="flex h-full flex-col items-center justify-center gap-1 text-[length:min(0.75rem,5vw)] leading-tight whitespace-nowrap text-text-secondary [&:not(:lang(en))]:px-0.5 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-link aria-[current=page]:font-bold aria-[current=page]:text-link min-[992px]:h-16"
             >
               <Icon stroke={stroke}>{icon}</Icon>
               {label}

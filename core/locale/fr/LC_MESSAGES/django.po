@@ -817,7 +817,7 @@ msgid "metres down"
 msgstr "m de descente"
 
 msgid "Distance skied"
-msgstr "Distance à ski"
+msgstr "Distance"
 
 msgid "Longest run"
 msgstr "Plus longue descente"
