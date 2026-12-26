@@ -42,6 +42,8 @@ export function passLead(
   tickets: TicketDays | undefined,
 ): { text: string; withoutPass?: true } | null {
   const current = passes.filter((pass) => !hasEnded(pass, now));
+  // With earlier passes on the page too, a sentence that counts passes says that it means the current ones
+  const which = current.length < passes.length ? "Current" : "";
   if (!current.length) {
     if (!tickets || tickets.totals.every(isZero)) return null;
     const amount = totalsText(tickets.totals);
@@ -57,24 +59,26 @@ export function passLead(
     // Another current pass has no ski day: what is said of the others is not said of it
     const some = used.length < current.length;
     const sum = saved(used);
-    if (!sum) return { text: t(some ? "lead.usedPaidOff" : "lead.allPaidOff") };
+    if (!sum) return { text: t(some ? `lead.usedPaidOff${which}` : `lead.allPaidOff${which}`) };
     const amount = money(sum);
     const atLeast = used.some((pass) => lowerBound(pass.verdict));
-    return { text: t(some ? "lead.usedSaved" : "lead.saved", { amount: atLeast ? t("passes.atLeast", { amount }) : amount }) };
+    return { text: t(some ? `lead.usedSaved${which}` : `lead.saved${which}`, { amount: atLeast ? t("passes.atLeast", { amount }) : amount }) };
   }
   const open = used.filter((pass) => pass.verdict.state === "open").toSorted(openFirst);
-  if (open.length) {
-    const next = open.find((pass) => !outOfTime(pass, now));
+  // Of several, one whose days to go are unknown is never named: it cannot be said to be the next
+  const known = used.length === 1 ? open : open.filter((pass) => pass.verdict.more_days !== null);
+  if (known.length) {
+    const next = known.find((pass) => !outOfTime(pass, now));
     if (next) return { text: t(used.length === 1 ? "lead.onItsWay" : "lead.next", { pass: name(next) }) };
-    const [late] = open;
+    const [late] = known;
     const { more_days, from_lowest } = late!.verdict;
     // Counted at the lowest price of a range, the days are at most that many
     const key = from_lowest ? "lead.needsAtMost" : "lead.needs";
     return { text: tn(key, more_days!, { pass: name(late!), count: formatNumber(more_days!) }) };
   }
-  // None is open, so another in use lacks prices: what is known of the rest is said
+  // None is open with days to tell, so another in use is open or lacks prices: what is known of the rest is said
   if (paid.length === 1) return { text: t("lead.paidOff", { pass: name(paid[0]!) }) };
-  if (paid.length) return { text: t("lead.somePaidOff", { count: formatNumber(paid.length), total: formatNumber(current.length) }) };
+  if (paid.length) return { text: t(`lead.somePaidOff${which}`, { count: formatNumber(paid.length), total: formatNumber(current.length) }) };
   if (used.some((pass) => pass.verdict.state === "unpriced")) return { text: tn("lead.unpriced", used.length) };
   return null;
 }
