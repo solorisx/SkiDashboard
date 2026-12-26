@@ -1,0 +1,107 @@
+/* The public season pass calculator, on top of landing.css. Colours come from design-tokens.css. */
+
+.calculator h1 { max-width: none; }
+/* With large text on a narrow screen, words stay whole */
+@media (max-width: 30em) {
+    .calculator h1 { font-size: min(2rem, 10vw); }
+}
+.calculator main { gap: 1rem; }
+.calculator .intro { align-self: stretch; }
+
+.parts { display: grid; grid-template-columns: minmax(0, 1fr); gap: 1rem; }
+.ask, .answer { display: flex; flex-direction: column; gap: 1rem; min-width: 0; }
+.answer { scroll-margin-top: 1rem; }
+.ask p, .answer p { margin: 0; }
+
+.box {
+    margin: 0;
+    padding: 1rem min(1.25rem, 4vw);
+    background: var(--sl-bg-card);
+    border: 1px solid var(--sl-border);
+    border-radius: 1rem;
+}
+.box > * + * { margin-top: 0.75rem; }
+.calculator .box h2 { margin: 0; font-size: 1.125rem; }
+.calculator .verdict h2 { font-size: 1.5rem; line-height: 1.25; overflow-wrap: break-word; }
+.verdict > * + * { margin-top: 0.25rem; }
+.total { font-size: 1.125rem; font-weight: 800; }
+.small, .box small { font-size: 0.875rem; color: var(--sl-text-muted); }
+
+/* The two fields of a row stand beside each other while there is room for both */
+.entry { display: flex; flex-wrap: wrap; gap: 0.5rem; }
+.entry > :first-child { flex: 1 1 9em; min-width: 0; }
+.entry > :last-child { flex: 0 0 4.5rem; }
+.entry.head { font-size: 0.875rem; font-weight: 700; color: var(--sl-text-secondary); }
+.calculator .entry select,
+.calculator .entry input,
+.calculator .own input {
+    min-height: 2.75rem;
+    padding: 0.5rem;
+    font: inherit;
+    font-size: 1rem;
+    color: var(--sl-text-primary);
+    background: var(--sl-bg-input);
+    border: 1px solid var(--sl-text-faint);
+    border-radius: 0.5rem;
+}
+.calculator .entry input, .calculator .own input { text-align: center; }
+.calculator .entry input { width: 4.5rem; }
+
+.calculator .own { margin-top: 0.5rem; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.25rem 0.5rem; }
+.own label { flex: 1 1 10em; min-width: 0; font-size: 0.875rem; color: var(--sl-text-secondary); overflow-wrap: break-word; }
+.calculator .own input { width: 6.5rem; }
+.own, .copy, .enter { scroll-margin-top: 1rem; }
+.enter { display: inline-block; min-height: 1.5rem; }
+.copy .button + p { margin-top: 0.25rem; }
+
+.results, .tickets { margin: 0; padding: 0; list-style: none; }
+.results li { padding-block: 0.75rem; }
+.results li + li, .tickets li + li { border-top: 1px solid var(--sl-border); }
+.results li > * + * { margin-top: 0.25rem; }
+.results h3, .tickets li { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0 1rem; }
+.results h3 { margin: 0; font-size: 1rem; }
+.results h3 > *, .tickets li > * { min-width: 0; }
+.tickets li { padding-block: 0.5rem; }
+.tickets .note { display: block; }
+
+.pill {
+    display: inline-block;
+    padding: 0 0.5rem;
+    font-size: 0.8125rem;
+    font-weight: 700;
+    color: var(--sl-on-ridden);
+    background: var(--sl-ridden);
+    border-radius: 1rem;
+}
+
+.defs { position: absolute; }
+.bar { display: block; overflow: visible; }
+.track { fill: var(--sl-bg-subtle); }
+.saved { fill: var(--sl-ridden); }
+.stripe { fill: var(--sl-ridden); }
+.price { stroke: var(--sl-text-primary); stroke-width: 3; }
+
+.legend { display: flex; flex-wrap: wrap; gap: 0.25rem 1rem; }
+.key { display: inline-block; width: 0.75rem; height: 0.75rem; margin-right: 0.375rem; vertical-align: -0.05rem; }
+.key.saved { background: var(--sl-ridden); }
+.key.most { background: repeating-linear-gradient(45deg, var(--sl-ridden) 0 2px, transparent 2px 4px); }
+.key.price { width: 3px; background: var(--sl-text-primary); }
+
+/* What the bars and their key show stays with forced colours */
+@media (forced-colors: active) {
+    .track { fill: Canvas; stroke: CanvasText; }
+    .saved, .stripe { fill: Highlight; }
+    .price { stroke: CanvasText; }
+    .key { forced-color-adjust: none; }
+    .key.saved { background: Highlight; }
+    .key.most { background: repeating-linear-gradient(45deg, Highlight 0 2px, transparent 2px 4px); }
+    .key.price { background: CanvasText; }
+    .pill { border: 1px solid; }
+}
+
+.join p { margin-bottom: 0; color: var(--sl-text-secondary); }
+
+@media (min-width: 50em) {
+    .parts { grid-template-columns: minmax(0, 20rem) minmax(0, 1fr); gap: 2rem; align-items: start; }
+    .join .button { display: inline-flex; width: auto; padding-inline: 1.75rem; }
+}

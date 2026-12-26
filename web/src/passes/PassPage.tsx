@@ -49,7 +49,8 @@ function TicketButton({ day, date, prices }: { day: TicketDay; date: string; pri
       } ${open ? "bg-bg-subtle" : "bg-bg-card"} focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-link`}
     >
       <Ticket day={day} />
-      <span className="sr-only">{t("price.edit", { date })}</span>
+      {/* The name is one text that begins with what stands on the button, which is read from the button itself */}
+      <span className="sr-only">{t("price.edit", { price: "", date })}</span>
     </button>
   );
 }

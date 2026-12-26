@@ -32,6 +32,14 @@ function saved(passes: SeasonPass[]): Money | null {
   return { amount: (cents.reduce((sum, each) => sum + each) / 100).toFixed(2), currency };
 }
 
+/** Whole keys, so that a missing one doesn't compile: [the exact sum, a lower bound]. */
+const SAVED = {
+  all: ["lead.saved", "lead.saved.atLeast"],
+  allCurrent: ["lead.savedCurrent", "lead.savedCurrent.atLeast"],
+  used: ["lead.usedSaved", "lead.usedSaved.atLeast"],
+  usedCurrent: ["lead.usedSavedCurrent", "lead.usedSavedCurrent.atLeast"],
+} as const;
+
 /**
  * The one sentence Passes opens with. `withoutPass`: it says what the day tickets cost, for somebody with no current or
  * coming pass. `tickets` are the days without a pass of this season, where they are known.
@@ -43,12 +51,11 @@ export function passLead(
 ): { text: string; withoutPass?: true } | null {
   const current = passes.filter((pass) => !hasEnded(pass, now));
   // With earlier passes on the page too, a sentence that counts passes says that it means the current ones
-  const which = current.length < passes.length ? "Current" : "";
+  const earlier = current.length < passes.length;
   if (!current.length) {
     if (!tickets || tickets.totals.every(isZero)) return null;
-    const amount = totalsText(tickets.totals);
-    const what = atLeastTotals(tickets) ? t("passes.atLeast", { amount }) : amount;
-    return { text: t("lead.tickets", { amount: what }), withoutPass: true };
+    const key = atLeastTotals(tickets) ? "lead.tickets.atLeast" : "lead.tickets";
+    return { text: t(key, { amount: totalsText(tickets.totals) }), withoutPass: true };
   }
   const used = current.filter(inUse);
   if (!used.length) return { text: tn("lead.waiting", current.length) };
@@ -59,10 +66,13 @@ export function passLead(
     // Another current pass has no ski day: what is said of the others is not said of it
     const some = used.length < current.length;
     const sum = saved(used);
-    if (!sum) return { text: t(some ? `lead.usedPaidOff${which}` : `lead.allPaidOff${which}`) };
-    const amount = money(sum);
-    const atLeast = used.some((pass) => lowerBound(pass.verdict));
-    return { text: t(some ? `lead.usedSaved${which}` : `lead.saved${which}`, { amount: atLeast ? t("passes.atLeast", { amount }) : amount }) };
+    if (!sum) {
+      if (some) return { text: t(earlier ? "lead.usedPaidOffCurrent" : "lead.usedPaidOff") };
+      return { text: t(earlier ? "lead.allPaidOffCurrent" : "lead.allPaidOff") };
+    }
+    const [exact, atLeast] = SAVED[`${some ? "used" : "all"}${earlier ? "Current" : ""}`];
+    const key = used.some((pass) => lowerBound(pass.verdict)) ? atLeast : exact;
+    return { text: t(key, { amount: money(sum) }) };
   }
   const open = used.filter((pass) => pass.verdict.state === "open").toSorted(openFirst);
   // Of several, one whose days to go are unknown is never named: it cannot be said to be the next
@@ -78,7 +88,10 @@ export function passLead(
   }
   // None is open with days to tell, so another in use is open or lacks prices: what is known of the rest is said
   if (paid.length === 1) return { text: t("lead.paidOff", { pass: name(paid[0]!) }) };
-  if (paid.length) return { text: t(`lead.somePaidOff${which}`, { count: formatNumber(paid.length), total: formatNumber(current.length) }) };
+  if (paid.length) {
+    const key = earlier ? "lead.somePaidOffCurrent" : "lead.somePaidOff";
+    return { text: t(key, { count: formatNumber(paid.length), total: formatNumber(current.length) }) };
+  }
   if (used.some((pass) => pass.verdict.state === "unpriced")) return { text: tn("lead.unpriced", used.length) };
   return null;
 }

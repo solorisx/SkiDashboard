@@ -1,5 +1,5 @@
 {% extends "base/account.html" %}
-{% load static %}
+{% load i18n static %}
 {# The public front page. The example card is the one of the new client's welcome (web/src/days/Welcome.tsx), made up. #}
 
 {% block title %}Slopelog · Which lifts and pistes did you ride?{% endblock %}
@@ -61,6 +61,7 @@
     <section>
         <h2>Did your pass pay off?</h2>
         <p>Enter what your season pass and the day tickets cost, and see on which day it paid off, or how many days are missing.</p>
+        {% if compare_passes %}<a class="covered" href="{% url 'season_pass_calculator' %}">{% trans "Compare season passes" %}</a>{% endif %}
     </section>
     <section>
         <h2>From your watch or Strava</h2>
