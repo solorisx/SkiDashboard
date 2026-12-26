@@ -26,6 +26,8 @@ export const app = {
   "areas.thisSeason": "This season",
   "season.period": "Period",
   "season.earlier": "Earlier seasons",
+  // `when.*` stand word for word inside `totals.of.this` and `totals.of.season`, in every language: they stay on one
+  // line there (areas/Totals.tsx)
   "when.thisSeason": "this season",
   "when.season": "in {season}",
   "areas.order": "Order",
