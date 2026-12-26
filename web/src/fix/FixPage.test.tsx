@@ -394,11 +394,17 @@ test("a piste that the map has cut anew: said, and the list is read again", asyn
   await loaded();
   press(ADD_PISTE);
   await choosePiste();
+  const place = document.querySelector("form [role=alert]")!;
   press(t("fix.save"));
   await vi.waitFor(() => expect(alert()).toBe(t("fix.notOne")));
   await vi.waitFor(() => expect(reads.filter((path) => path.endsWith("/100/pistes"))).toHaveLength(2));
   expect(screen.queryByRole("button", { name: t("fix.changePiste") })).toBeNull();
   await vi.waitFor(() => expect(rows()).toEqual([expect.stringContaining("Recut Run")]));
+  // Above the list, where it is seen; the same element as before, so it is announced once
+  expect(document.querySelectorAll("form [role=alert]")).toHaveLength(1);
+  expect(document.querySelector("form [role=alert]")).toBe(place);
+  const search = document.querySelector("form input")!;
+  expect(place.compareDocumentPosition(search) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
 });
 
 test.each([
