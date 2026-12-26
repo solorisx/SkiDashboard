@@ -4851,7 +4851,7 @@ const longSentences = async (page: Page) => {
 
 /** Words and controls of the band that come within 5 px of the drawn mountain. */
 const onTheMountain = (page: Page) =>
-  page.locator("[data-band]").evaluate((band) => {
+  page.locator(".sl-band").evaluate((band) => {
     const picture = band.querySelector("img")!.getBoundingClientRect();
     // Where mark-dark.svg is painted, of its square
     const drawn = { left: picture.x + picture.width * 0.085, top: picture.y + picture.height * 0.16 };
@@ -4870,7 +4870,7 @@ const onTheMountain = (page: Page) =>
 /** Words below the band that would stand on its dark blue: inside it, with no background of their own. */
 const lostOnTheBand = (page: Page) =>
   page.evaluate(() => {
-    const band = document.querySelector("[data-band]")!;
+    const band = document.querySelector(".sl-band")!;
     const bottom = band.getBoundingClientRect().bottom;
     const main = document.querySelector("main")!;
     const found: string[] = [];
@@ -4900,7 +4900,7 @@ for (const theme of ["light", "dark"] as const) {
         await longSentences(page);
         for (const [name, path] of MAIN_PAGES) {
           await page.goto(path);
-          await expect(page.locator("main [data-band] h1")).toBeVisible();
+          await expect(page.locator("main .sl-band h1")).toBeVisible();
           if (name === "areas" || name === "passes") await expect(page.locator("[data-lead]")).not.toBeEmpty();
           expect(await page.locator(".sl-back").evaluate((node) => getComputedStyle(node).backgroundColor), name).toBe(BAND);
           await expect(page.locator(".sl-back img")).toBeVisible();
@@ -4930,7 +4930,7 @@ for (const theme of ["light", "dark"] as const) {
         release();
         await expect(page.getByText("Something went wrong.")).toBeVisible();
         // A page that only has its failure has no band
-        if (await page.locator("[data-band]").count()) expect(await lostOnTheBand(page)).toEqual([]);
+        if (await page.locator(".sl-band").count()) expect(await lostOnTheBand(page)).toEqual([]);
       });
     }
 
@@ -4942,10 +4942,10 @@ for (const theme of ["light", "dark"] as const) {
       });
       await page.goto("/app/");
       await expect(page.getByText("Loading…")).toBeVisible();
-      const loading = await box(page, "[data-band]");
+      const loading = await box(page, ".sl-band");
       release();
-      await expect(page.locator("[data-band] h1")).toBeVisible();
-      expect((await box(page, "[data-band]")).height).toBeCloseTo(loading.height, 0);
+      await expect(page.locator(".sl-band h1")).toBeVisible();
+      expect((await box(page, ".sl-band")).height).toBeCloseTo(loading.height, 0);
     });
 
     test("the bar follows the page, a sub-page has its own colour, and large text has no logo", async ({ page }) => {
@@ -4964,7 +4964,7 @@ for (const theme of ["light", "dark"] as const) {
       await page.addStyleTag({ content: "html { font-size: 200% }" });
       for (const [name] of MAIN_PAGES) {
         await page.getByRole("navigation").getByRole("link", { name: new RegExp(`^${name}$`, "i") }).click();
-        await expect(page.locator("[data-band] h1")).toBeVisible();
+        await expect(page.locator(".sl-band h1")).toBeVisible();
         await expect(page.locator(".sl-back img")).toBeHidden();
         expect(await overflow(page), name).toBeLessThanOrEqual(0);
       }
@@ -4974,7 +4974,7 @@ for (const theme of ["light", "dark"] as const) {
       await page.emulateMedia({ forcedColors: "active" });
       for (const [name, path] of MAIN_PAGES) {
         await page.goto(path);
-        await expect(page.locator("[data-band] h1")).toBeVisible();
+        await expect(page.locator(".sl-band h1")).toBeVisible();
         await page.screenshot({ path: `e2e-results/screens/top-forced-${name}-${theme}.png` });
       }
     });

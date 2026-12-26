@@ -3,7 +3,7 @@ import type { ReactNode } from "react";
 /** The browser's bar takes the colour of what is at the top: a main page's dark band, else the page. */
 export function paintBar() {
   const bar = document.querySelector<HTMLMetaElement>('meta[name="theme-color"]');
-  const top = document.querySelector("[data-band]") ?? document.documentElement;
+  const top = document.querySelector(".sl-band") ?? document.documentElement;
   if (bar) bar.content = getComputedStyle(top).getPropertyValue("--sl-bg-page");
 }
 
@@ -21,7 +21,7 @@ const painted = () => {
  */
 export function Lead({ children }: { children: ReactNode }) {
   return (
-    <div ref={painted} data-band className="sl-band">
+    <div ref={painted} className="sl-band">
       <div className="sl-back">
         <img src="/static/brand/mark-dark.svg" alt="" className="absolute -right-9 -bottom-[11px] w-29 @max-[19rem]:hidden" />
       </div>
