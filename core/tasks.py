@@ -253,3 +253,20 @@ def send_error_report(payload):
             error_reports.deliver(payload)
         except Exception as exc:
             logger.warning("Error report not sent: %s", type(exc).__name__)
+
+
+@shared_task(bind=True, max_retries=None, soft_time_limit=300, time_limit=360)
+def prepare_data_download(self, download_id, requested_on, keys):
+    """Prepare a user's data download; one at a time over all users, others try again."""
+    from core import data_download
+
+    if not data_download.prepare(download_id, requested_on, keys):
+        raise self.retry(countdown=data_download.RETRY_SECONDS)
+
+
+@shared_task
+def clean_up_data_downloads():
+    """Hourly task: delete data downloads that are over."""
+    from core import data_download
+
+    return data_download.clean_up()
