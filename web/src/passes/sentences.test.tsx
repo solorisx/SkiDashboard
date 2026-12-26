@@ -1,6 +1,6 @@
 // The sentences of these screens with a made-up German: each is one key, so its words can stand in another order
 import { QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, render } from "@testing-library/react";
+import { cleanup, render, screen } from "@testing-library/react";
 import { createMemoryRouter, RouterProvider } from "react-router";
 import { afterEach, expect, test, vi } from "vitest";
 
@@ -10,7 +10,8 @@ import { ComparePage } from "./ComparePage";
 import { chf, compared, comparison, comparisonRow, nextComparison, seasonPass, ticketDay, ticketDays } from "./fixtures";
 import { passLead } from "./lead";
 import { NextSeasonPage } from "./NextSeasonPage";
-import { figures, totalsText } from "./PassesPage";
+import { figures, totalsText, Verdict } from "./PassesPage";
+import { TicketRow } from "./PassPage";
 
 vi.mock("../messages/passes", async () => {
   const { translator } = await import("../messages");
@@ -52,6 +53,16 @@ vi.mock("../messages/passes", async () => {
     "compare.yourPass.one": "dein Abo",
     "compare.yourPass.other": "deine Abos",
     "compare.ticketsOnly": "nur Tageskarten",
+    "passes.tickets": "Tageskarten {amount}",
+    "passes.tickets.atLeast": "Tageskarten mindestens {amount}",
+    "compare.listed": "{name} : {terms}",
+    "compare.valid": "gültig {from} – {until}",
+    "compare.enter": "Tageskarte eintragen",
+    "compare.enterFor": "Tageskarte eintragen für {area}",
+    "price.edit": "{price}, Tageskarte vom {date} ändern",
+    "pass.yourPrice": "dein Preis",
+    "pass.noPrice": "Preis fehlt",
+    "pass.notCompared": "nicht verglichen",
   };
   return translator({ ...app, ...passes, ...german }, "de");
 });
@@ -146,4 +157,55 @@ test.each([
 test("next season, too close to call", async () => {
   const found = nextComparison({ verdict: "close", named: [0, null], rows: [only], mine: one });
   expect(await show(<NextSeasonPage />, found)).toBe("Mit denselben 27 Tagen ist es zu knapp: nur Tageskarten oder dein Abo");
+});
+
+test.each([
+  [{}, "Tageskarten CHF 1 206"],
+  [{ unpriced_days: 1 }, "Tageskarten mindestens CHF 1 206"],
+])("under the bar, %o", (verdict, expected) => {
+  render(<Verdict pass={seasonPass({ verdict })} ended={false} />);
+  expect(clean(document.body.textContent!)).toContain(expected);
+});
+
+test("a name with what is listed of it: the language sets the colon", async () => {
+  await show(<ComparePage />, comparison({ rows: [one], mine: null }));
+  const [pass, area] = [...document.querySelectorAll("[data-counted] li")].map((line) => clean(line.textContent!));
+  expect(pass).toBe("A : CHF 980, gültig 1 Nov 2025 – 30 Apr 2026");
+  expect(area).toBe("Fictive Alps : CHF 70 to 89, 27 Tage");
+  expect(document.querySelector("[data-counted] li span")!.textContent).toBe("A");
+});
+
+test("the button of an area without a price: its name is one text that begins with what stands on it", async () => {
+  const missing = [{ id: 7, name: "Lone Peak", days: ["2026-01-10"], currency: null }];
+  await show(<ComparePage />, comparison({ verdict: "incomplete", named: [], missing }), "[data-missing]");
+  const found = screen.getByRole("button", { name: "Tageskarte eintragen für Lone Peak" });
+  expect(found.textContent).toBe("Tageskarte eintragen");
+});
+
+test.each([
+  [ticketDay(), "CHF 67"],
+  [ticketDay({ source: "own" }), "CHF 67 dein Preis"],
+  [ticketDay({ ticket: null, source: null }), "Preis fehlt"],
+  [ticketDay({ ticket: null, other_ticket: eur }), "EUR 60 nicht verglichen"],
+])("the ticket of a day: its name begins with what stands on it, %#", (day, shown) => {
+  const editor = { open: null, saved: null } as React.ComponentProps<typeof TicketRow>["prices"]["editor"];
+  const router = createMemoryRouter([
+    { path: "/", element: <TicketRow day={day} date="14 Feb" prices={{ editor, days: [day], summary: () => "" }} /> },
+  ]);
+  render(<RouterProvider router={router} />);
+  expect(clean(screen.getByRole("button").getAttribute("aria-label")!)).toBe(`${shown}, Tageskarte vom 14 Feb ändern`);
+});
+
+const sources = import.meta.glob<string>(["../**/*.{ts,tsx}", "!../**/*.test.*", "!../messages/en/*"], {
+  eager: true,
+  query: "?raw",
+  import: "default",
+});
+
+test("every text of Passes is used, and none is the end of another", async () => {
+  const { passes } = await import("../messages/en/passes");
+  const code = Object.values(sources).join("\n");
+  const keys = Object.keys(passes).map((key) => key.replace(/\.(one|other)$/, ""));
+  expect(keys.filter((key) => !code.includes(`"${key}"`))).toEqual([]);
+  expect(Object.entries(passes).filter(([, text]) => /^[\s,:]/.test(text))).toEqual([]);
 });

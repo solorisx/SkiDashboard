@@ -83,7 +83,8 @@ export const passes = {
   "pass.anotherPass": "Another pass",
   "pass.nothingListed": "There is no ski day to list.",
   "pass.nothingListedYet": "Ski days will be listed here.",
-  "price.edit": ", change the day ticket of {date}",
+  // The button's name: {price} is what stands on it, so that the name begins with it
+  "price.edit": "{price}, change the day ticket of {date}",
   "price.title": "Day ticket in {area}, season {season}",
   "price.scope": "Counts for every day of this season, and only for you.",
   "price.area": "Ski area",
@@ -182,7 +183,8 @@ export const passes = {
   "compare.noWinner.one": "With its price, the cheapest can be named.",
   "compare.noWinner.other": "With their prices, the cheapest can be named.",
   "compare.enter": "Enter the day ticket",
-  "compare.enterFor": " of {area}",
+  // The button's name: it begins with the words of compare.enter
+  "compare.enterFor": "Enter the day ticket of {area}",
   "compare.noRate": "Its price is in {currency}, for which there is no exchange rate.",
   "compare.leftOut": "Not compared, without an exchange rate: {names}",
   "compare.did": "What you did",
@@ -202,7 +204,7 @@ export const passes = {
   "compare.unpriced.other": "{count} without a price",
   "compare.presale": "{name}: pre-sale {amount} until {date}, later {later}",
   "compare.presaleOne": "Pre-sale {amount} until {date}, later {later}",
-  "compare.terms": ": {terms}",
+  "compare.listed": "{name}: {terms}",
   "compare.presaleTerms": "pre-sale until {date}, later {later}",
   "compare.limited": "This pass limits days per area. We used them where they save most, so the total can differ from the Passes tab.",
   "compare.counted": "What was counted",
