@@ -56,7 +56,7 @@ function apply({ method, path, query, body }: Sent): Response {
     });
     target.pistes = target.pistes.filter((p) => p !== merged);
     target.pistes.splice(swapped ? target.pistes.indexOf(swapped) : target.pistes.length, swapped ? 1 : 0, item);
-    state = { revision: revised(), runs };
+    state = { laps: [], revision: revised(), runs };
     return Response.json(state, { status: piste ? 200 : 201 });
   }
   if (method === "POST") {
@@ -80,7 +80,7 @@ function apply({ method, path, query, body }: Sent): Response {
       if (change.time) l.at = `2026-01-10T${String(Number(change.time.slice(0, 2)) - 1).padStart(2, "0")}:${change.time.slice(3, 5)}:${change.time.slice(6, 8) || "00"}Z`;
     }
   }
-  state = { revision: revised(), runs };
+  state = { laps: [], revision: revised(), runs };
   return Response.json({ ...state, ...(added && { ride_id: added }) }, { status: added ? 201 : 200 });
 }
 
@@ -361,7 +361,7 @@ test("Undone is not said over a run that has not its ways of before", async () =
   press(t("fix.save"));
   await saying("Piste added: Long Run.");
   write = (request) => {
-    state = { revision: revised(), runs: state.runs.map((r) => ({ ...r, pistes: [] })) };
+    state = { laps: [], revision: revised(), runs: state.runs.map((r) => ({ ...r, pistes: [] })) };
     return Response.json(state, { status: request.method === "PUT" ? 200 : 201 });
   };
   press(t("fix.undo"));
@@ -469,7 +469,7 @@ test("a swap that never arrived isn't told as done after an edit elsewhere", asy
   press(t("fix.changePiste"));
   await choosePiste();
   write = () => {
-    state = { revision: "1-5", runs: state.runs };
+    state = { laps: [], revision: "1-5", runs: state.runs };
     return Promise.reject(new TypeError("offline"));
   };
   press(t("fix.save"));
@@ -533,7 +533,7 @@ test("a request lost, then an edit elsewhere, then two saves: Undo takes back to
   press(t("fix.save"));
   await vi.waitFor(() => expect(alert()).toBe(t("fix.offline")));
   write = null;
-  state = { revision: "1-3", runs: state.runs.map((r) => ({ ...r, lifts: r.lifts.map((l) => ({ ...l, at: "2026-01-10T08:07:11Z" })) })) };
+  state = { laps: [], revision: "1-3", runs: state.runs.map((r) => ({ ...r, lifts: r.lifts.map((l) => ({ ...l, at: "2026-01-10T08:07:11Z" })) })) };
   press(t("fix.save"));
   await vi.waitFor(() => expect(alert()).toBe(t("fix.dayChanged")));
   press(t("fix.save"));
@@ -815,7 +815,7 @@ test("a read that began before the refused write isn't taken for the day as it i
   await act(async () => void focusManager.setFocused(false));
   await act(async () => void focusManager.setFocused(true));
   await vi.waitFor(() => expect(held).toHaveLength(1));
-  state = { revision: "1-9", runs: [run({ lifts: [ride({ ride_id: 40, name: "Elsewhere" })] })] };
+  state = { laps: [], revision: "1-9", runs: [run({ lifts: [ride({ ride_id: 40, name: "Elsewhere" })] })] };
   press(REMOVE);
   await saying(t("fix.gone"));
   expect(ridesShown()).toEqual(["Elsewhere"]);
@@ -830,7 +830,7 @@ test("409 day_changed: fresh runs, the form keeps its entries, Undo goes, the ne
   await pick();
   fireEvent.change(time(), { target: { value: "09:31" } });
   fireEvent.click(down());
-  state = { revision: "1-9", runs: state.runs.map((r, i) => (i ? r : { ...r, lifts: [ride({ ride_id: 40, name: "Elsewhere" })] })) };
+  state = { laps: [], revision: "1-9", runs: state.runs.map((r, i) => (i ? r : { ...r, lifts: [ride({ ride_id: 40, name: "Elsewhere" })] })) };
   press(t("fix.save"));
   await vi.waitFor(() => expect(alert()).toBe(t("fix.dayChanged")));
   expect(screen.getByText("Elsewhere")).toBeDefined();
@@ -846,7 +846,7 @@ test("Undo after an edit elsewhere is refused, and nothing is overwritten", asyn
   await loaded();
   press(REMOVE);
   await saying("Lift removed: Sunny Chair, 09:05.");
-  state = { revision: "1-7", runs: state.runs.map((r) => ({ ...r, pistes: [] })) };
+  state = { laps: [], revision: "1-7", runs: state.runs.map((r) => ({ ...r, pistes: [] })) };
   // Also when the page has seen the new revision by then
   await act(async () => void focusManager.setFocused(false));
   await act(async () => void focusManager.setFocused(true));
@@ -942,7 +942,7 @@ test("a background refresh doesn't reset the form, nor does a day analysed anew"
   await pick();
   fireEvent.change(time(), { target: { value: "09:44" } });
   fireEvent.click(down());
-  state = { revision: "2-0", runs: state.runs.map((r) => ({ ...r, id: r.id + 500, lifts: [] })) };
+  state = { laps: [], revision: "2-0", runs: state.runs.map((r) => ({ ...r, id: r.id + 500, lifts: [] })) };
   await act(async () => void focusManager.setFocused(false));
   await act(async () => void focusManager.setFocused(true));
   await vi.waitFor(() => expect(ridesShown()).toEqual([]));
@@ -958,7 +958,7 @@ test("404 on a ride: fresh runs, and only a 404 there means the day is gone", as
   await loaded();
   press(CHANGE);
   fireEvent.click(down());
-  state = { revision: "2-0", runs: [run({ lifts: [ride({ ride_id: 77, name: "Parsed anew" })] })] };
+  state = { laps: [], revision: "2-0", runs: [run({ lifts: [ride({ ride_id: 77, name: "Parsed anew" })] })] };
   press(t("fix.save"));
   await saying(t("fix.gone"));
   expect(screen.getByText("Parsed anew")).toBeDefined();

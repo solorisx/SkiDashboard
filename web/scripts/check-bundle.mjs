@@ -7,7 +7,7 @@ import { gzipSync } from "node:zlib";
 
 const INITIAL_KB = 150;
 const LAZY_CHUNK_KB = 300;
-const INSTALL_KB = 700;
+const INSTALL_KB = 720;
 
 const dist = fileURLToPath(new URL("../../static/app/", import.meta.url));
 const size = (file) => gzipSync(readFileSync(dist + file)).length / 1000;

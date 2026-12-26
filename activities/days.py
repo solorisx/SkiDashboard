@@ -10,6 +10,7 @@ from typing import NamedTuple
 from django.contrib.gis.geos import LineString
 from django.db.models import Q
 
+from activities.added_laps import added_pistes, lap_keys
 from activities.models import Activity, LiftRide, PisteRide, RideCorrection
 from activities.utils.seasons import get_season_bounds, local_date
 from osm import area_map, history
@@ -143,6 +144,7 @@ def _day_piste_rides(mine, activity_ids, cutoff):
         .values(
             "id", "lap_id", "lap__activity_id", "piste_id", "piste__name", "piste__ref", "piste__piste_difficulty",
             "piste__piste_type", "piste__piste_grooming", "piste__length", "piste__verified_on",
+            "timestamp", "lap__start_time", "lap__end_time", "lap__total_elapsed_time",
         )  # fmt: skip
     )
     ids = set(activity_ids)
@@ -235,8 +237,16 @@ def _piste_items(rides, pistes, borrowed, ever, season, changed):
     return _list_pistes(items)
 
 
+def _of_run(ride):
+    """A ride as ``added_laps.lap_keys`` takes it."""
+    fields = ("lap_id", "lap__start_time", "lap__end_time", "lap__total_elapsed_time", "timestamp")
+    return tuple(ride[field] for field in fields)
+
+
 def day_rides(scope, user, activity_ids, bounds=None):
     """{activity id: {lap id: {"lifts": [...], "pistes": [...]}}} of the rides in the given activities.
+
+    A lap that the user added (``added_laps``) has an entry of its own, with (lap id, minute) in place of the lap id.
 
     The number of queries does not depend on the number of days or rides. Without ``bounds`` (the season),
     nothing is new this season.
@@ -247,11 +257,27 @@ def day_rides(scope, user, activity_ids, bounds=None):
         .order_by("lap__lap_index", "timestamp", "id")
         .values(
             "id", "lap_id", "lap__activity_id", "aerialway_id", "aerialway__name", "aerialway__aerialway", "timestamp",
-            "uphill",
+            "uphill", "lap__start_time", "lap__end_time", "lap__total_elapsed_time",
         )  # fmt: skip
     )
     cutoff = cutoff_of(scope)
     piste_rides, ways = _day_piste_rides(scope.mine(PisteRide), activity_ids, cutoff)
+    # What the user added or changed, for added laps and for what is listed
+    piste_kinds = (RideCorrection.Kind.PISTE_ADD, RideCorrection.Kind.PISTE_EDIT)
+    corrected = list(
+        RideCorrection.objects.filter(
+            activity__in=activity_ids,
+            activity__user=user,
+            kind__in=(*piste_kinds, RideCorrection.Kind.LIFT_ADD),
+        ).values_list("activity_id", "kind", "ride_id", "after")
+    )
+    added = added_pistes(corrected)
+    lift_keys, piste_keys = lap_keys(
+        map(_of_run, lift_rides),
+        [(*_of_run(ride), added(ride["lap__activity_id"], ride["id"], ride["timestamp"])) for ride in piste_rides],
+    )
+    for ride, key in zip(lift_rides + piste_rides, lift_keys + piste_keys):
+        ride["lap_id"] = key  # from here on, an added lap is a lap like any other
     lift_ids = {ride["aerialway_id"] for ride in lift_rides}
     pistes = _whole_pistes(ways, cutoff)
     for ride in piste_rides:
@@ -279,13 +305,7 @@ def day_rides(scope, user, activity_ids, bounds=None):
             }
         )
     borrowed = _borrowed_labels(piste_rides, pistes)
-    changed = set(
-        RideCorrection.objects.filter(
-            activity__in=activity_ids,
-            activity__user=user,
-            kind__in=(RideCorrection.Kind.PISTE_ADD, RideCorrection.Kind.PISTE_EDIT),
-        ).values_list("ride_id", flat=True)
-    )
+    changed = {ride_id for _, kind, ride_id, _ in corrected if kind in piste_kinds}
     by_lap = defaultdict(list)
     for ride in piste_rides:
         by_lap[ride["lap__activity_id"], ride["lap_id"]].append(ride)

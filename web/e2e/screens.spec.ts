@@ -396,6 +396,8 @@ const someWithout = ticketDays({
 // One line covers a state the seed has
 const SETTINGS = "**/api/v1/settings";
 const settings = {
+  language: "en",
+  languages: ["en"],
   time_zone: "Europe/Zurich",
   time_zones: ["America/Argentina/Salta", "America/North_Dakota/New_Salem", "Europe/London", "Europe/Zurich", "UTC"],
   season_start: { month: 9, day: 30 },
@@ -869,18 +871,33 @@ for (const theme of ["light", "dark"] as const) {
 }
 
 /** Answers a change with `status`; a refusal names the season's start. */
-const mockSettings = (page: Page, status = 200) =>
+const mockSettings = (page: Page, status = 200, data: object = settings) =>
   page.route(SETTINGS, (route) => {
     const request = route.request();
-    if (request.method() === "GET") return route.fulfill({ json: settings });
-    if (status === 200) return route.fulfill({ json: { ...settings, ...request.postDataJSON() } });
+    if (request.method() === "GET") return route.fulfill({ json: data });
+    if (status === 200) return route.fulfill({ json: { ...data, ...request.postDataJSON() } });
     const error = { code: "validation_error", message: "", fields: [{ path: ["body", "season_start"], code: "no_such_day" }] };
     return route.fulfill({ status, json: { error } });
   });
 
+const severalLanguages = { ...settings, languages: ["en", "de", "fr"] };
+
 for (const theme of ["light", "dark"] as const) {
   test.describe(`${theme}, settings`, () => {
     test.use({ theme });
+    test("settings: more than one language, and one that isn't saved", async ({ page, checkScreen }) => {
+      await mockSettings(page, 422, severalLanguages);
+      await page.goto("/app/settings");
+      const language = page.getByRole("combobox", { name: "Language" });
+      await expect(language).toHaveValue("en");
+      await checkScreen("settings-languages");
+      await language.selectOption("Deutsch");
+      await page.getByRole("region", { name: "Language" }).getByRole("button", { name: "Save" }).click();
+      await expect(page.getByText("Not saved. This wasn't accepted.")).toBeVisible();
+      await expect(language).toHaveValue("en");
+      await checkScreen("settings-language-refused");
+    });
+
     test("settings: a season saved", async ({ page, checkScreen }) => {
       await mockSettings(page);
       await page.goto("/app/settings");
@@ -921,10 +938,10 @@ for (const width of [320, 360]) {
   test(`settings: at ${width} px and twice the text size nothing scrolls sideways, and targets are 44 px`, async ({ page }, info) => {
     test.skip(info.project.name !== "phone", "sets its own window size");
     await page.setViewportSize({ width, height: 740 });
-    await mockSettings(page);
+    await mockSettings(page, 200, severalLanguages);
     await page.goto("/app/settings");
     await page.getByLabel("Month").selectOption("October");
-    await page.getByRole("button", { name: "Save" }).first().click();
+    await page.getByRole("region", { name: "Seasons and dates" }).getByRole("button", { name: "Save" }).click();
     await expect(page.getByText("Saved.")).toBeVisible();
     for (const size of ["100%", "200%"]) {
       await page.addStyleTag({ content: `html { font-size: ${size} }` });
@@ -1133,7 +1150,7 @@ test("settings are stored by the server", async ({ page }, info) => {
   const day = page.getByRole("combobox", { name: "Day" });
   for (const value of ["2", "1"]) {
     await day.selectOption(value);
-    await page.getByRole("button", { name: "Save" }).press("Enter");
+    await page.getByRole("region", { name: "Seasons and dates" }).getByRole("button", { name: "Save" }).press("Enter");
     await expect(page.getByText("Saved.")).toBeVisible();
     await page.reload();
     await expect(day).toHaveValue(value);
@@ -1199,6 +1216,44 @@ test.describe("an account of its own", () => {
     await expect(html).not.toHaveClass(dark);
     await page.reload();
     await expect(html).not.toHaveClass(dark);
+  });
+
+  test("the language: saved, and the page loaded again at the same address", async ({ page, context }, info) => {
+    test.skip(info.project.name !== "desktop", "changes the account");
+    await page.request.get("/accounts/login/");
+    const token = async () => (await context.cookies()).find((cookie) => cookie.name === "csrftoken")!.value;
+    const form = { csrfmiddlewaretoken: await token(), login: "theme@slopelog.invalid", password: process.env.DEMO_PASSWORD! };
+    // Playwright's error would print the typed value
+    await page.request.post("/accounts/login/", { form, headers: { Referer: new URL("/", info.project.use.baseURL).href } }).catch(() => {
+      throw new Error("could not sign in");
+    });
+    // By request, and at the start too: whatever a run before has left
+    const inEnglish = async () => {
+      const headers = { "X-CSRFToken": await token(), Referer: new URL("/", info.project.use.baseURL).href };
+      expect((await page.request.patch("/api/v1/settings", { data: { language: "en" }, headers })).status()).toBe(200);
+    };
+    await inEnglish();
+    await page.goto("/app/settings");
+    // Found by its options: its name is in the page's language
+    const language = page.locator('main select:has(option[value="de"])');
+    await page.evaluate(() => Object.assign(window, { loadedBefore: true }));
+    const sent: unknown[] = [];
+    page.on("request", (request) => request.method() === "PATCH" && sent.push(request.postDataJSON()));
+    // By keyboard: the arrow keys change the closed select and save nothing
+    await language.press("ArrowDown");
+    await language.press("ArrowDown");
+    await expect(language).toHaveValue("fr");
+    await language.press("ArrowUp");
+    await expect(language).toHaveValue("de");
+    expect(sent).toEqual([]);
+    expect(await page.evaluate(() => "loadedBefore" in window)).toBe(true);
+    // Its card, found without a word of any language
+    await page.locator("main form:has(select option[value=de]) button[type=submit]").press("Enter");
+    await page.waitForFunction(() => !("loadedBefore" in window));
+    await expect(page).toHaveURL(/\/app\/settings$/);
+    await expect(language).toHaveValue("de");
+    expect(sent).toEqual([{ language: "de" }]);
+    await inEnglish();
   });
 });
 

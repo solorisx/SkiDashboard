@@ -1,4 +1,5 @@
 export const settings = {
+  "settings.language": "Language",
   "settings.appearance": "Appearance",
   "settings.light": "Light",
   "settings.dark": "Dark",
