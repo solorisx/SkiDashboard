@@ -314,10 +314,9 @@ test.describe("the change of language", () => {
     await choose(page, "de");
     await page.goto("/app/");
     await expect(page.locator(days)).toHaveCount(before);
-    await controlledBy(page, "/app/sw.js?lang=de");
-    // The English worker's files go once the German one has taken over
+    // The German worker stores its files, and the English ones go once it has taken over
+    await expect.poll(async () => (await stored(page)).some((path) => german.test(path))).toBe(true);
     await expect.poll(async () => (await stored(page)).filter((path) => english.test(path))).toEqual([]);
-    expect((await stored(page)).some((path) => german.test(path))).toBe(true);
     for (const text of [de["version.ready"], en["version.ready"]]) await expect(page.getByText(text)).toHaveCount(0);
 
     await context.setOffline(true);
