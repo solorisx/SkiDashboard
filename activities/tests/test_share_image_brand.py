@@ -1,28 +1,23 @@
 """Both share images carry the Slopelog mark and name."""
 
 import io
-from datetime import timedelta
 from pathlib import Path
 from unittest import mock
 
 from django.conf import settings
-from django.contrib.gis.geos import LineString, Point
+from django.contrib.gis.geos import LineString
 from django.test import override_settings
 from django.urls import reverse
-from PIL import ImageChops
+from PIL import Image, ImageDraw
 
-from activities.models import Lap, LiftRide, PisteRide
 from activities.tests.test_ski_days import SkiDaysBase
-from activities.utils import image_basics, image_generator, season_image
-from activities.utils.image_generator import Image, ImageDraw
-from osm.models import Aerialway, Piste, Way
+from activities.utils import image_basics
 
-WHITE = (255, 255, 255)
 YELLOW = (255, 208, 51)
 
 
 def render(create):
-    """The image made by ``create`` and its ``ImageDraw.text`` calls as ((x, y), text, keywords)."""
+    """What ``create`` returns and its ``ImageDraw.text`` calls as ((x, y), text, keywords)."""
     drawn = []
     real_text = ImageDraw.ImageDraw.text
 
@@ -31,115 +26,50 @@ def render(create):
         return real_text(draw, xy, text, *args, **kwargs)
 
     with mock.patch.object(ImageDraw.ImageDraw, "text", record):
-        image = create()
-    return image, drawn
+        return create(), drawn
 
 
-class BrandAssertions:
-    def assert_brand(self, image, drawn, text, middle_y, mark_height, font_size, background):
-        """``text`` is drawn once, with the mark left of it and the two centred together."""
-        calls = [call for call in drawn if call[1] == text]
-        self.assertEqual(len(calls), 1)
-        (x, y), _, kwargs = calls[0]
-        self.assertEqual((y, kwargs["anchor"], kwargs["fill"]), (middle_y, "lm", WHITE))
-        self.assertEqual(kwargs["font"].size, font_size)
-        self.assertEqual(kwargs["font"].getname()[1], "Bold")
-
-        mark = Image.open(settings.BASE_DIR / "static" / "brand" / "mark-dark.png").convert("RGBA")
-        width = round(mark.width * mark_height / mark.height)
-        mark = mark.resize((width, mark_height), Image.Resampling.LANCZOS)
-        left, top = x - 20 - width, middle_y - mark_height // 2
-        box = (left, top, left + width, top + mark_height)
-        # Pasted with its own mask: the background shows through, and there is no box around it
-        expected = Image.new("RGB", (width, mark_height), background)
-        expected.paste(mark, (0, 0), mark)
-        crop = image.crop(box)
-        self.assertEqual(crop.tobytes(), expected.tobytes())
-        self.assertEqual(crop.getpixel((0, 0)), background)
-        self.assertTrue(
-            any(max(abs(a - b) for a, b in zip(colour, YELLOW)) < 8 for _, colour in crop.getcolors(1 << 16))
-        )
-
-        # What is visible on the two lines' band is centred on the image
-        band = image.crop((0, top, image.width, top + mark_height))
-        plain = Image.new("RGB", band.size, background)
-        ink_left, _, ink_right, _ = ImageChops.difference(band, plain).getbbox()
-        self.assertAlmostEqual((ink_left + ink_right) / 2, image.width / 2, delta=2)
-        return box
-
-
-class DayImageBrandTests(BrandAssertions, SkiDaysBase):
+class BrandTests(SkiDaysBase):
     def setUp(self):
         super().setUp()
         line = LineString((7.1, 46.5), (7.11, 46.51), srid=4326)
-        self.activity = self.add(2026, 1, 10, 9, timezone="Europe/Zurich", geom=line)
+        activity = self.add(2026, 1, 10, 9, timezone="Europe/Zurich", geom=line, device_name="suunto 34")
+        self.urls = {
+            "day": reverse("generate_share_image", args=[activity.pk]),
+            "season": reverse("generate_season_share_image", args=["2025-2026"]),
+        }
 
-    def render(self):
-        return render(lambda: image_generator.create_shareable_image(self.activity))
+    def test_mark_and_name_at_the_top_left_and_the_address_at_the_foot(self):
+        for picture, url in self.urls.items():
+            with self.subTest(picture):
+                response, drawn = render(lambda: self.client.get(url))
+                image = Image.open(io.BytesIO(response.content)).convert("RGB")
 
-    def fill_lists(self):
-        """Six lifts and six pistes, so each column has its five rows and "Other"."""
-        when = self.activity.start_time
-        lap = Lap.objects.create(
-            activity=self.activity,
-            lap_index=0,
-            timestamp=when,
-            start_time=when,
-            start_position=Point(7.1, 46.5, srid=4326),
-            end_position=Point(7.11, 46.5, srid=4326),
-            total_elapsed_time=timedelta(minutes=10),
-            total_timer_time=timedelta(minutes=10),
-            total_distance=1000,
-        )
-        line = LineString((7.1, 46.5), (7.11, 46.5), srid=4326)
-        for index in range(6):
-            lift = Aerialway.objects.create(name=f"Lift {index}", aerialway="chair_lift", geom=line)
-            LiftRide.objects.create(lap=lap, aerialway=lift, timestamp=when)
-            way = Way.objects.create(osm_id=index + 1)
-            piste = Piste.objects.create(way=way, name=f"Piste {index}", geom=line)
-            PisteRide.objects.create(lap=lap, piste=piste, timestamp=when)
+                [((x, y), _, kwargs)] = [call for call in drawn if call[1] == "Slopelog"]
+                self.assertEqual((y, kwargs["anchor"], kwargs["font"].size), (146, "lm", 42))
+                self.assertEqual(kwargs["font"].getname()[1], "Bold")
+                self.assertEqual(kwargs["fill"], image_basics.hex_to_rgb(image_basics.COLOR_TEXT))
+                mark = Image.open(settings.BASE_DIR / "static" / "brand" / "mark-dark.png").convert("RGBA")
+                width = round(mark.width * 72 / mark.height)
+                self.assertEqual(x, 84 + width + 20)
+                # Pasted with its own mask: the background shows through, and there is no box around it
+                background = image_basics.hex_to_rgb(image_basics.COLOR_BG)
+                expected = Image.new("RGB", (width, 72), background)
+                mark = mark.resize((width, 72), Image.Resampling.LANCZOS)
+                expected.paste(mark, (0, 0), mark)
+                crop = image.crop((84, 110, 84 + width, 182))
+                self.assertEqual(crop.tobytes(), expected.tobytes())
+                self.assertEqual(crop.getpixel((0, 0)), background)
+                colours = [colour for _, colour in crop.getcolors(1 << 16)]
+                self.assertTrue(any(max(abs(a - b) for a, b in zip(colour, YELLOW)) < 8 for colour in colours))
 
-    def test_mark_and_address(self):
-        image, drawn = self.render()
-
-        background = image_generator.hex_to_rgb(image_generator.COLOR_BG)
-        self.assert_brand(image, drawn, "slopelog.com", 1866, 64, 48, background)
-        self.assertNotIn("SlopeLog.com", [text for _, text, _ in drawn])
-
-    def test_full_lists_end_above_the_mark(self):
-        self.fill_lists()
-
-        image, drawn = self.render()
-
-        background = image_generator.hex_to_rgb(image_generator.COLOR_BG)
-        box = self.assert_brand(image, drawn, "slopelog.com", 1866, 64, 48, background)
-        measure = ImageDraw.Draw(image)
-        others = [call for call in drawn if call[1] in ("1× Other lifts", "1× Other pistes")]
-        self.assertEqual(len(others), 2)
-        for xy, text, kwargs in others:
-            bottom = measure.textbbox(xy, text, font=kwargs["font"], anchor=kwargs["anchor"])[3]
-            self.assertLess(bottom, box[1])
+                addresses = [(xy, kwargs) for xy, text, kwargs in drawn if text.lower() == "slopelog.com"]
+                self.assertEqual(len(addresses), 1)
+                [((x, y), kwargs)] = addresses
+                self.assertEqual((x, kwargs["anchor"], kwargs["font"].getname()[1]), (996, "rm", "Bold"))
+                self.assertGreater(y, 1800)
+                self.assertNotIn("SlopeLog.com", [text for _, text, _ in drawn])
 
     def test_a_missing_mark_is_an_error(self):
         with override_settings(BASE_DIR=Path("/nonexistent")), self.assertRaises(FileNotFoundError):
-            image_generator.create_shareable_image(self.activity)
-
-
-class SeasonImageBrandTests(BrandAssertions, SkiDaysBase):
-    def test_mark_and_name_at_the_top_left(self):
-        self.add(2026, 1, 10, 9, device_name="suunto 34")
-        url = reverse("generate_season_share_image", args=["2025-2026"])
-        response = []
-
-        _, drawn = render(lambda: response.append(self.client.get(url)))
-
-        image = Image.open(io.BytesIO(response[0].content)).convert("RGB")
-        [((x, y), _, kwargs)] = [call for call in drawn if call[1] == "Slopelog"]
-        self.assertEqual((y, kwargs["anchor"], kwargs["font"].size), (146, "lm", 42))
-        mark = Image.open(settings.BASE_DIR / "static" / "brand" / "mark-dark.png").convert("RGBA")
-        width = round(mark.width * 72 / mark.height)
-        self.assertEqual(x, 84 + width + 20)
-        expected = Image.new("RGB", (width, 72), image_basics.hex_to_rgb(season_image.COLOR_BG))
-        mark = mark.resize((width, 72), Image.Resampling.LANCZOS)
-        expected.paste(mark, (0, 0), mark)
-        self.assertEqual(image.crop((84, 110, 84 + width, 182)).tobytes(), expected.tobytes())
+            image_basics.draw_brand(image_basics.Picture())

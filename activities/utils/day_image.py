@@ -1,0 +1,454 @@
+"""The picture of a ski day to share, drawn with Pillow alone: the day's page of the app as one picture.
+
+It holds no name of the day or the user, and no time of day. The track is only there as far as the lifts and pistes reach.
+"""
+
+import io
+import math
+import re
+from itertools import pairwise
+
+from PIL import Image, ImageDraw
+
+from core.templatetags.sl_format import num, sl_date
+
+from .image_basics import (
+    COLOR_BG,
+    COLOR_MUTED,
+    COLOR_NEW,
+    COLOR_ON_NEW,
+    COLOR_RIDDEN,
+    COLOR_SECONDARY,
+    IMAGE_WIDTH,
+    LEFT,
+    RIGHT,
+    WIDTH,
+    Picture,
+    count_of,
+    cut_to_width,
+    draw_brand,
+    fitted_font,
+    font_for,
+    get_font,
+    hex_to_rgb,
+    one_line,
+)
+from .sign_lines import LINES
+
+COLOR_CARD = "#1e293b"
+COLOR_BORDER = "#334155"
+COLOR_LEFT = "#a3b1c6"  # a lift still to ride
+COLOR_SIGN = "#ffffff"
+COLOR_TRACK = "#94a3b8"
+COLOR_FAINT_TRACK = "#475569"
+SIGNS = {"green": "#15803d", "blue": "#1d4ed8", "red": "#cc1a1a", "black": "#0b1220", "other": "#475569"}
+
+# As in web/src/lines/signs.tsx: OSM stores a grade, and where it is tells the colour
+EUROPE = {"novice": "green", "easy": "blue", "intermediate": "red", "advanced": "black"}
+EUROPE |= {"expert": "black", "extreme": "black"}
+NORTH_AMERICA = EUROPE | {"easy": "green", "intermediate": "blue"}
+EAST_ASIA = EUROPE | {"easy": "green"}
+EAST_ASIAN_ZONE = re.compile(r"Asia/(Tokyo|Seoul|Shanghai|Urumqi|Chongqing|Chungking|Harbin|Kashgar)$")
+NORTH_AMERICAN_ZONE = re.compile(
+    r"(America/(?!Argentina|Buenos_Aires|Catamarca|Cordoba|Jujuy|Mendoza|Santiago|Punta_Arenas|Coyhaique)"
+    r"|US/|Canada/|Australia/|Pacific/Auckland)"
+)
+LIFT_SIGNS = {
+    "gondola": "cabin",
+    "cable_car": "cabin",
+    "mixed_lift": "cabin",
+    "chair_lift": "chair",
+    "t-bar": "bar",
+    "j-bar": "bar",
+    "drag_lift": "bar",
+    "platter": "platter",
+    "rope_tow": "rope",
+    "magic_carpet": "carpet",
+}
+
+SHARP = 3  # signs are drawn this much larger, then reduced: Pillow's own lines have rough edges
+SMALLEST_NUMBER = 0.3  # of the disc; one that needs to be smaller is not readable, and the ski track stands in
+MAP_SHARP = 2
+MOST_BOXES = 60  # of more lifts there is one bar
+ROWS = 4
+ROW_HEIGHT = 62
+
+
+def _colours(time_zone):
+    if EAST_ASIAN_ZONE.match(time_zone):
+        return EAST_ASIA
+    return NORTH_AMERICA if NORTH_AMERICAN_ZONE.match(time_zone) else EUROPE
+
+
+def _stroke(draw, points, width, color):
+    """A line with round ends and corners."""
+    draw.line(points, fill=color, width=round(width))
+    r = (width - 1) / 2
+    for x, y in points:  # Pillow's own corners have gaps
+        draw.ellipse((x - r, y - r, x + r, y + r), fill=color)
+
+
+def _number_font(draw, number, big, room):
+    """The bold font for a number in a disc ``big`` wide, so that its corners stay in ``room``; None if too small."""
+    font = font_for(number, get_font(round(big * (0.5 if len(number) < 3 else 0.36)), bold=True))
+    left, top, right, bottom = draw.textbbox((0, 0), number, font=font, anchor="mm")
+    needed = math.hypot(right - left, bottom - top)
+    if needed > room:
+        font = font.font_variant(size=int(font.size * room / needed))
+    return font if font.size >= big * SMALLEST_NUMBER else None
+
+
+def _sign(size, ring, fill, *, drawing, number="", square=False):
+    """A disc or a rounded square with a ring around it, and a number or a drawing of ``LINES`` inside."""
+    big = size * SHARP
+    image = Image.new("RGBA", (big, big))
+    draw = ImageDraw.Draw(image)
+    edge = max(3, round(size / 13)) * SHARP
+    box = (0, 0, big - 1, big - 1)
+    radius = big * (0.26 if square else 0.5)
+    draw.rounded_rectangle(box, radius=radius, fill=hex_to_rgb(fill), outline=hex_to_rgb(ring), width=edge)
+    font = _number_font(draw, number, big, big - 2 * edge) if number else None
+    if font:
+        draw.text((big / 2, big / 2), number, font=font, fill=hex_to_rgb(COLOR_SIGN), anchor="mm")
+    else:
+        scale = big * 0.62 / 24
+        start = big * 0.19
+        for line in LINES[drawing]:
+            points = [(start + x * scale, start + y * scale) for x, y in line]
+            _stroke(draw, points, 2 * scale, hex_to_rgb(COLOR_SIGN))
+    return image.resize((size, size), Image.Resampling.LANCZOS)
+
+
+def _ride_sign(ride, size, new, colours):
+    if "lift_id" in ride:
+        drawing = LIFT_SIGNS.get(ride["type"], "other")
+        return _sign(size, COLOR_NEW if new else COLOR_LEFT, COLOR_CARD, drawing=drawing, square=True)
+    ref = one_line(ride["ref"])
+    fill = SIGNS[colours.get(ride["difficulty"], "other")]
+    return _sign(size, COLOR_NEW if new else COLOR_SIGN, fill, drawing="track", number=ref if len(ref) <= 3 else "")
+
+
+def _head(picture, day):
+    """Mark and name; under them where and when."""
+    draw_brand(picture)
+    area = one_line(day["area"] and day["area"]["name"])
+    line = " · ".join(filter(None, (sl_date(day["date"]), one_line(day["device"]))))
+    y = 262
+    if area:
+        font = font_for(area, get_font(64, bold=True))
+        picture.text(LEFT, y, cut_to_width(picture.draw, area, font, WIDTH), font)
+        y += 66
+    font = font_for(line, get_font(36))
+    picture.text(LEFT, y, cut_to_width(picture.draw, line, font, WIDTH), font, COLOR_MUTED)
+    return y + 48
+
+
+def _counts(counts, before=""):
+    words = (("pistes", "piste"), ("lifts", "lift"))
+    return [count_of(counts[kind], before + word) for kind, word in words if counts[kind]]
+
+
+def _headline(picture, day, y):
+    """The large line of the day's page: what was new, on yellow. Returns where the rest goes."""
+    if not day["processed"]:
+        line = "This day is still being analysed"
+        picture.text(LEFT, y + 52, line, fitted_font(picture.draw, line, 84, WIDTH))
+        return y + 118
+    if not day["runs"]:
+        return y
+    lines = _counts(day["new"], "new ")
+    if lines:
+        size = min(fitted_font(picture.draw, line, 92, WIDTH - 48).size for line in lines)
+        font = get_font(size, bold=True)
+        for line in lines:
+            box = (LEFT, y, LEFT + picture.width(line, font) + 48, y + 118)
+            picture.draw.rectangle(box, fill=hex_to_rgb(COLOR_NEW))
+            picture.text(LEFT + 24, y + 59, line, font, COLOR_ON_NEW)
+            y += 130
+        return y
+    parts = _counts(day["new_in_season"])
+    if parts:
+        picture.text(LEFT, y + 24, "First this season", get_font(40), COLOR_SECONDARY)
+        y += 58
+    else:
+        parts = [count_of(len(day["runs"]), "run")]
+        lifts = {lift["lift_id"] for run in day["runs"] for lift in run["lifts"]}
+        if lifts:
+            parts.append(count_of(len(lifts), "lift"))
+    line = ", ".join(parts)
+    picture.text(LEFT, y + 52, line, fitted_font(picture.draw, line, 84, WIDTH))
+    return y + 118
+
+
+def _most(rides, key):
+    """[(ride, how often, whether new)], most often first, then the new ones, then as ridden."""
+    found = {}
+    for ride in rides:
+        first, count, new = found.get(key(ride), (ride, 0, False))
+        found[key(ride)] = (first, count + 1, new or ride["is_new_ever"])
+    return sorted(found.values(), key=lambda entry: (-entry[1], not entry[2]))
+
+
+def _piste_key(piste):
+    """What makes two rides one row: another way of the same piste has other ids, but the same name and number."""
+    if piste["name"] or piste["ref"]:
+        return piste["name"], piste["ref"]
+    return tuple(piste["piste_ids"])
+
+
+def _columns(runs):
+    """The lifts and the pistes ridden most, each only if there is one."""
+    lifts = [lift for run in runs for lift in run["lifts"]]
+    pistes = [piste for run in runs for piste in run["pistes"] if piste["listed"]]
+    columns = _most(lifts, lambda lift: lift["lift_id"]), _most(pistes, _piste_key)
+    return [column[:ROWS] for column in columns if column]
+
+
+class _Map:
+    """A canvas for ``box`` of the picture, framed by ``lines``: north up and in proportion."""
+
+    ROOM = 44  # around the lines, for the signs
+
+    def __init__(self, box, lines):
+        self.left, self.top, right, bottom = box
+        self.size = right - self.left, bottom - self.top
+        points = [point for line in lines for point in line]
+        self.lon = points[0][0]
+        lons, lats = [self._near(x) for x, _ in points], [y for _, y in points]
+        self.middle = (min(lons) + max(lons)) / 2, (min(lats) + max(lats)) / 2
+        self.stretch = math.cos(math.radians(self.middle[1]))
+        # Not less than some ten metres
+        wide = max((max(lons) - min(lons)) * self.stretch, 1e-4)
+        high = max(max(lats) - min(lats), 1e-4)
+        self.scale = min((self.size[0] - 2 * self.ROOM) / wide, (self.size[1] - 2 * self.ROOM) / high)
+        self.canvas = Image.new("RGB", [side * MAP_SHARP for side in self.size], hex_to_rgb(COLOR_BG))
+        self.draw = ImageDraw.Draw(self.canvas)
+
+    def _near(self, lon):
+        """The longitude on the side of 180° on which the first point is."""
+        return self.lon + (lon - self.lon + 180) % 360 - 180
+
+    def at(self, point):
+        """Where a point is on the box, in pixels."""
+        x = (self._near(point[0]) - self.middle[0]) * self.stretch * self.scale + self.size[0] / 2
+        y = (self.middle[1] - point[1]) * self.scale + self.size[1] / 2
+        return x, y
+
+    def _inside(self, a, b):
+        """Whether a step can be seen: the track goes on outside the frame."""
+        return all(
+            min(a[axis], b[axis]) < self.size[axis] + self.ROOM and max(a[axis], b[axis]) > -self.ROOM
+            for axis in (0, 1)
+        )
+
+    def line(self, coordinates, width, color):
+        part = []
+        for a, b in pairwise(map(self.at, coordinates)):
+            if self._inside(a, b):
+                part = part or [a]
+                part.append(b)
+            elif part:
+                self._draw(part, width, color)
+                part = []
+        if part:
+            self._draw(part, width, color)
+
+    def _draw(self, points, width, color):
+        points = [(x * MAP_SHARP, y * MAP_SHARP) for x, y in points]
+        _stroke(self.draw, points, width * MAP_SHARP, hex_to_rgb(color))
+
+    def paste(self, image):
+        image.paste(self.canvas.resize(self.size, Image.Resampling.LANCZOS), (self.left, self.top))
+
+
+def _along(line, share):
+    """The point at a share of the line's length, in degrees: exact enough for a sign."""
+    steps = [(a, b, math.dist(a, b)) for a, b in pairwise(line)]
+    left = share * sum(length for *_, length in steps)
+    for a, b, length in steps:
+        if length and left <= length:
+            return a[0] + (b[0] - a[0]) * left / length, a[1] + (b[1] - a[1]) * left / length
+        left -= length
+    return line[-1]
+
+
+def _map(picture, day, lines, box, colours):
+    """The lines of the day. Without a lift or piste the track is all there is to see."""
+    lifts, pistes = ([line for line in lines[kind] if len(line["coordinates"]) > 1] for kind in ("lifts", "pistes"))
+    track = [part for part in lines["track"] if len(part) > 1]
+    ridden = [line["coordinates"] for line in (*lifts, *pistes)]
+    if not (ridden or track):
+        return
+    new_lifts = {lift["lift_id"]: lift for run in day["runs"] for lift in run["lifts"] if lift["is_new_ever"]}
+    new_pistes = {}
+    for piste in (piste for run in day["runs"] for piste in run["pistes"] if piste["is_new_ever"]):
+        new_pistes |= dict.fromkeys(piste["piste_ids"], piste)
+    new = [
+        (rides[line["id"]], line["coordinates"])
+        for rides, kind in ((new_lifts, lifts), (new_pistes, pistes))
+        for line in kind
+        if line["id"] in rides
+    ]
+
+    drawn = _Map(box, ridden or track)
+    for part in track:
+        drawn.line(part, *((2.5, COLOR_FAINT_TRACK) if ridden else (8, COLOR_TRACK)))
+    for _, coordinates in new:
+        drawn.line(coordinates, 30, COLOR_NEW)
+    for width, color in ((13, COLOR_BG), (5, COLOR_SECONDARY)):
+        for lift in lifts:
+            drawn.line(lift["coordinates"], width, color)
+    for piste in pistes:
+        drawn.line(piste["coordinates"], 14, COLOR_SIGN)
+    for piste in pistes:
+        drawn.line(piste["coordinates"], 8, SIGNS[colours.get(piste["difficulty"], "other")])
+    drawn.paste(picture.image)
+    _map_signs(picture, drawn, new, colours)
+
+
+def _map_signs(picture, drawn, new, colours):
+    """A sign on each new line, where the signs before it leave the most room; none where they leave too little.
+
+    A piste of several ways has one.
+    """
+    size = 50
+    signed, taken = [], []
+    for ride, coordinates in new:
+        if any(ride is other for other in signed):
+            continue
+        spots = [drawn.at(_along(coordinates, share)) for share in (0.5, 0.4, 0.6, 0.3, 0.7, 0.2, 0.8)]
+        spot = max(spots, key=lambda at: min([70, *(math.dist(at, other) for other in taken)]))
+        if any(math.dist(spot, other) < size for other in taken):
+            continue
+        signed.append(ride)
+        taken.append(spot)
+        sign = _ride_sign(ride, size, True, colours)
+        corner = round(drawn.left + spot[0] - size / 2), round(drawn.top + spot[1] - size / 2)
+        picture.image.paste(sign, corner, sign)
+
+
+def _km(metres):
+    """Kilometres with one decimal, "" when that is zero."""
+    kilometres = num((metres or 0) / 1000, 1)
+    return "" if kilometres == "0.0" else f"{kilometres} km"
+
+
+def _figures(picture, day, y):
+    """The descent large, the others beside it. Unknown or zero is left out."""
+    draw = picture.draw
+    descent = num(day["descent"] or 0)
+    rest = [
+        ("Distance skied", _km(day["distance"])),
+        ("Longest run", _km(day["longest_run"])),
+        ("Lift rides", num(day["lift_rides"]) if day["lift_rides"] else ""),
+        ("Day of the season", num(day["season_day"])),
+    ]
+    rest = [row for row in rest if row[1]]
+    draw.line((LEFT, y, RIGHT, y), fill=hex_to_rgb(COLOR_BORDER), width=2)
+    draw.line((LEFT, y + 232, RIGHT, y + 232), fill=hex_to_rgb(COLOR_BORDER), width=2)
+    left = LEFT
+    if descent != "0":
+        font = fitted_font(draw, descent, 104, 400)
+        picture.text(LEFT - 4, y + 96, descent, font)
+        picture.text(LEFT, y + 178, "metres down", get_font(36), COLOR_MUTED)
+        left = LEFT + max(picture.width(descent, font), picture.width("metres down", get_font(36))) + 44
+        draw.line((left, y + 36, left, y + 196), fill=hex_to_rgb(COLOR_BORDER), width=2)
+        left += 44
+    for index, (label, value) in enumerate(rest):
+        middle = y + 116 + (index - (len(rest) - 1) / 2) * 49
+        picture.text(left, middle, label, get_font(33), COLOR_MUTED)
+        picture.text(RIGHT, middle, value, get_font(33, bold=True), anchor="rm")
+    return y + 232
+
+
+def _boxes(picture, lifts, y):
+    """One box per lift of the area: ridden, new on this day, still to ride."""
+    ridden, total, new = lifts["ridden"], lifts["total"], lifts["new"]
+    bold, plain = get_font(36, bold=True), get_font(36)
+    text = f"{num(ridden)} of {count_of(total, 'lift')}"
+    picture.text(LEFT, y + 22, text, bold)
+    picture.text(LEFT + picture.width(text, bold), y + 22, " ridden so far", plain, COLOR_SECONDARY)
+    top, bottom = y + 56, y + 96
+    if total > MOST_BOXES:
+        x = LEFT
+        for count, color in ((ridden - new, COLOR_RIDDEN), (new, COLOR_NEW)):
+            end = x + WIDTH * count / total
+            if count:
+                picture.draw.rectangle((x, top, end, bottom), fill=hex_to_rgb(color))
+            x = end
+        picture.draw.rectangle((LEFT, top, RIGHT, bottom), outline=hex_to_rgb(COLOR_LEFT), width=2)
+        return
+    gap = 8 if total <= 30 else 4
+    step = (WIDTH + gap) / total
+    for index in range(total):
+        box = (round(LEFT + index * step), top, round(LEFT + (index + 1) * step) - gap, bottom)
+        if index < ridden:
+            color = COLOR_RIDDEN if index < ridden - new else COLOR_NEW
+            picture.draw.rounded_rectangle(box, 5, fill=hex_to_rgb(color))
+        else:
+            picture.draw.rounded_rectangle(box, 5, outline=hex_to_rgb(COLOR_LEFT), width=2)
+
+
+def _name(ride):
+    name = one_line(ride["name"])
+    if name:
+        return name
+    if "lift_id" in ride:
+        return "Unnamed lift"
+    ref = one_line(ride["ref"])
+    return f"Piste {ref}" if ref else "Unnamed piste"
+
+
+def _lists(picture, columns, y, colours):
+    """The lifts and pistes ridden most, side by side."""
+    plain, bold = get_font(33), get_font(33, bold=True)
+    # The names of pistes are the longer ones
+    places = [(LEFT, 390), (LEFT + 438, WIDTH - 438)] if len(columns) == 2 else [(LEFT, WIDTH)]
+    for (left, width), rows in zip(places, columns):
+        middle = y + 26
+        for ride, count, new in rows:
+            sign = _ride_sign(ride, 46, new, colours)
+            picture.image.paste(sign, (left, middle - 23), sign)
+            right = left + width
+            if count > 1:
+                times = f"{num(count)}×"
+                picture.text(right, middle, times, bold, COLOR_SECONDARY, anchor="rm")
+                right -= picture.width(times, bold) + 16
+            name = _name(ride)
+            font = font_for(name, plain)
+            picture.text(left + 62, middle, cut_to_width(picture.draw, name, font, right - left - 62), font)
+            middle += ROW_HEIGHT
+
+
+def day_image(day, lines):
+    """The picture as a PIL image. ``day`` and ``lines`` are ``day_figures`` and ``day_lines`` of ``api.days``."""
+    picture = Picture()
+    top = _headline(picture, day, _head(picture, day))
+    picture.text(RIGHT, 1840, "slopelog.com", get_font(36, bold=True), anchor="rm")
+    if not day["processed"]:
+        return picture.image  # its figures and lines are not final
+    picture.text(LEFT, 1840, "Map data © OpenStreetMap", get_font(26), COLOR_MUTED)
+    colours = _colours(day["time_zone"])
+    # From the foot up: the map gets what is left
+    y = 1770
+    columns = _columns(day["runs"])
+    if columns:
+        y -= ROW_HEIGHT * max(map(len, columns))
+        _lists(picture, columns, y, colours)
+        y -= 34
+    if day["runs"] and day["area_lifts"]:
+        y -= 96
+        _boxes(picture, day["area_lifts"], y)
+        y -= 34
+    y -= 232
+    _figures(picture, day, y)
+    _map(picture, day, lines, (0, top + 8, IMAGE_WIDTH, y - 16), colours)
+    return picture.image
+
+
+def day_image_bytes(day, lines):
+    """The picture as a PNG in a BytesIO."""
+    buffer = io.BytesIO()
+    day_image(day, lines).save(buffer, format="PNG", optimize=True)
+    buffer.seek(0)
+    return buffer

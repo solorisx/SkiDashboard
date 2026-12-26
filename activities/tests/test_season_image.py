@@ -38,6 +38,12 @@ def drawn(call):
         return call(), texts
 
 
+def overlap(one, other):
+    """Whether two boxes do, by at least a pixel: a text can start where the one before it ends."""
+    wide = min(one[2], other[2]) - max(one[0], other[0])
+    return wide >= 1 and min(one[3], other[3]) > max(one[1], other[1])
+
+
 def area(name, days=3, lifts=1, pistes=2):
     return {"name": name, "days": days, "new": {"lifts": lifts, "pistes": pistes}}
 
@@ -76,8 +82,11 @@ class DrawingTests(SimpleTestCase):
             left, top, right, bottom = box
             self.assertTrue(left >= 84 and right <= 997 and top >= 0 and bottom <= 1900, (text, box))
             for other in boxes[index + 1 :]:
-                overlap = left < other[2] and other[0] < right and top < other[3] and other[1] < bottom
-                self.assertFalse(overlap, (text, box, other))
+                self.assertFalse(overlap(box, other), (text, box, other))
+
+    def test_nothing_overlaps_without_inter(self):
+        with mock.patch.object(image_basics, "INTER", ("/nonexistent/a.otf", "/nonexistent/b.otf")):
+            self.test_nothing_overlaps()
 
     def test_nothing_overlaps(self):
         for count in (0, 1, 5, 12):
@@ -112,7 +121,7 @@ class DrawingTests(SimpleTestCase):
         tokens = theme_tokens()["dark"]
         self.assertEqual(season_image.COLOR_RIDDEN, lookup("--sl-ridden", tokens))
         # On the picture's dark blue
-        self.assertGreaterEqual(contrast(season_image.COLOR_RIDDEN, season_image.COLOR_BG), 3)
+        self.assertGreaterEqual(contrast(season_image.COLOR_RIDDEN, image_basics.COLOR_BG), 3)
 
     def test_the_yellow_lines_and_without_them_the_days(self):
         yellow = image_basics.hex_to_rgb(season_image.COLOR_NEW)
@@ -146,29 +155,45 @@ class DrawingTests(SimpleTestCase):
             texts = [text for text, _ in self.render(figures([]), cost=cost)[1]]
             self.assertFalse([text for text in texts if "CHF" in text or "ski day" in text and "a ski" in text])
 
-    def test_a_missing_font_is_logged(self):
+    def test_a_missing_font_is_logged_once(self):
+        image_basics._warn_not_loaded.cache_clear()
+        self.addCleanup(image_basics._warn_not_loaded.cache_clear)
         with (
             mock.patch.object(image_basics.ImageFont, "truetype", side_effect=OSError),
             mock.patch.object(image_basics.ImageFont, "load_default"),
         ):
             with self.assertLogs("activities.utils.image_basics", level="WARNING") as logs:
                 image_basics.get_font(20, bold=True)
-        self.assertIn("DejaVuSans-Bold.ttf", logs.output[0])
+                image_basics.get_font(30, bold=True)
+        self.assertEqual(len(logs.output), 2)
+        self.assertIn("Inter-Bold.otf", logs.output[0])
+        self.assertIn("DejaVuSans-Bold.ttf", logs.output[1])
 
     def test_the_fonts_are_there(self):
         for bold in (False, True):
-            self.assertEqual(image_basics.get_font(20, bold=bold).getname()[0], "DejaVu Sans")
+            weight = "Bold" if bold else "Regular"
+            self.assertEqual(image_basics.get_font(20, bold=bold).getname(), ("Inter", weight))
+            with mock.patch.object(image_basics, "INTER", ("/nonexistent/a.otf", "/nonexistent/b.otf")):
+                self.assertEqual(image_basics.get_font(20, bold=bold).getname()[0], "DejaVu Sans")
 
-    def test_a_season_picture_does_not_load_matplotlib(self):
+    def test_the_pictures_do_not_load_matplotlib(self):
         code = """
 import sys
+from datetime import date
 import django; django.setup()
 from django.urls import get_resolver
 get_resolver().url_patterns
-import activities.views.insights, api.recap
+import activities.views, api.days, api.recap
+from activities.utils.day_image import day_image_bytes
 from activities.utils.season_image import season_image_bytes
 recap = {"areas": [], "new": {"pistes": 1, "lifts": 0}, "days": 1, "descent": 100}
 assert season_image_bytes("2025-2026", recap, so_far=True, from_garmin=True).read(4) == b"\\x89PNG"
+counts = {"lifts": 0, "pistes": 0}
+day = {"processed": True, "date": date(2026, 1, 10), "area": None, "device": None, "time_zone": "Europe/Zurich"}
+day |= {"new": counts, "new_in_season": counts, "runs": [{"lifts": [], "pistes": []}], "area_lifts": None}
+day |= {"descent": 9.0, "distance": None, "longest_run": None, "lift_rides": 0, "season_day": 1}
+lines = {"track": [[[9.8, 46.8], [9.9, 46.9]]], "lifts": [], "pistes": []}
+assert day_image_bytes(day, lines).read(4) == b"\\x89PNG"
 print(sorted(name for name in sys.modules if name.split(".")[0] == "matplotlib"))
 """
         output = subprocess.run(
