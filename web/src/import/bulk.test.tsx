@@ -295,6 +295,7 @@ test("a limit is waited out", async () => {
   await see("Upload limit reached, 0 of 1 sent. Goes on by itself at 13:1");
   await pass(600_000);
   await see("Sent: 1.");
+  await see("You can leave this page.");
   expect(posted).toHaveLength(1);
 });
 

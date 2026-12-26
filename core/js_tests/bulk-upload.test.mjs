@@ -246,6 +246,7 @@ test('sending posts with the CSRF token and ends with the counts', async (t) => 
   await until(() => !page.get('preview').hidden);
   await page.get('start').emit('click');
   assert.match(page.get('result-counts').textContent, /Sent: 1\. .*Failed to send: 0\. Not sent: 0\./);
+  assert.match(page.get('result-note').textContent, /You can leave this page\.$/);
   const posts = page.requests.filter((request) => request.method === 'POST');
   assert.deepEqual(posts.map((request) => request.url), ['/known/', '/file/']);
   for (const request of posts) assert.equal(request.headers['X-CSRFToken'], 'token');
