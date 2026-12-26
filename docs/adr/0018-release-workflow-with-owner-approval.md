@@ -1,6 +1,6 @@
 # ADR-0018: Releases by version tag, with the owner's approval
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-26
 - **Milestone:** 2.0 (all phases)
 - **Issues:** planning #635 (spec, set-up, first release), #133 (cadence), #145 (content checks)
