@@ -60,7 +60,7 @@ export const settings: Texts<typeof english> = {
     "Celles que personne d’autre ne voit sur Strava. Les tracés comprennent alors aussi le début et la fin que vous y masquez.",
   "strava.privateOff":
     "Plus de nouvelles journées privées. Strava affiche encore l’autorisation, et les débuts et fins masqués arrivent encore, jusqu’à ce que vous vous reconnectiez.",
-  "strava.privateGo": "Les journées privées d’ici peuvent alors disparaître.",
+  "strava.privateGo": "Les journées privées présentes ici peuvent alors disparaître.",
   "strava.missingPrivate": "Strava ne l’a pas autorisé. Réessayez et cochez l’autorisation pour les activités privées.",
   "strava.missingRead":
     "Slopelog ne peut pas lire vos journées. Connectez à nouveau Strava et cochez l’autorisation de voir les activités.",
