@@ -1,6 +1,6 @@
 # ADR-0016: Private Strava activities, only if switched on
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-25
 - **Milestone:** 2.0
 - **Issues:** slopelog-planning #303 (decisions and spec)
