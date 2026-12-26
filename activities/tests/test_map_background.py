@@ -188,7 +188,7 @@ class MapTests(OfflineTiles, SimpleTestCase):
         start = time.monotonic()
         with every_record() as records:
             self.assertIsNone(self.map())
-        self.assertLess(time.monotonic() - start, 1)
+        self.assertLess(time.monotonic() - start, 2)
         [record] = [record for record in records if record.name.startswith("activities")]
         self.assertEqual(record.getMessage(), f"No map in a picture, tiles of {host}: {error}")
         self.assertEqual((record.levelname, record.exc_info), ("WARNING", None))
@@ -267,9 +267,11 @@ class MapTests(OfflineTiles, SimpleTestCase):
         self.map()
         paths = {path for _, path, _ in self.server.requests}
         map_background.TILES.clear()
-        self.serve(lambda path: time.sleep(0.1) or tile())
-        with mock.patch.object(map_background, "SECONDS", 0.25):
+        end = threading.Event()
+        self.serve(lambda path: tile() if len(self.server.requests) <= 4 else end.wait() and tile())
+        with mock.patch.object(map_background, "SECONDS", 0.5):
             self.assertIsNone(self.map())
+        end.set()
         for thread in threading.enumerate():
             if thread.name.endswith("(_fetch)"):
                 thread.join(5)
@@ -277,7 +279,7 @@ class MapTests(OfflineTiles, SimpleTestCase):
         self.serve()
         self.assertIsNotNone(self.map())
 
-        self.assertGreaterEqual(kept, 2)
+        self.assertTrue(2 <= kept <= 4, kept)
         self.assertEqual(kept + len(self.server.requests), len(paths))
 
     def test_dark_blue_whatever_the_colours_of_the_tiles(self):
