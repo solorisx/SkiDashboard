@@ -71,7 +71,7 @@ export function startInstall(): void {
   // Whatever changes the theme, and where the window passes the width of the band
   paintBar();
   new MutationObserver(paintBar).observe(document.documentElement, { attributeFilter: ["class"] });
-  window.matchMedia?.("(width<40rem)").addEventListener("change", paintBar);
+  window.matchMedia?.("(width<40rem)").addEventListener?.("change", paintBar);
   record();
   window.addEventListener("beforeinstallprompt", (event) => {
     event.preventDefault();
