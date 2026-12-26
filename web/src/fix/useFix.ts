@@ -3,12 +3,17 @@ import { type MouseEvent, useRef, useState } from "react";
 
 import { ApiError } from "../api/client";
 import {
+  type AddedLap,
+  addLap,
   addPiste,
   type AddPiste,
   addRide,
   type AddRide,
+  changeLap,
   changeRide,
   type ChangeRide,
+  type LapBody,
+  removeLap,
   removePiste,
   removeRide,
   type Rides,
@@ -25,9 +30,13 @@ export type Action =
   /** Removes a piste from a run. */
   | { type: "piste"; runId: number; pisteId: number; revision: string }
   | { type: "addPiste"; body: AddPiste }
-  | { type: "swapPiste"; runId: number; pisteId: number; body: SwapPiste };
+  | { type: "swapPiste"; runId: number; pisteId: number; body: SwapPiste }
+  /** A lap with pistes. Without them its lifts are rides of a run. */
+  | { type: "addLap"; body: LapBody }
+  | { type: "changeLap"; at: number; body: LapBody }
+  | { type: "removeLap"; at: number; revision: string };
 
-export type Failure = "there" | "notOne" | "dayChanged" | "busy" | "outside" | "gone" | "offline" | "server" | "tooMany" | "refused" | "dayGone";
+export type Failure = "there" | "notOne" | "dayChanged" | "busy" | "outside" | "noRoom" | "gone" | "offline" | "server" | "tooMany" | "refused" | "dayGone";
 
 /** A write's answer, or the day read afterwards when the answer got lost. */
 export type Answer = Rides & { ride_id?: number };
@@ -50,6 +59,12 @@ function send(dayId: number, action: Action): Promise<Rides> {
       return addPiste(dayId, action.body);
     case "swapPiste":
       return swapPiste(dayId, action.runId, action.pisteId, action.body);
+    case "addLap":
+      return addLap(dayId, action.body);
+    case "changeLap":
+      return changeLap(dayId, action.at, action.body);
+    case "removeLap":
+      return removeLap(dayId, action.at, action.revision);
   }
 }
 
@@ -60,7 +75,44 @@ export function isThere(rides: Rides, body: AddRide, timeOf: (instant: string) =
 }
 
 /** The ids of all lift rides of the day. */
-export const rideIds = (rides: Rides) => rides.runs.flatMap((run) => run.lifts.map((ride) => ride.ride_id));
+export const rideIds = (rides: Rides) => [...rides.runs, ...lapsOf(rides)].flatMap((run) => run.lifts.map((ride) => ride.ride_id));
+
+/** An answer that was stored before there were laps has none. */
+export const lapsOf = (rides: Rides): AddedLap[] => rides.laps ?? [];
+export const instantOf = (lap: AddedLap) => new Date(lap.at * 1000).toISOString();
+
+const liftsOf = ({ lifts }: Pick<AddedLap, "lifts">) => lifts.map((ride) => ride.lift_id);
+
+/** What puts the lap back as it is. */
+export const bodyOf = (lap: AddedLap, revision: string, timeOf: (instant: string) => string): LapBody => ({
+  time: timeOf(instantOf(lap)),
+  lifts: liftsOf(lap),
+  pistes: lap.pistes.map(({ piste_ids }) => ({ piste_ids })),
+  revision,
+});
+
+const waysIn = (pistes: { piste_ids: number[] }[]) => pistes.flatMap((piste) => piste.piste_ids).toSorted((a, b) => a - b);
+
+export type LapAction = Extract<Action, { type: "addLap" | "changeLap" }>;
+
+/** The day's lap that is as `body` wants it: the minute, the lifts in order, and the ways. */
+export const lapAs = (rides: Rides, body: LapBody, timeOf: (instant: string) => string) =>
+  lapsOf(rides).find((lap) => timeOf(instantOf(lap)) === body.time && sameIds(liftsOf(lap), body.lifts) && sameIds(waysIn(lap.pistes), waysIn(body.pistes)));
+
+/**
+ * The writes that take the lap back out of the day that shows it, then `before`, the lap it has replaced. None where the
+ * day doesn't show it. Without pistes it isn't a lap there: its lifts are those that aren't `known`, removed one by one.
+ */
+export function lapUndo({ body }: LapAction, rides: Rides, timeOf: (instant: string) => string, known: number[], before?: LapBody | null): Action[] {
+  const { revision } = rides;
+  if (body.pistes.length) {
+    const at = lapAs(rides, body, timeOf)?.at;
+    return at === undefined ? [] : [before ? { type: "changeLap", at, body: { ...before, revision } } : { type: "removeLap", at, revision }];
+  }
+  const lifts = rides.runs.flatMap((run) => run.lifts).filter((ride) => !known.includes(ride.ride_id) && timeOf(ride.at) === body.time);
+  if (!sameIds(liftsOf({ lifts }), body.lifts)) return [];
+  return [...lifts.map((ride): Action => ({ type: "remove", rideId: ride.ride_id, revision })), ...(before ? [{ type: "addLap" as const, body: before }] : [])];
+}
 
 /**
  * The day as the answer to `action`, if it shows what the action wanted, else null. For a day that was read after the
@@ -106,6 +158,11 @@ export function outcome(action: Action, rides: Rides, timeOf: (instant: string) 
       const item = items.find((piste) => piste.piste_ids.includes(action.pisteId))!;
       return item.piste_ids.every((id) => wanted.includes(id)) ? rides : null;
     }
+    case "addLap":
+    case "changeLap":
+      return lapUndo(action, rides, timeOf, known).length ? rides : null;
+    case "removeLap":
+      return lapsOf(rides).some((lap) => lap.at === action.at) ? null : rides;
   }
 }
 
@@ -117,9 +174,9 @@ export function written(action: Action, rides: Rides) {
 
 /** The ids of all ways ridden on a run, ascending. */
 export const waysOf = (rides: Rides, runId: number) =>
-  (rides.runs.find(({ id }) => id === runId)?.pistes.flatMap((piste) => piste.piste_ids) ?? []).toSorted((a, b) => a - b);
+  waysIn(rides.runs.find(({ id }) => id === runId)?.pistes ?? []);
 
-export const sameWays = (a: number[], b: number[]) => a.length === b.length && a.every((id, index) => id === b[index]);
+export const sameIds = (a: number[], b: number[]) => a.length === b.length && a.every((id, index) => id === b[index]);
 
 export type PisteAction = Extract<Action, { type: "piste" | "addPiste" | "swapPiste" }>;
 
@@ -175,7 +232,7 @@ export function useFix(dayId: number, timeOf: (instant: string) => string) {
     // Here, not at the call: it runs also when the page was left meanwhile
     onSuccess: async (answer) => {
       await stop();
-      client.setQueryData(ridesKey(dayId), { revision: answer.revision, runs: answer.runs });
+      client.setQueryData(ridesKey(dayId), { revision: answer.revision, runs: answer.runs, laps: lapsOf(answer) });
       outdate();
     },
   });
@@ -196,6 +253,7 @@ export function useFix(dayId: number, timeOf: (instant: string) => string) {
     if (error instanceof ApiError && error.code === "day_busy") return { failure: "busy" };
     const code = status === 422 ? (error as ApiError).code : "";
     if (code === "outside_run") return { failure: "outside" };
+    if (code === "no_room") return { failure: "noRoom" };
     if (code === "not_one_piste") return { failure: "notOne" };
     // As after an answer that got lost: the day tells
     if (code === "already_in_run") return { failure: "there", read: await reread() };

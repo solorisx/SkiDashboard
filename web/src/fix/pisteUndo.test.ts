@@ -2,7 +2,7 @@ import { expect, test } from "vitest";
 
 import type { Rides, RunPiste } from "../api/rides";
 import { rides, run, runPiste } from "./fixtures";
-import { type PisteAction, pisteUndo, sameWays, waysOf } from "./useFix";
+import { type PisteAction, pisteUndo, sameIds, waysOf } from "./useFix";
 
 // A piste of the map has the ways that the picker offers, and ones of the same name that it doesn't: a connection, a
 // short way. The run shows them all as one item
@@ -31,7 +31,7 @@ function write(ways: number[], action: PisteAction): number[] | null {
   const old = action.type === "swapPiste" ? itemOf(action.pisteId) : [];
   const elsewhere = ways.filter((way) => !old.includes(way));
   const added = wanted.filter((way) => !elsewhere.includes(way));
-  if (!added.length || sameWays(added.toSorted(), old.toSorted())) return null;
+  if (!added.length || sameIds(added.toSorted(), old.toSorted())) return null;
   return [...elsewhere, ...added];
 }
 
