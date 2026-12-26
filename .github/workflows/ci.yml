@@ -95,6 +95,7 @@ jobs:
   # Not a required check. Proves before a promotion that the whole image builds; too slow for every PR.
   image:
     name: Docker image
+    if: github.event_name == 'push'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -108,21 +109,6 @@ jobs:
           docker run --rm slopelog sh -c 'cd /usr/share/fonts/truetype &&
           test -s wqy/wqy-microhei.ttc && test -s dejavu/DejaVuSans.ttf && test -s dejavu/DejaVuSans-Bold.ttf &&
           cd ../opentype/inter && test -s Inter-Regular.otf && test -s Inter-Bold.otf'
-      # Once, for the change of the Python version; the next commit takes it out. Dummy values, as in the job `test`
-      - name: Django system checks in the image
-        env:
-          DJANGO_SECRET_KEY: ci-only-not-secret
-          DATABASE_USER: django
-          DATABASE_PASSWORD: password
-          DATABASE_HOST: 127.0.0.1
-          DATABASE_PORT: "5432"
-          DATABASE_NAME: skidashboard
-          CSRF_TRUSTED_ORIGINS: http://localhost
-          LOG_LEVEL: WARNING
-        run: >-
-          docker run --rm -e DJANGO_SECRET_KEY -e DATABASE_USER -e DATABASE_PASSWORD -e DATABASE_HOST
-          -e DATABASE_PORT -e DATABASE_NAME -e CSRF_TRUSTED_ORIGINS -e LOG_LEVEL
-          slopelog sh -c 'python --version && echo "GDAL $(gdal-config --version)" && python manage.py check'
 
   # The browser tests, split over jobs that run at the same time; `screens` puts them together
   screens-shard:
