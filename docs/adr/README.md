@@ -21,3 +21,4 @@ Status: `Proposed` → `Accepted` (merged and agreed) → possibly `Superseded b
 | [0013](0013-bulk-file-import.md) | Bulk import of activity files | Accepted |
 | [0014](0014-pass-and-ticket-prices.md) | Listed prices, and the areas of a pass by period | Accepted |
 | [0015](0015-countries-and-regions-of-ski-areas.md) | Countries and regions of ski areas | Accepted |
+| [0017](0017-prepared-data-download.md) | Prepare the data download in the background | Proposed |
