@@ -227,6 +227,29 @@ class StravaApiTests(TestCase):
         self.assertFalse(self.private())
         self.assertFalse(self.client.get(URL).json()["may_read_private"])
 
+    def asked_at_strava(self):
+        response = self.client.get(reverse("strava_login"), {"process": "connect", "next": "/app/settings/strava"})
+        scope = parse_qs(urlsplit(response["Location"]).query)["scope"][0].split(",")
+        return "activity:write" in scope, "activity:read_all" in scope
+
+    def test_a_wish_left_by_going_back_is_not_asked_with_the_next(self):
+        self.link()
+        self.change({"may_read_private": True})
+        self.assertEqual(self.asked_at_strava(), (False, True))
+        # Back in the browser, without an answer from Strava
+        self.change({"may_write": True})
+        self.assertEqual(self.asked_at_strava(), (True, False))
+        self.change({"may_read_private": True})
+        self.assertEqual(self.asked_at_strava(), (False, True))
+        self.change({"may_write": True, "may_read_private": True})
+        self.assertEqual(self.asked_at_strava(), (True, True))
+
+    def test_the_current_apps_wish_to_write_outlives_another(self):
+        self.link()
+        self.session_has(strava_reauth_needed=True, strava_reauth_write_scope=True)
+        self.change({"may_read_private": True})
+        self.assertEqual(self.asked_at_strava(), (True, True))
+
     def test_each_setting_is_switched_off_alone(self):
         self.link()
         for sent, left in (("may_read_private", (True, False)), ("may_write", (False, True))):

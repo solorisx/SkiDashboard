@@ -84,7 +84,7 @@ class PrivacyPageTests(TestCase):
     def test_what_happens_to_an_activity_deleted_or_made_private_on_strava(self):
         self.assertIn(
             "If you delete an imported activity on Strava or make it private there, it is deleted here too. "
-            "With private activities on, those made private stay. "
+            "With private activities on, and until you connect again after switching them off, those made private stay. "
             "Days imported from your own file stay.",
             self.text(),
         )
@@ -93,7 +93,7 @@ class PrivacyPageTests(TestCase):
     def test_private_activities_come_only_if_switched_on(self):
         self.assertIn(
             "Activities only you can see are requested only if you switch that on. Tracks then include the start and end "
-            "you hide on Strava, even after switching it off, until you connect again.",
+            "you hide on Strava, even after switching it off, until you connect again. Tracks already here keep them.",
             self.text(),
         )
         self.assertNotIn("does not request access", self.text())
@@ -183,7 +183,7 @@ class PrivacyPageTests(TestCase):
     def test_short_and_impersonal(self):
         text = self.text()
         self.assertIsNone(re.search(r"\b(we|us|our)\b", text, re.I))
-        self.assertLessEqual(len(text.split()), 520)
+        self.assertLessEqual(len(text.split()), 530)
 
     def test_headings_signed_out_and_in(self):
         user = User.objects.create_user("skier", "skier@example.com", "pw")

@@ -256,7 +256,8 @@ def keeps_old_token(request, sociallogin):
 
 
 def end_write_wish(request):
-    """Forget what was asked for in the client: its way to Strava was cancelled, or another one starts.
+    """Forget what was asked for in the client: its way to Strava was cancelled, or another one starts,
+    also with another wish.
 
     Writing stays where the current app's own reconnect asked for it (``REAUTH``); private days are never asked there.
     """

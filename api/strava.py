@@ -90,6 +90,9 @@ def change_strava(request, body: StravaIn):
     """
     if (body.may_write or body.may_read_private) and not strava_link.connected(request.user):
         raise ApiError(409, "not_connected")
+    if body.may_write or body.may_read_private:
+        # Strava is asked for what this request names. An earlier wish can be left from a way there that was broken off
+        strava_link.end_write_wish(request)
     if body.may_write is not None:
         strava_link.set_write(request, body.may_write)
     if body.may_read_private is not None:
