@@ -33,6 +33,7 @@ from django.contrib.auth.mixins import LoginRequiredMixin
 from django.contrib import messages
 from django.contrib.auth import logout
 from django.urls import reverse
+from django.utils.translation import ngettext
 from django.views.generic import View
 from django.views.decorators.csrf import csrf_exempt
 from django.http import JsonResponse
@@ -136,7 +137,13 @@ def coverage(request):
 
 
 def _by_country(ski_areas):
-    """``[(country, areas)]`` of dicts with a ``country`` code; the areas keep their order within a country."""
+    """``[(country, areas)]`` of dicts with a ``country`` code; the areas keep their order within a country.
+
+    Each with its "14 lifts" as ``lifts``, made once per number: a tag for each of thousands of rows is slow.
+    """
+    counts = {area["lift_count"] for area in ski_areas if area["lift_count"]}
+    labels = {count: ngettext("%(count)s lift", "%(count)s lifts", count) % {"count": count} for count in counts}
+    ski_areas = [{**area, "lifts": labels.get(area["lift_count"])} for area in ski_areas]
 
     def country_name(area):
         code = area["country"]
