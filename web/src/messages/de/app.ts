@@ -125,6 +125,7 @@ export const app: Texts<typeof english> = {
   "more.passes": "Saisonabos",
   "more.privacy": "Datenschutz",
   "more.terms": "Nutzungsbedingungen",
+  "more.version": "Version {commit}",
   "feedback.title": "Feedback senden",
   "feedback.link": "Etwas stimmt nicht oder fehlt? Sag es uns",
   "list.separator": ", ",

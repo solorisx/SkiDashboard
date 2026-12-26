@@ -1,23 +1,23 @@
-{% autoescape off %}Slopelog
+{% load i18n %}{% autoescape off %}Slopelog
 
 {{ headline }}
 {% if date_line or device %}{{ date_line }}{% if date_line and device %} · {% endif %}{{ device }}
 {% endif %}{% if names %}
-NEW TO YOU
+{% filter upper %}{% trans "New to you" %}{% endfilter %}
 {% for name in names %}
 - {{ name }}{% endfor %}{% if more_names %}
-and {{ more_names }} more{% endif %}
+{% blocktrans %}and {{ more_names }} more{% endblocktrans %}{% endif %}
 {% endif %}
 {{ figures }}
 
-See your day:
+{% trans "See your day:" %}
 {{ day_url }}
 {% if next_url %}
-Where is something new?
+{% trans "Where is something new?" %}
 {{ next_url }}
 {% endif %}
 ---
-You're receiving this email because you opted in to activity summaries.
-Manage your email preferences: {{ settings_url }}
-Unsubscribe: {{ unsubscribe_url }}
+{% trans "You're receiving this email because you opted in to activity summaries." %}
+{% trans "Manage your email preferences:" %} {{ settings_url }}
+{% trans "Unsubscribe:" %} {{ unsubscribe_url }}
 {% endautoescape %}

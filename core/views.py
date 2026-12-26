@@ -10,7 +10,6 @@ from django.shortcuts import get_object_or_404, render, redirect
 from django.core.cache import cache
 from django.db import OperationalError, connection
 from django.db.models import F, Q
-from django_countries import countries
 from django.http import FileResponse, Http404, HttpResponse, HttpResponseNotAllowed
 from osm import history, topology
 from osm.area_map import covered_with_lines
@@ -50,11 +49,13 @@ from .cache_lock import add_if_free
 from .confirm_first import question
 from .export import CONTACT, MAX_UPLOAD_MB
 from .forms import UserDeleteForm, UserProfileForm
-from .languages import browser_language, live
+from .languages import browser_language, language_of, live
 from .map_tiles import get_map_tile_config
 from .models import DataDownload, UserProfile
 from .new_client import client_for_everyone
+from .public_pages import by_name, country_name
 from .ratelimit import hit, wait_text
+from .templatetags.sl_format import num
 from .tasks import clean_up_deleted_user
 from .unsubscribe import read_token
 from .usage_stats import usage_stats
@@ -127,6 +128,11 @@ def _covered_areas():
     return areas
 
 
+def thousands(number):
+    """English has its comma on the front page; the other languages group as everywhere else."""
+    return f"{number:,}" if (translation.get_language() or "en").startswith("en") else num(number)
+
+
 def landing(request):
     if request.user.is_authenticated:
         return redirect("home")
@@ -134,7 +140,7 @@ def landing(request):
     count = len(_covered_areas())
     # Below ten there is no number worth naming
     context = {
-        "area_count": f"{count // 10 * 10:,}+" if count >= 10 else "",
+        "area_count": f"{thousands(count // 10 * 10)}+" if count >= 10 else "",
         # With one pass there is nothing to compare
         "compare_passes": calculator.offered() >= 2,
     }
@@ -148,7 +154,7 @@ def coverage(request):
 
 
 def _by_country(ski_areas):
-    """``[(country, areas)]`` of dicts with a ``country`` code; the areas keep their order within a country.
+    """``[(country, areas)]`` of dicts with a ``country`` code; both by name.
 
     Each with its "14 lifts" as ``lifts``, made once per number: a tag for each of thousands of rows is slow.
     """
@@ -156,14 +162,14 @@ def _by_country(ski_areas):
     labels = {count: ngettext("%(count)s lift", "%(count)s lifts", count) % {"count": count} for count in counts}
     ski_areas = [{**area, "lifts": labels.get(area["lift_count"])} for area in ski_areas]
 
-    def country_name(area):
-        code = area["country"]
-        # Kosovo has no ISO code, so ``django_countries`` has no name for it
-        return ("Kosovo" if code == "XK" else str(countries.name(code) or "")) if code else ""
+    names = {code: country_name(code) for code in {area["country"] for area in ski_areas}}
+
+    def name_of(area):
+        return names[area["country"]]
 
     # Areas without a country go last, under "Other"
-    ordered = sorted(ski_areas, key=lambda area: (not country_name(area), country_name(area)))
-    return [(name or "Other", list(areas)) for name, areas in groupby(ordered, key=country_name)]
+    ordered = sorted(ski_areas, key=lambda area: (not name_of(area), by_name(name_of(area)), by_name(area["name"])))
+    return [(name or _("Other"), list(areas)) for name, areas in groupby(ordered, key=name_of)]
 
 
 def _passes(season_start, season_end):
@@ -194,7 +200,7 @@ def _passes(season_start, season_end):
             }
     return [
         {"name": name, "area_count": len(areas), "countries": _by_country(areas.values())}
-        for name, areas in passes.items()
+        for name, areas in sorted(passes.items(), key=lambda item: by_name(item[0]))
     ]
 
 
@@ -476,15 +482,20 @@ def summary_email_unsubscribe(request, token):
     """Turn off activity summary emails from the signed link in the email. No login; GET changes nothing."""
     user_id = read_token(token)
     profiles = UserProfile.objects.filter(user_id=user_id)
+    profile = profiles.select_related("user").first()
     if request.method not in ("GET", "HEAD", "POST"):
         return HttpResponseNotAllowed(["GET", "HEAD", "POST"])
-    elif user_id is None or not profiles.exists():
+    elif user_id is None or profile is None:
         return render(request, "404.html", status=404)
     elif request.method == "POST":
         profiles.update(opt_in_summary_email=False)
-        return render(request, "emails/unsubscribe_done.html")
+        page = "emails/unsubscribe_done.html"
     else:
-        return render(request, "emails/unsubscribe.html")
+        page = "emails/unsubscribe.html"
+    # The mail's receiver, whoever is signed in here. ProfileConfirmationMiddleware says it in the headers
+    request.page_language = language_of(profile.user)
+    with translation.override(request.page_language):
+        return render(request, page)
 
 
 @login_required

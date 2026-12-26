@@ -19,7 +19,8 @@ from django.utils.translation import ngettext
 from djmoney.money import Money
 
 from activities.utils.seasons import get_season_dates_containing
-from core.templatetags.sl_format import num, sl_date
+from core.public_pages import by_name
+from core.templatetags.sl_format import amount as amount_text, sl_date
 from cost import advisor
 from cost.models import ComparisonRate, PassOffer
 from cost.verdict import CENT, highest_price, main_currency, next_season_price, ticket_prices
@@ -33,6 +34,7 @@ ZONE = ZoneInfo("Europe/Zurich")  # where a pre-sale ends; the server's own time
 NUMBER = re.compile(r"[0-9]{1,18}")
 
 OWN_MOST = Decimal("999.99")  # the highest day-ticket price a visitor can enter
+TYPED_MOST = 20  # the longest text that comes back in the field of a refused price
 PRICE = re.compile(r"[0-9]{1,18}(\.[0-9]{1,2})?|\.[0-9]{1,2}")
 OWN_FIELD = re.compile(r"own-([0-9]{1,18})-(CHF|EUR)")  # the form's field of a visitor's price
 TYPED_FIELD = re.compile(r"own-([0-9]{1,18})-(.*)", re.DOTALL)  # also one that is refused
@@ -44,12 +46,30 @@ class Refused(Exception):
     """Inputs the page does not take; the message says why."""
 
 
+class RefusedPrice(Refused):
+    """A typed price that isn't one."""
+
+
 def today():
     return timezone.localdate(timezone=ZONE)
 
 
 def _number(text):
     return int(text) if NUMBER.fullmatch(text) else None
+
+
+def _typed(price):
+    """A price as somebody typed it: "67,50" is "67.50"."""
+    return price.strip().replace(",", ".")
+
+
+def price_hint(names):
+    """The refusal of the prices of these areas: which, and how to write one. Without a name, only how."""
+    most = {"most": OWN_MOST}
+    if not names:
+        return _("Enter a day-ticket price from 0 to %(most)s, in CHF or EUR.") % most
+    text = _("%(areas)s: enter a day-ticket price from 0 to %(most)s, for example 67.50.")
+    return text % {**most, "areas": ", ".join(names)}
 
 
 def _own_price(text):
@@ -80,7 +100,7 @@ def _wanted(entries):
             continue
         price = _own_price(text)
         if price is None:
-            raise Refused(_("Enter a day-ticket price from 0 to %(most)s, in CHF or EUR.") % {"most": OWN_MOST})
+            raise RefusedPrice(price_hint(()))
         if own.setdefault(area_id, price) != price:
             raise Refused(_("Enter one day-ticket price for each ski area."))
     if not wanted:
@@ -101,7 +121,7 @@ def _own_fields(query):
         if not name.startswith("own-"):
             continue
         field = OWN_FIELD.fullmatch(name)
-        for value in (value.strip() for value in query.getlist(name)):
+        for value in map(_typed, query.getlist(name)):
             if value:
                 # A field the form doesn't have is refused like a wrong price
                 fields.append((field[1], f"{value}-{field[2]}") if field else (None, value))
@@ -124,7 +144,7 @@ def from_form(query):
     for area, text in fields:
         price = _own_price(text)
         if area is None or price is None:
-            raise Refused(_("Enter a day-ticket price from 0 to %(most)s, in CHF or EUR.") % {"most": OWN_MOST})
+            raise RefusedPrice(price_hint(()))
         if own.setdefault(int(area), price) != price:
             raise Refused(_("Enter one day-ticket price for each ski area."))
     return wanted, {area_id: price for area_id, price in own.items() if area_id in wanted}
@@ -143,23 +163,27 @@ def from_address(query):
 def as_typed(query):
     """Refused inputs, so that they can be put right in the form.
 
-    Returns (area id, days text, own price) per row, and {area id: currency or None} of the areas that had a price,
-    whether or not it can be taken; only one that can is given back.
+    Returns (area id, days text, own price) per row, {area id: currency or None} of the areas that had a price,
+    whether or not it can be taken, and {area id: text} of the prices that can't, as they were typed.
     """
-    prices, asked = {}, {}
+    prices, asked, wrong = {}, {}, {}
 
-    def note(area_id, amount, code):
+    def note(area_id, text, code):
+        amount = _typed(text)
         asked.setdefault(area_id, None)
         price = _own_price(f"{amount}-{code}")
         if price:
             prices.setdefault(area_id, price)
+        elif amount and code in ("CHF", "EUR"):
+            # Nobody types a longer price: that isn't given back
+            wrong.setdefault(area_id, text.strip() if len(text) <= TYPED_MOST else "")
         if code in ("CHF", "EUR") and asked[area_id] is None:
             asked[area_id] = code
 
     for name in query:
         if field := TYPED_FIELD.fullmatch(name):
             for value in query.getlist(name):
-                note(int(field[1]), value.strip(), field[2])
+                note(int(field[1]), value, field[2])
     typed = list(zip(query.getlist("area"), query.getlist("days")))
     for entry in query.getlist("in"):
         area, _sep, rest = entry.partition(":")
@@ -173,7 +197,7 @@ def as_typed(query):
         (_number(area), days if _number(days) is not None else "", prices.get(_number(area)))
         for area, days in typed[:AREAS]
     ]
-    return rows, asked
+    return rows, asked, wrong
 
 
 def _plain(amount):
@@ -190,19 +214,19 @@ def address(wanted, own):
     return "&".join(f"in={entry}" for entry in sorted(entries))
 
 
-def form_rows(entries, areas, fields):
+def form_rows(entries, areas, fields, wrong):
     """The rows of the form: those filled in, and one empty one while there is room.
 
     ``entries`` are (area id, days, own price); ``fields`` is {area id: currency} of the areas that get a price field.
-    An area entered twice has its field at the first row only.
+    ``wrong`` are the prices that were refused, as typed. An area entered twice has its field at the first row only.
     """
     rows, asked = [], set()
     for area, days, price in entries[:AREAS]:
         own = None
         if area in areas and area in fields and area not in asked:
             asked.add(area)
-            value = _plain(price[0]) if price else ""
-            own = {"area": areas[area], "code": fields[area], "value": value}
+            value = wrong.get(area, _plain(price[0]) if price else "")
+            own = {"area": areas[area], "code": fields[area], "value": value, "wrong": area in wrong}
         rows.append({"area": area, "days": days, "own": own})
     return rows + [{"area": None, "days": "", "own": None}] * (len(rows) < AREAS)
 
@@ -238,7 +262,8 @@ class Listed:
                 _name(offer)
                 for offer in offers
                 if self.year is not None and seasons[offer.pk] == self.year - 1 and _target(offer) not in now
-            }
+            },
+            key=by_name,
         )
         counts = Counter(map(_name, self.offers))
         self.names = {
@@ -260,7 +285,9 @@ class Listed:
                 self.areas[area.pk] = area.name
                 countries[area.pk] = str(area.country or "")
         self.currencies = {pk: "EUR" if code in EURO else "CHF" for pk, code in countries.items()}
-        self.areas = {pk: name for pk, name in sorted(self.areas.items(), key=lambda item: (item[1] or "", item[0]))}
+        self.areas = {
+            pk: name for pk, name in sorted(self.areas.items(), key=lambda item: (by_name(item[1] or ""), item[0]))
+        }
         self.areas = {pk: name for pk, name in self.areas.items() if name}
 
     def passes(self, on):
@@ -270,7 +297,7 @@ class Listed:
                 {"name": self.names[offer.pk], "price": _price_text(offer, on, str(offer.price.currency))}
                 for offer in self.offers
             ),
-            key=lambda item: item["name"],
+            key=lambda item: by_name(item["name"]),
         )
 
     def as_of(self, tickets=()):
@@ -289,7 +316,7 @@ def _name(offer):
 
 
 def _amount(value):
-    return num(value, 0 if value == int(value) else 2)
+    return amount_text(value, 0 if value == int(value) else 2)
 
 
 def money(currency, low, high=None):
@@ -365,7 +392,7 @@ def compare(listed, wanted, own, on):
     result = advisor.compare(passes, prices, days, ticket_of, values, currency)
 
     tickets, used, missing, codes, fields, counted = [], [], [], {currency}, {}, []
-    for area_id in sorted(wanted, key=lambda area_id: (listed.areas[area_id], area_id)):
+    for area_id in sorted(wanted, key=lambda area_id: (by_name(listed.areas[area_id]), area_id)):
         dates = [day for day, area_ids in days.items() if area_id in area_ids]
         found = [(day, price_of(area_id, day)) for day in dates]
         found = [(day, row) for day, row in found if usable(row)]
@@ -411,7 +438,9 @@ def compare(listed, wanted, own, on):
     shown = [row for row in result.rows if not row.passes or row in with_passes]
     if result.verdict == "incomplete":
         # No order by price: day tickets only last, the rest by size and name
-        shown.sort(key=lambda row: (not row.passes, len(row.passes), sorted(listed.names[pk] for pk in row.passes)))
+        shown.sort(
+            key=lambda row: (not row.passes, len(row.passes), sorted(by_name(listed.names[pk]) for pk in row.passes))
+        )
     no_pass = next(row for row in result.rows if not row.passes)
     offers = {offer.pk: offer for offer in listed.offers}
     in_result = {season_pass.pk: season_pass for season_pass in passes}
@@ -426,7 +455,7 @@ def compare(listed, wanted, own, on):
         return money(currency, row.low, row.high)
 
     def title(row):
-        return " + ".join(sorted(listed.names[pk] for pk in row.passes)) or _("Day tickets only")
+        return " + ".join(sorted((listed.names[pk] for pk in row.passes), key=by_name)) or _("Day tickets only")
 
     def figures(row):
         """What a row's passes cost, what they save in day tickets and from how many days on that is more."""
@@ -527,7 +556,7 @@ def compare(listed, wanted, own, on):
         "fields": fields,
         "own": counted,
         "ranged": any(row.low != row.high for row in shown),
-        "left_out": sorted(listed.names[pk] for pk in result.left_out),
+        "left_out": sorted((listed.names[pk] for pk in result.left_out), key=by_name),
         "rates": [
             {"currency": code, "chf": f"{rates[code].chf.normalize():f}", "from": sl_date(rates[code].valid_from)}
             for code in sorted(codes & set(rates))

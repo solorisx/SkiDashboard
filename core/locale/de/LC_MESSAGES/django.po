@@ -1,4 +1,5 @@
-# The texts of the account pages (core/middleware.py, TRANSLATED). After a change: python3 manage.py compile_texts
+# The texts of the account pages (core/middleware.py, TRANSLATED), the mails, the pictures to share, the
+# error pages and the public pages. After a change: python3 manage.py compile_texts
 # Tone: du, ss, «» without spaces. Words as in web/src/messages/de/
 msgid ""
 msgstr ""
@@ -626,6 +627,775 @@ msgstr "Die Hauptadresse ist festgelegt."
 
 msgid "This step has expired. Please start again."
 msgstr "Dieser Schritt ist abgelaufen. Fang nochmals an."
+
+# Error pages
+msgid "Bad request"
+msgstr "Ungültige Anfrage"
+
+msgid "Your browser sent a request that could not be processed."
+msgstr "Dein Browser hat eine Anfrage geschickt, die nicht verarbeitet werden konnte."
+
+msgid "Access denied"
+msgstr "Kein Zugriff"
+
+msgid "You don't have permission to view this page."
+msgstr "Du darfst diese Seite nicht ansehen."
+
+msgid "This form has expired"
+msgstr "Dieses Formular ist abgelaufen"
+
+msgid "Go back, reload the page and submit the form again."
+msgstr "Geh zurück, lade die Seite neu und sende das Formular nochmals ab."
+
+msgid "Page not found"
+msgstr "Seite nicht gefunden"
+
+msgid "There is nothing at this address. The link may be old or mistyped."
+msgstr "Unter dieser Adresse gibt es nichts. Vielleicht ist der Link alt oder falsch geschrieben."
+
+msgid "Go to your dashboard"
+msgstr "Zu deiner Übersicht"
+
+# Unsubscribing from the mail after a ski day
+msgid "Unsubscribe"
+msgstr "Abbestellen"
+
+msgid "Activity summary emails"
+msgstr "E-Mails nach einem Skitag"
+
+msgid "Stop receiving a summary email after each new activity?"
+msgstr "Keine E-Mail mehr nach jedem neuen Skitag bekommen?"
+
+msgid "Unsubscribed"
+msgstr "Abbestellt"
+
+msgid "You're unsubscribed"
+msgstr "Abbestellt"
+
+msgid "You won't receive activity summary emails any more."
+msgstr "Du bekommst nach einem Skitag keine E-Mail mehr."
+
+msgid "Email settings"
+msgstr "E-Mail-Einstellungen"
+
+# The mail after a ski day and the two pictures (activities/summary_mail.py, activities/utils/): what both count.
+# Lifts, pistes, runs and ski days are called as in web/src/messages/ (activities/tests/test_app_words.py)
+#, python-format
+msgid "%(count)s piste"
+msgid_plural "%(count)s pistes"
+msgstr[0] "%(count)s Piste"
+msgstr[1] "%(count)s Pisten"
+
+#, python-format
+msgid "%(count)s new piste"
+msgid_plural "%(count)s new pistes"
+msgstr[0] "%(count)s neue Piste"
+msgstr[1] "%(count)s neue Pisten"
+
+#, python-format
+msgid "%(count)s new lift"
+msgid_plural "%(count)s new lifts"
+msgstr[0] "%(count)s neue Bahn"
+msgstr[1] "%(count)s neue Bahnen"
+
+#, python-format
+msgid "%(count)s run"
+msgid_plural "%(count)s runs"
+msgstr[0] "%(count)s Abfahrt"
+msgstr[1] "%(count)s Abfahrten"
+
+#, python-format
+msgid "%(count)s lift ride"
+msgid_plural "%(count)s lift rides"
+msgstr[0] "%(count)s Fahrt"
+msgstr[1] "%(count)s Fahrten"
+
+#, python-format
+msgid "%(count)s ski day"
+msgid_plural "%(count)s ski days"
+msgstr[0] "%(count)s Skitag"
+msgstr[1] "%(count)s Skitage"
+
+#, python-format
+msgid "%(count)s day"
+msgid_plural "%(count)s days"
+msgstr[0] "%(count)s Tag"
+msgstr[1] "%(count)s Tage"
+
+#, python-format
+msgid "in %(count)s area"
+msgid_plural "in %(count)s areas"
+msgstr[0] "in %(count)s Gebiet"
+msgstr[1] "in %(count)s Gebieten"
+
+# Lifts and pistes counted together
+#, python-format
+msgid "%(count)s new"
+msgid_plural "%(count)s new"
+msgstr[0] "%(count)s neu"
+msgstr[1] "%(count)s neu"
+
+# Areas
+#, python-format
+msgid "+ %(count)s more"
+msgid_plural "+ %(count)s more"
+msgstr[0] "+ %(count)s weiteres"
+msgstr[1] "+ %(count)s weitere"
+
+#, python-format
+msgid "%(metres)s m down"
+msgstr "%(metres)s m abwärts"
+
+msgid "Unnamed lift"
+msgstr "Bahn ohne Namen"
+
+#, python-format
+msgid "Piste %(ref)s"
+msgstr "Piste %(ref)s"
+
+# The mail after a ski day. %(what)s is "3 new pistes, 1 new lift" or "2 runs, 1 lift"; the area comes first, since no
+# word such as "in" fits every name
+#, python-format
+msgid "%(what)s at %(area)s"
+msgstr "%(area)s: %(what)s"
+
+#, python-format
+msgid "First this season: %(what)s"
+msgstr "Erstmals diese Saison: %(what)s"
+
+#, python-format
+msgid "First this season: %(what)s at %(area)s"
+msgstr "%(area)s, erstmals diese Saison: %(what)s"
+
+#, python-format
+msgid "Your ski day at %(area)s"
+msgstr "%(area)s: dein Skitag"
+
+#, python-format
+msgid "Your ski day on %(date)s"
+msgstr "Dein Skitag vom %(date)s"
+
+#, python-format
+msgid "day %(day)s of your season"
+msgstr "Skitag %(day)s deiner Saison"
+
+msgid "New to you"
+msgstr "Neu für dich"
+
+#, python-format
+msgid "and %(more_names)s more"
+msgstr "und %(more_names)s weitere"
+
+msgid "See your day"
+msgstr "Deinen Tag ansehen"
+
+msgid "See your day:"
+msgstr "Deinen Tag ansehen:"
+
+msgid "Where is something new?"
+msgstr "Wo gibt es Neues?"
+
+msgid "You're receiving this email because you opted in to activity summaries."
+msgstr "Du bekommst diese E-Mail, weil du E-Mails nach einem Skitag eingeschaltet hast."
+
+msgid "Manage your email preferences"
+msgstr "E-Mail-Einstellungen ändern"
+
+msgid "Manage your email preferences:"
+msgstr "E-Mail-Einstellungen ändern:"
+
+msgid "Unsubscribe:"
+msgstr "Abbestellen:"
+
+# The picture of a ski day. What stands between <b> and </b> is bold
+msgid "This day is still being analysed"
+msgstr "Dieser Tag wird noch ausgewertet"
+
+msgid "First this season"
+msgstr "Erstmals diese Saison"
+
+msgid "metres down"
+msgstr "Höhenmeter abwärts"
+
+msgid "Distance skied"
+msgstr "Strecke"
+
+msgid "Longest run"
+msgstr "Längste Abfahrt"
+
+msgid "Lift rides"
+msgstr "Fahrten"
+
+msgid "Day of the season"
+msgstr "Skitag der Saison"
+
+#, python-format
+msgid "<b>%(ridden)s of %(count)s lift</b> ridden so far"
+msgid_plural "<b>%(ridden)s of %(count)s lifts</b> ridden so far"
+msgstr[0] "<b>%(ridden)s von %(count)s Bahn</b> bisher gefahren"
+msgstr[1] "<b>%(ridden)s von %(count)s Bahnen</b> bisher gefahren"
+
+msgid "Unnamed piste"
+msgstr "Piste ohne Namen"
+
+msgid "Map data © OpenStreetMap"
+msgstr "Kartendaten © OpenStreetMap"
+
+# The picture of a season. %(amount)s is "CHF 41.09"
+#, python-format
+msgid "Season %(season)s"
+msgstr "Saison %(season)s"
+
+msgid "so far"
+msgstr "bisher"
+
+#, python-format
+msgid "%(amount)s a ski day"
+msgstr "%(amount)s pro Skitag"
+
+#, python-format
+msgid "At least %(amount)s a ski day"
+msgstr "Mindestens %(amount)s pro Skitag"
+
+# Mail: the code that confirms who you are
+msgid "Enter this code in Slopelog to confirm it's you:"
+msgstr "Gib diesen Code in Slopelog ein, um zu bestätigen, dass du es bist:"
+
+msgid "The code is for changing how you sign in to Slopelog, or for deleting your account. It works for a few minutes."
+msgstr ""
+"Mit dem Code kannst du ändern, wie du dich bei Slopelog anmeldest, oder dein Konto löschen. Er gilt ein paar "
+"Minuten."
+
+msgid "If you didn't ask for it, someone is signed in to your account: write to contact@slopelog.com."
+msgstr "Falls du ihn nicht angefordert hast, ist jemand in deinem Konto angemeldet: Schreib an contact@slopelog.com."
+
+# Mail: welcome
+msgid "Your Slopelog account is ready"
+msgstr "Dein Slopelog-Konto ist bereit"
+
+#, python-format
+msgid "Hi %(name)s!"
+msgstr "Hallo %(name)s!"
+
+#, python-format
+msgid "Hi <strong>%(name)s</strong>!"
+msgstr "Hallo <strong>%(name)s</strong>!"
+
+msgid "Hi there!"
+msgstr "Hallo!"
+
+msgid "Your account is ready. One ski day is enough to see what Slopelog does with it."
+msgstr "Dein Konto ist bereit. Ein Skitag genügt, um zu sehen, was Slopelog daraus macht."
+
+msgid "Get your first day in"
+msgstr "Importiere deinen ersten Tag"
+
+msgid "Upload a recording: a GPX or FIT file from your watch or app."
+msgstr "Lade eine Aufzeichnung hoch: eine GPX- oder FIT-Datei aus deiner Uhr oder App."
+
+msgid "Import a ski day"
+msgstr "Skitag importieren"
+
+msgid "Import a ski day:"
+msgstr "Skitag importieren:"
+
+msgid "Or connect Strava, and new days arrive by themselves."
+msgstr "Oder verbinde Strava, dann kommen neue Tage von selbst."
+
+msgid "Connect Strava"
+msgstr "Strava verbinden"
+
+msgid "Connect Strava:"
+msgstr "Strava verbinden:"
+
+msgid "Then you'll see"
+msgstr "Dann siehst du"
+
+msgid "the lifts and pistes you rode, by name"
+msgstr "die Bahnen und Pisten, die du gefahren bist, mit Namen"
+
+msgid "what is left to ride in each area"
+msgstr "was in jedem Skigebiet noch offen ist"
+
+msgid "what your season pass has saved you"
+msgstr "was dir dein Saisonabo gespart hat"
+
+msgid "Something wrong or missing? Write to contact@slopelog.com."
+msgstr "Stimmt etwas nicht oder fehlt etwas? Schreib an contact@slopelog.com."
+
+msgid ""
+"Something wrong or missing? Write to <a href=\"mailto:contact@slopelog.com\" style=\"color: "
+"#0369a1;\">contact@slopelog.com</a>."
+msgstr ""
+"Stimmt etwas nicht oder fehlt etwas? Schreib an <a href=\"mailto:contact@slopelog.com\" style=\"color: "
+"#0369a1;\">contact@slopelog.com</a>."
+
+msgid "You get this mail because this address was confirmed for a Slopelog account."
+msgstr "Du bekommst diese E-Mail, weil diese Adresse für ein Slopelog-Konto bestätigt wurde."
+
+# allauth: mails. Of these only the ones we send (core/tests_account_mails.py)
+#, python-format
+msgid "Hello from %(site_name)s!"
+msgstr "Hallo von %(site_name)s!"
+
+#, python-format
+msgid ""
+"Thank you for using %(site_name)s!\n"
+"%(site_domain)s"
+msgstr ""
+"Danke, dass du %(site_name)s verwendest!\n"
+"%(site_domain)s"
+
+msgid "Account Already Exists"
+msgstr "Es gibt schon ein Konto"
+
+#, python-format
+msgid ""
+"You are receiving this email because you or someone else tried to signup for an\n"
+"account using email address:\n"
+"\n"
+"%(email)s\n"
+"\n"
+"However, an account using that email address already exists.  In case you have\n"
+"forgotten about this, please use the password forgotten procedure to recover\n"
+"your account:\n"
+"\n"
+"%(password_reset_url)s"
+msgstr ""
+"Du bekommst diese E-Mail, weil jemand, vielleicht du selbst, mit dieser Adresse ein Konto erstellen wollte:\n"
+"\n"
+"%(email)s\n"
+"\n"
+"Zu dieser Adresse gibt es aber schon ein Konto. Falls du das vergessen hast, setze hier das Passwort zurück:\n"
+"\n"
+"%(password_reset_url)s"
+
+msgid "Neither works? Write to contact@slopelog.com."
+msgstr "Beides klappt nicht? Schreib an contact@slopelog.com."
+
+msgid "Unknown Account"
+msgstr "Kein Konto gefunden"
+
+#, python-format
+msgid ""
+"You are receiving this email because you, or someone else, tried to access an account with email %(email)s. "
+"However, we do not have any record of such an account in our database."
+msgstr ""
+"Du bekommst diese E-Mail, weil jemand, vielleicht du selbst, auf ein Konto mit der Adresse %(email)s zugreifen "
+"wollte. Zu dieser Adresse gibt es bei uns aber kein Konto."
+
+msgid "This mail can be safely ignored if you did not initiate this action."
+msgstr "Falls du das nicht warst, kannst du diese E-Mail ignorieren."
+
+msgid "If it was you, you can sign up for an account using the link below."
+msgstr "Falls du es warst, kannst du hier ein Konto erstellen:"
+
+msgid "Please Confirm Your Email Address"
+msgstr "Bestätige deine E-Mail-Adresse"
+
+#, python-format
+msgid ""
+"You're receiving this email because user %(user_display)s has given your email address to register an account on "
+"%(site_domain)s."
+msgstr "Du bekommst diese E-Mail, weil deine Adresse auf %(site_domain)s für das Konto %(user_display)s angegeben wurde."
+
+#, python-format
+msgid "To confirm this is correct, go to %(activate_url)s"
+msgstr "Öffne diesen Link, um das zu bestätigen: %(activate_url)s"
+
+msgid "Password Reset Email"
+msgstr "Passwort zurücksetzen"
+
+msgid ""
+"You're receiving this email because you or someone else has requested a password reset for your user account.\n"
+"It can be safely ignored if you did not request a password reset. Click the link below to reset your password."
+msgstr ""
+"Du bekommst diese E-Mail, weil jemand, vielleicht du selbst, das Passwort deines Kontos zurücksetzen wollte.\n"
+"Falls du das nicht warst, kannst du sie ignorieren. Öffne diesen Link, um dein Passwort zurückzusetzen:"
+
+# Public pages (core/public_pages.py): on each
+msgid "Language"
+msgstr "Sprache"
+
+msgid "Season passes and their ski areas"
+msgstr "Saisonabos und ihre Skigebiete"
+
+msgid "Did your pass pay off?"
+msgstr "Hat sich dein Abo gelohnt?"
+
+msgid "Other"
+msgstr "Andere"
+
+msgid "North Macedonia"
+msgstr "Nordmazedonien"
+
+# Front page. The example is the one of web/src/messages/<language>/import.ts
+msgid "Which lifts and pistes did you ride?"
+msgstr "Welche Bahnen und Pisten bist du gefahren?"
+
+msgid ""
+"Slopelog reads the recording of your ski day. It names the lifts and pistes, and marks the ones that were new to "
+"you."
+msgstr ""
+"Slopelog liest die Aufzeichnung deines Skitags. Es nennt dir die Bahnen und Pisten und zeigt, welche für dich neu "
+"waren."
+
+msgid "Example"
+msgstr "Beispiel"
+
+msgid "2 new lifts · 1 new piste"
+msgstr "2 neue Bahnen · 1 neue Piste"
+
+msgid "Marmot Gondola"
+msgstr "Gondelbahn Murmelboden"
+
+msgid "gondola"
+msgstr "Gondelbahn"
+
+msgid "Larch Chairlift"
+msgstr "Sesselbahn Lärchwald"
+
+msgid "chairlift"
+msgstr "Sesselbahn"
+
+msgid "Chamois Run"
+msgstr "Gämspiste"
+
+msgid "red"
+msgstr "rot"
+
+msgid "What is left"
+msgstr "Was noch offen ist"
+
+msgid "A map of each ski area shows what you have ridden and which lifts and pistes are still to come."
+msgstr "Eine Karte zu jedem Skigebiet zeigt, was du gefahren bist und welche Bahnen und Pisten noch offen sind."
+
+msgid ""
+"Enter what your season pass and the day tickets cost, and see on which day it paid off, or how many days are "
+"missing."
+msgstr ""
+"Gib ein, was dein Saisonabo und die Tageskarten kosten, und sieh, an welchem Tag es sich gelohnt hat oder wie viele"
+" Tage noch fehlen."
+
+msgid "Compare season passes"
+msgstr "Saisonabos vergleichen"
+
+msgid "From your watch or Strava"
+msgstr "Von deiner Uhr oder Strava"
+
+msgid "Connect Strava, or add GPX or FIT files. Works with Garmin, Apple Watch, Polar, Suunto and COROS."
+msgstr ""
+"Verbinde Strava oder füge GPX- oder FIT-Dateien hinzu. Funktioniert mit Garmin, Apple Watch, Polar, Suunto und "
+"COROS."
+
+#, python-format
+msgid "Is my ski area covered? See all %(area_count)s"
+msgstr "Ist mein Skigebiet erfasst? Alle %(area_count)s ansehen"
+
+msgid "Is my ski area covered? See the list"
+msgstr "Ist mein Skigebiet erfasst? Liste ansehen"
+
+# The lists of ski areas and passes
+msgid "Covered ski areas"
+msgstr "Erfasste Skigebiete"
+
+msgid "Days that start in one of these areas get a ski area and area completeness."
+msgstr "Beginnt ein Skitag in einem dieser Gebiete, ordnet Slopelog ihn dem Gebiet zu und zeigt, was dort noch offen ist."
+
+msgid "See season passes and their areas"
+msgstr "Saisonabos und ihre Gebiete ansehen"
+
+msgid "No ski areas yet."
+msgstr "Noch keine Skigebiete."
+
+msgid "no lifts on our map"
+msgstr "keine Bahnen auf unserer Karte"
+
+#, python-format
+msgid "up to %(count)s day"
+msgid_plural "up to %(count)s days"
+msgstr[0] "bis zu %(count)s Tag"
+msgstr[1] "bis zu %(count)s Tage"
+
+#, python-format
+msgid "Passes for several ski areas, in the season %(season)s."
+msgstr "Abos für mehrere Skigebiete in der Saison %(season)s."
+
+msgid "See all covered ski areas"
+msgstr "Alle erfassten Skigebiete ansehen"
+
+#, python-format
+msgid "%(count)s area"
+msgid_plural "%(count)s areas"
+msgstr[0] "%(count)s Gebiet"
+msgstr[1] "%(count)s Gebiete"
+
+msgid "No season passes yet."
+msgstr "Noch keine Saisonabos."
+
+msgid "We keep these lists by hand, so an area can be missing. What the seller of the pass says counts."
+msgstr "Wir führen diese Listen von Hand, ein Gebiet kann also fehlen. Es gilt, was der Verkäufer des Abos angibt."
+
+# Season pass calculator: the form
+msgid "Season pass calculator"
+msgstr "Rechner für Saisonabos"
+
+msgid ""
+"Which ski season pass pays off for you? Enter where you ski and how often, and compare listed season passes with "
+"day tickets. No account needed."
+msgstr ""
+"Welches Saisonabo lohnt sich für dich? Gib ein, wo du fährst und wie oft, und vergleiche Saisonabos mit "
+"Tageskarten. Ohne Konto."
+
+msgid "Which season pass pays off for you?"
+msgstr "Welches Saisonabo lohnt sich für dich?"
+
+msgid "Enter where you ski and how often. No account needed. What you enter isn't saved."
+msgstr "Gib ein, wo du fährst und wie oft. Du brauchst kein Konto. Deine Eingaben werden nicht gespeichert."
+
+msgid "No season pass prices are listed yet."
+msgstr "Es sind noch keine Preise von Saisonabos erfasst."
+
+msgid "Ski area"
+msgstr "Skigebiet"
+
+msgid "Days"
+msgstr "Tage"
+
+#, python-format
+msgid "Ski area %(row)s"
+msgstr "Skigebiet %(row)s"
+
+#, python-format
+msgid "Days, row %(row)s"
+msgstr "Tage, Zeile %(row)s"
+
+msgid "Choose an area"
+msgstr "Gebiet wählen"
+
+msgid "Another area"
+msgstr "Weiteres Gebiet"
+
+#, python-format
+msgid "Your day-ticket price at %(area)s in %(currency)s"
+msgstr "Dein Preis für die Tageskarte in %(currency)s: %(area)s"
+
+msgid "Compare passes"
+msgstr "Abos vergleichen"
+
+msgid "Slopelog doesn't sell passes."
+msgstr "Slopelog verkauft keine Abos."
+
+#, python-format
+msgid "Season passes for %(season)s"
+msgstr "Saisonabos für %(season)s"
+
+#, python-format
+msgid "Adult list prices, as of %(date)s."
+msgstr "Listenpreise für Erwachsene, Stand %(date)s."
+
+#, python-format
+msgid "No price yet for: %(names)s"
+msgstr "Noch kein Preis: %(names)s"
+
+msgid "Slopelog counts your ski days from your recordings and names the day it did."
+msgstr "Slopelog zählt deine Skitage anhand deiner Aufzeichnungen und nennt dir den Tag, an dem es so weit war."
+
+msgid "Compare with your own ski days"
+msgstr "Mit deinen eigenen Skitagen vergleichen"
+
+# Season pass calculator: what can't be taken
+#, python-format
+msgid "Choose at most %(areas)s ski areas."
+msgstr "Wähle höchstens %(areas)s Skigebiete."
+
+msgid "Choose a ski area for each number of days."
+msgstr "Wähle zu jeder Anzahl Tage ein Skigebiet."
+
+#, python-format
+msgid "Enter 1 to %(days)s days for each ski area."
+msgstr "Gib für jedes Skigebiet 1 bis %(days)s Tage ein."
+
+#, python-format
+msgid "Enter a day-ticket price from 0 to %(most)s, in CHF or EUR."
+msgstr "Gib für die Tageskarte einen Preis von 0 bis %(most)s ein, in CHF oder EUR."
+
+#, python-format
+msgid "%(areas)s: enter a day-ticket price from 0 to %(most)s, for example 67.50."
+msgstr "%(areas)s: Gib für die Tageskarte einen Preis von 0 bis %(most)s ein, zum Beispiel 67.50."
+
+msgid "Enter one day-ticket price for each ski area."
+msgstr "Gib für jedes Skigebiet nur einen Preis der Tageskarte ein."
+
+msgid "Choose a ski area and enter your days."
+msgstr "Wähle ein Skigebiet und gib deine Tage ein."
+
+#, python-format
+msgid "Enter at most %(days)s days in all."
+msgstr "Gib insgesamt höchstens %(days)s Tage ein."
+
+msgid "An area in the address isn't on a listed pass and was left out."
+msgstr "Ein Gebiet in der Adresse gehört zu keinem erfassten Abo und wurde weggelassen."
+
+# Season pass calculator: the result. The days in it come as "7 days" or "7 to 9 days"
+#, python-format
+msgid "%(number)s day"
+msgid_plural "%(number)s days"
+msgstr[0] "%(number)s Tag"
+msgstr[1] "%(number)s Tage"
+
+#, python-format
+msgid "%(early)s to %(late)s days"
+msgstr "%(early)s bis %(late)s Tage"
+
+#, python-format
+msgid "%(currency)s %(low)s to %(high)s"
+msgstr "%(currency)s %(low)s bis %(high)s"
+
+#, python-format
+msgid "With %(days)s of skiing"
+msgstr "Für %(days)s auf den Pisten"
+
+#, python-format
+msgid "%(name)s would be cheapest"
+msgstr "Am günstigsten: %(name)s"
+
+msgid "Day tickets would be cheapest"
+msgstr "Am günstigsten: nur Tageskarten"
+
+msgid "Too close to call"
+msgstr "Zu knapp für einen Entscheid"
+
+#, python-format
+msgid "%(first)s: %(first_cost)s. %(second)s: %(second_cost)s."
+msgstr "%(first)s: %(first_cost)s. %(second)s: %(second_cost)s."
+
+msgid "A day-ticket price is missing"
+msgstr "Es fehlt der Preis einer Tageskarte"
+
+#, python-format
+msgid "No pass can be named the cheapest. No price for: %(areas)s."
+msgstr "Es lässt sich nicht sagen, was am günstigsten ist. Kein Preis: %(areas)s."
+
+msgid "No listed pass can be compared"
+msgstr "Keines der erfassten Abos lässt sich vergleichen"
+
+msgid "Day tickets only"
+msgstr "Nur Tageskarten"
+
+#, python-format
+msgid "Day tickets only: %(cost)s"
+msgstr "Nur Tageskarten: %(cost)s"
+
+#, python-format
+msgid "With your price for: %(names)s"
+msgstr "Mit deinem Preis für: %(names)s"
+
+msgid "Enter the day-ticket price"
+msgstr "Preis der Tageskarte eingeben"
+
+msgid "Copy link"
+msgstr "Link kopieren"
+
+msgid "Copied"
+msgstr "Kopiert"
+
+msgid "Not copied. Copy the address from the address bar."
+msgstr "Nicht kopiert. Kopiere die Adresse aus der Adresszeile."
+
+msgid "What the season would cost"
+msgstr "Was die Saison kosten würde"
+
+msgid "Day tickets saved"
+msgstr "Gesparte Tageskarten"
+
+msgid "at most"
+msgstr "höchstens"
+
+msgid "Price of the pass"
+msgstr "Preis des Abos"
+
+msgid "Cheapest"
+msgstr "Am günstigsten"
+
+msgid "Day-ticket price missing"
+msgstr "Preis der Tageskarte fehlt"
+
+#, python-format
+msgid "at least %(amount)s"
+msgstr "mindestens %(amount)s"
+
+#, python-format
+msgid "Covers %(covered)s of your %(days)s day"
+msgid_plural "Covers %(covered)s of your %(days)s days"
+msgstr[0] "Gilt für %(covered)s von %(days)s Tag"
+msgstr[1] "Gilt für %(covered)s von %(days)s Tagen"
+
+#, python-format
+msgid "Saves day tickets for %(amount)s"
+msgstr "Spart Tageskarten für %(amount)s"
+
+#, python-format
+msgid "Saves day tickets for at least %(amount)s"
+msgstr "Spart Tageskarten für mindestens %(amount)s"
+
+msgid "What it saves isn't known, as a day-ticket price is missing"
+msgstr "Was es spart, ist nicht bekannt, weil der Preis einer Tageskarte fehlt"
+
+#, python-format
+msgid "Pays off after %(days)s"
+msgstr "Braucht %(days)s, bis es sich lohnt"
+
+#, python-format
+msgid "Pays off after %(days)s, or not within the limit of days"
+msgstr "Braucht %(days)s, bis es sich lohnt, oder lohnt sich mit den beschränkten Tagen nicht"
+
+msgid "Doesn't pay off within the limit of days"
+msgstr "Lohnt sich mit den beschränkten Tagen nicht"
+
+#, python-format
+msgid "%(price)s until %(day)s, then %(later)s"
+msgstr "%(price)s bis %(day)s, danach %(later)s"
+
+msgid "This pass limits the days at some areas. They are spread for the lowest total."
+msgstr "Dieses Abo beschränkt die Tage in einigen Gebieten. Wir haben sie so verteilt, dass es am wenigsten kostet."
+
+#, python-format
+msgid "Not compared, as there is no exchange rate: %(names)s"
+msgstr "Nicht verglichen, weil der Wechselkurs fehlt: %(names)s"
+
+msgid "Day tickets counted"
+msgstr "Gezählte Tageskarten"
+
+#, python-format
+msgid "price of %(season)s"
+msgstr "Preis von %(season)s"
+
+msgid "your price"
+msgstr "dein Preis"
+
+msgid "No price"
+msgstr "Preis fehlt"
+
+#, python-format
+msgid "%(price)s listed, not counted: there is no exchange rate for %(currency)s."
+msgstr "%(price)s erfasst, aber nicht gezählt: Für %(currency)s gibt es keinen Wechselkurs."
+
+#, python-format
+msgid "Your price isn't counted: there is no exchange rate for %(currency)s."
+msgstr "Dein Preis zählt nicht: Für %(currency)s gibt es keinen Wechselkurs."
+
+#, python-format
+msgid ""
+"Adult list prices for %(season)s, as of %(date)s. Where no day-ticket price for that season is known, the one from "
+"a year before counts."
+msgstr ""
+"Listenpreise für Erwachsene für %(season)s, Stand %(date)s. Wo für diese Saison kein Preis der Tageskarte bekannt "
+"ist, zählt der vom Jahr davor."
+
+#, python-format
+msgid "1 %(currency)s is counted as CHF %(chf)s, the rate from %(since)s."
+msgstr "1 %(currency)s zählt als CHF %(chf)s, Kurs vom %(since)s."
 
 # Django: fields
 msgid "This field is required."

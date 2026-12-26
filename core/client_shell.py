@@ -3,6 +3,8 @@
 import hashlib
 import json
 import logging
+import os
+import re
 from pathlib import Path
 
 from django.conf import settings
@@ -56,11 +58,17 @@ def _built(language):
     return language if language in KNOWN and _index(language).is_file() else "en"
 
 
+def _commit_tag():
+    """The commit the app runs, for More (ADR-0018). Nothing if the hosting names none."""
+    commit = os.getenv("RAILWAY_GIT_COMMIT_SHA", "")
+    return f'<meta name="app-commit" content="{commit[:8]}" />' if re.fullmatch("[0-9a-fA-F]+", commit) else ""
+
+
 def _page(language, dark=False):
-    """A built page and what Django adds: the manifest, theme colour, dark mode and the note for a failed start."""
+    """A built page and what Django adds: manifest, theme colour, commit, dark mode, the note for a failed start."""
     html = _index(language).read_text(encoding="utf-8")
     head = f'<link rel="manifest" href="{MANIFEST_URL}" /><meta name="theme-color" content="{PAGE_COLOURS[dark]}" />'
-    html = html.replace("</head>", f"{head}</head>", 1)
+    html = html.replace("</head>", f"{head}{_commit_tag()}</head>", 1)
     html = html.replace(ROOT, f'<div id="root">{BOOT_NOTE[language]}</div>', 1)
     if dark:
         html = html.replace(HTML_TAG[language], f'<html lang="{language}" class="dark">', 1)

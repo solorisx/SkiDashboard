@@ -1,0 +1,7 @@
+{% extends "base/account.html" %}
+{% load public_links %}
+{# A page for everybody that exists in every language: core/public_pages.py #}
+
+{% block head %}{% page_addresses %}{% endblock %}
+
+{% block languages %}{% language_switch %}{% endblock %}

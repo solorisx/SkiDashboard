@@ -1,9 +1,10 @@
-{% extends "base/account.html" %}
-{% load i18n static %}
+{% extends "base/public.html" %}
+{% load i18n public_links static %}
 
 {% block title %}Slopelog — {% trans "Covered ski areas" %}{% endblock %}
 
 {% block head %}
+    {{ block.super }}
     <link rel="stylesheet" href="{% static 'css/landing.css' %}">
     <link rel="stylesheet" href="{% static 'css/coverage.css' %}">
 {% endblock %}
@@ -16,7 +17,7 @@
 <div class="intro">
     <h1>{% trans "Covered ski areas" %}</h1>
     <p>{% trans "Days that start in one of these areas get a ski area and area completeness." %}
-        <a href="{% url 'coverage_passes' %}">{% trans "See season passes and their areas" %}</a></p>
+        <a href="{% public_url 'coverage_passes' %}">{% trans "See season passes and their areas" %}</a></p>
 </div>
 
 {% for country, areas in countries %}

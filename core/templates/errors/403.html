@@ -1,0 +1,14 @@
+{% extends "base/account.html" %}
+{% load i18n %}
+
+{% block title %}{% trans "Access denied" %} - Slopelog{% endblock %}
+{% block heading %}{% trans "Access denied" %}{% endblock %}
+
+{% block card %}
+  <p>{% trans "You don't have permission to view this page." %}</p>
+  {% if user.is_authenticated %}
+    <a class="button" href="{% url 'home' %}">{% trans "Go to your dashboard" %}</a>
+  {% else %}
+    <a class="button" href="{% url 'landing' %}">{% trans "Back to Slopelog" %}</a>
+  {% endif %}
+{% endblock %}

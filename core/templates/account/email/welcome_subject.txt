@@ -1,1 +1,1 @@
-Your Slopelog account is ready
+{% load i18n %}{% trans "Your Slopelog account is ready" %}

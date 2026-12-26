@@ -17,6 +17,7 @@ from activities.activity_parser import ActivityParser
 from activities.models import Activity
 from core.logging_filters import RedactSecretsFilter
 from core.models import UserProfile
+from core.tests_languages import live_languages
 from core.unsubscribe import SALT, make_token, read_token
 
 ADDR = "summary-recipient@example.test"
@@ -69,6 +70,28 @@ class UnsubscribeViewTests(TestCase):
         self.assertContains(response, reverse("profile_management"))
         self.assertFalse(opted_in(self.user))
         self.assertNotIn("_auth_user_id", self.client.session)
+
+    def test_in_the_language_of_who_got_the_mail(self):
+        UserProfile.objects.filter(user=self.user).update(language="de")
+        other = User.objects.create_user("other", "other@example.test", "x")
+        UserProfile.objects.update_or_create(user=other, defaults={"language": "fr", "profile_confirmed": True})
+        for reader in (None, other):
+            with self.subTest(signed_in=bool(reader)), live_languages("de,fr"):
+                UserProfile.objects.filter(user=self.user).update(opt_in_summary_email=True)
+                if reader:
+                    self.client.force_login(reader)
+                question = self.client.get(self.url(), headers={"accept-language": "fr"})
+                self.assertContains(question, ">Abbestellen</button>")
+                self.assertTrue(opted_in(self.user))
+                answer = self.client.post(self.url(), headers={"accept-language": "fr"})
+                self.assertContains(answer, "Du bekommst nach einem Skitag keine E-Mail mehr.")
+                self.assertFalse(opted_in(self.user))
+                for page in (question, answer):
+                    self.assertContains(page, '<html lang="de"')
+                    self.assertEqual(page["Content-Language"], "de")
+                # A link that is no good belongs to nobody
+                broken = self.client.get(self.url("garbage"), headers={"accept-language": "fr"})
+                self.assertContains(broken, "Page introuvable", status_code=404)
 
     def test_post_again_stays_opted_out(self):
         self.client.post(self.url())

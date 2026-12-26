@@ -1,4 +1,7 @@
-"""The German and French texts of the account pages (core/locale): complete, in the right tone, and compiled."""
+"""The German and French texts of the account pages, the mails, the pictures and the public pages (core/locale).
+
+Complete, in the right tone, and compiled.
+"""
 
 import gettext as plain_gettext
 import re
@@ -28,7 +31,6 @@ from core.management.commands.compile_texts import LOCALE
 from core.middleware import TRANSLATED
 from core.models import UserProfile
 from core.ratelimit import RateLimitResult, wait_text
-from core.tests_account_deletion import confirmed
 from core.tests_languages import live_languages
 
 LANGUAGES = [language for language in KNOWN if language != "en"]
@@ -50,6 +52,29 @@ ENGLISH = {
     "social/connections/": "only redirects",
 }
 
+# The mails of allauth we send (core/tests_account_mails.py sends each), and why not the others
+SENT_MAILS = {
+    "account/email/account_already_exists",
+    "account/email/email_confirmation",
+    "account/email/email_confirmation_signup",
+    "account/email/login_code",
+    "account/email/password_reset_key",
+    "account/email/unknown_account",
+}
+CHANGE = "ACCOUNT_EMAIL_NOTIFICATIONS is off"
+NOT_SENT_MAILS = {
+    "account/email/email_changed": CHANGE,
+    "account/email/email_confirm": CHANGE,
+    "account/email/email_deleted": CHANGE,
+    "account/email/password_changed": CHANGE,
+    "account/email/password_reset": CHANGE,
+    "account/email/password_set": CHANGE,
+    "socialaccount/email/account_connected": CHANGE,
+    "socialaccount/email/account_disconnected": CHANGE,
+    "account/email/password_reset_code": "a link is sent, no code",
+}
+ERROR_PAGES = ("400", "403", "403_csrf", "404")
+
 OLD_APP = {"profile.html", "strava.html"}
 OUR_TEMPLATES = [
     *(path for path in sorted((TEMPLATES / "account").glob("*.html")) if path.name not in OLD_APP),
@@ -58,11 +83,34 @@ OUR_TEMPLATES = [
     TEMPLATES / "base/account.html",
     TEMPLATES / "includes/device_owner.html",
     TEMPLATES / "429.html",
+    *(TEMPLATES / f"errors/{name}.html" for name in ERROR_PAGES),
+    *sorted((TEMPLATES / "emails").glob("unsubscribe*.html")),
+    *sorted((TEMPLATES / "emails").glob("activity_summary.*")),
+    *sorted((TEMPLATES / "account/email").glob("*")),
+    TEMPLATES / "landing.html",
+    *sorted((TEMPLATES / "base").glob("coverage*.html")),
+    TEMPLATES / "includes/languages.html",
+    CORE.parent / "cost/templates/cost/calculator.html",
 ]
-OUR_PYTHON = [CORE / f"{name}.py" for name in ("forms", "views", "ratelimit", "signals", "signup_forms")]
+OUR_PYTHON = [
+    *(CORE / f"{name}.py" for name in ("forms", "views", "ratelimit", "signals", "signup_forms", "public_pages")),
+    *(
+        CORE.parent / f"activities/{name}.py"
+        for name in ("summary_mail", "utils/counts", "utils/day_image", "utils/season_image")
+    ),
+    *(CORE.parent / f"cost/{name}.py" for name in ("calculator", "views")),
+]
 ALLAUTH_TEMPLATES = [
     *sorted((ALLAUTH / "templates/account/messages").glob("*.txt")),
     *sorted((ALLAUTH / "templates/socialaccount/messages").glob("*.txt")),
+    ALLAUTH / "templates/account/email/base_message.txt",
+    # Our own file of the same name is sent instead
+    *(
+        path
+        for name in sorted(SENT_MAILS)
+        for path in (ALLAUTH / f"templates/{name}_subject.txt", ALLAUTH / f"templates/{name}_message.txt")
+        if not (TEMPLATES / path.relative_to(ALLAUTH / "templates")).exists()
+    ),
 ]
 ALLAUTH_PYTHON = [
     ALLAUTH / name
@@ -117,6 +165,9 @@ NOT_SHOWN = {
     "Successfully signed in as %(name)s.",
     "A sign-in code has been sent to %(recipient)s.",
     "You have signed out.",
+    # Mails: addresses are confirmed with a link, and there are no names to sign in with
+    "Your email verification code is listed below. Please enter it in your open browser window.",
+    "In case you forgot, your username is %(username)s.",
     # Only other providers, and only allauth's page of connected accounts
     "Invalid token.",
     "You cannot disconnect your last remaining third-party account.",
@@ -124,8 +175,18 @@ NOT_SHOWN = {
 }
 # The same on purpose
 SAME = {
-    "de": {"Code", "%(label)s: %(error)s", "%s KB", "%s MB", "%s GB", "%s TB", "%s PB"},
-    "fr": {"Code"},
+    "de": {
+        "Code",
+        "Piste %(ref)s",
+        "%(label)s: %(error)s",
+        "%(first)s: %(first_cost)s. %(second)s: %(second_cost)s.",
+        "%s KB",
+        "%s MB",
+        "%s GB",
+        "%s TB",
+        "%s PB",
+    },
+    "fr": {"Code", "Piste %(ref)s", "%(count)s piste", "%(count)s pistes"},
 }
 # English -> the text's name in the app, and how the app's sentence holds it
 SHARED = {
@@ -364,21 +425,3 @@ class OldPagesTests(TestCase):
                 self.assertContains(response, '<html lang="en"')
                 for german in ("Datenschutz", "Abmelden", "Nochmals", "abgemeldet"):
                     self.assertNotContains(response, german)
-
-    def test_a_part_that_is_not_there(self):
-        """The 404 page has the frame of the old app: no word of it may be in another language."""
-        user = User.objects.create_user("anna", "anna@example.com", "pw")
-        self.client.force_login(user)
-        confirmed(self.client, 0)
-        pages = []
-        for language in ("en", "de"):
-            UserProfile.objects.update_or_create(user=user, defaults={"language": language, "profile_confirmed": True})
-            with live_languages("de"):
-                response = self.client.get(reverse("data_export_part", args=[1]))
-            self.assertEqual(response.status_code, 404)
-            page = re.sub(r"[A-Za-z0-9]{64}", "TOKEN", response.content.decode())
-            # Only the script's two sentences, shown when signing out failed, are the person's
-            for english in SCRIPT_TEXTS:
-                page = page.replace(catalog("de")[english].string, english.replace("'", "\\'"))
-            pages.append(page)
-        self.assertEqual(*pages)

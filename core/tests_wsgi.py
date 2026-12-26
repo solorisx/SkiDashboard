@@ -338,7 +338,7 @@ class FormTests(ApplicationTestCase):
                     status, _, content = self.call(UNKNOWN, **request, **extra)
                     self.assertEqual(status, 404)
                     self.assertIn(b"Page not found", content)
-                    self.assertEqual(b'id="sidebar"' in content, signed_in)
+                    self.assertEqual(b"Go to your dashboard" in content, signed_in)
 
     @override_settings(NEW_CLIENT_ENABLED=True)
     def test_api_answers_as_json(self):
@@ -439,13 +439,13 @@ class FormTests(ApplicationTestCase):
                 self.assertEqual([(r.levelname, r.exc_info) for r in logs.records], [("WARNING", None)])
         self.publish.assert_not_called()
 
-    def test_bad_request_page_keeps_the_signed_in_navigation(self):
+    def test_bad_request_page_leads_who_is_signed_in_to_the_dashboard(self):
         signed_in = self.signed_in()
         for path in ("/", UNKNOWN):
             with self.subTest(path=path):
                 status, _, content = self.post(path, "disposition parameter", **signed_in)
                 self.assertEqual(status, 400)
-                self.assertIn(b'id="sidebar"', content)
+                self.assertIn(b"Go to your dashboard", content)
 
     @override_settings(DATA_UPLOAD_MAX_NUMBER_FIELDS=1000)
     def test_charset_with_a_long_query(self):

@@ -587,8 +587,41 @@ class OwnPriceTests(CalculatorTestCase):
         a = self.larch.pk
         for query in (f"in={a}:101:85-CHF", f"area={a}&days=101&own-{a}-CHF=85"):
             self.assertContains(self.get(query, status=400), f'name="own-{a}-CHF"', status_code=400)
+        # Refused for the days: the price that can't be taken either stays, but isn't what the message is about
         response = self.get(f"area={a}&days=101&own-{a}-CHF=1000", status=400)
-        self.assertNotContains(response, 'value="1000"', status_code=400)
+        self.assertContains(response, 'value="1000"', status_code=400)
+        self.assertNotContains(response, "aria-invalid", status_code=400)
+
+    def test_a_refused_price_stays_and_is_named(self):
+        a, b = self.larch.pk, self.marmot.pk
+        for query, typed in (
+            (f"area={a}&days=1&own-{a}-CHF=1000,50", "1000,50"),
+            (f"area={a}&days=1&own-{a}-CHF= 67 Fr. ", "67 Fr."),
+            (f"area={a}&days=1&own-{a}-CHF=<b>", "&lt;b&gt;"),
+            (f"in={a}:1:6.555-CHF", "6.555"),
+            (f"area={a}&days=1&own-{a}-CHF={'9' * 21}", ""),
+        ):
+            with self.subTest(query):
+                cache.clear()
+                html = self.get(query, status=400).content.decode()
+                self.assertIn(
+                    '<p class="errors" id="refused" role="alert">'
+                    "Larch Ridge: enter a day-ticket price from 0 to 999.99, for example 67.50.</p>",
+                    html,
+                )
+                (field,) = re.findall(r'<input id="own-[^>]*>', html)
+                self.assertIn(f'name="own-{a}-CHF"', field)
+                self.assertIn(f'value="{typed}" aria-invalid="true" aria-describedby="refused"', field)
+        # Two of three
+        query = f"area={a}&days=1&area={b}&days=2&own-{a}-CHF=x&own-{b}-CHF=5"
+        fields = re.findall(r'<input id="own-[^>]*>', self.get(query, status=400).content.decode())
+        self.assertEqual([("aria-invalid" in field) for field in fields], [True, False])
+        response = self.get(f"area={a}&days=1&area={b}&days=2&own-{a}-CHF=x&own-{b}-CHF=y", status=400)
+        self.assertContains(response, "Larch Ridge, Marmot Alp: enter", status_code=400)
+        # An area that isn't in the form has no field to name
+        response = self.get(f"area={a}&days=1&own-{b}-CHF=x", status=400)
+        self.assertContains(response, "Enter a day-ticket price from 0 to 999.99, in CHF or EUR.", status_code=400)
+        self.assertNotContains(response, "aria-invalid", status_code=400)
 
     def test_without_any_ticket_price_it_is_said_and_no_saving_of_0(self):
         TicketPrice.objects.all().delete()
@@ -625,19 +658,19 @@ class OwnPriceTests(CalculatorTestCase):
 
     def test_a_refused_form_keeps_empty_and_invalid_price_fields(self):
         a = self.larch.pk
-        for query in (
-            f"area={a}&days=101&own-{a}-CHF=",
-            f"area={a}&days=1&own-{a}-CHF=1000",
-            f"area={a}&days=1&own-{a}-CHF=abc",
-            f"area={a}&days=1&own-{a}-USD=5",
-            f"in={a}:1:1000-CHF",
-            f"in={a}:1:",
+        for query, kept in (
+            (f"area={a}&days=101&own-{a}-CHF=", ""),
+            (f"area={a}&days=1&own-{a}-CHF=1000", "1000"),
+            (f"area={a}&days=1&own-{a}-CHF=abc", "abc"),
+            (f"area={a}&days=1&own-{a}-USD=5", ""),
+            (f"in={a}:1:1000-CHF", "1000"),
+            (f"in={a}:1:", ""),
         ):
             with self.subTest(query):
                 cache.clear()
                 response = self.get(query, status=400)
                 own = response.context["rows"][0]["own"]
-                self.assertEqual((own["code"], own["value"]), ("CHF", ""))
+                self.assertEqual((own["code"], own["value"]), ("CHF", kept))
         # The currency of the field stays
         response = self.get(f"area={a}&days=101&own-{a}-EUR=", status=400)
         self.assertContains(response, f'name="own-{a}-EUR"', status_code=400)

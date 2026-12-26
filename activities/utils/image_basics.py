@@ -7,8 +7,6 @@ from pathlib import Path
 from django.conf import settings
 from PIL import Image, ImageDraw, ImageFont
 
-from core.templatetags.sl_format import num
-
 logger = logging.getLogger(__name__)
 
 # Image dimensions for Instagram story format
@@ -112,11 +110,6 @@ def draw_brand(picture):
     picture.text(LEFT + mark.width + 20, 146, "Slopelog", get_font(42, bold=True))
 
 
-def count_of(number, word):
-    """ "1 lift", "3 lifts"."""
-    return f"{num(number)} {word}{'' if number == 1 else 's'}"
-
-
 def fitted_font(draw, text, size, max_width, bold=True):
     """The font of ``size``, or a smaller one in which ``text`` is at most ``max_width`` wide."""
     font = get_font(size, bold)
@@ -136,6 +129,21 @@ class Picture:
 
     def width(self, text, font):
         return self.draw.textlength(text, font=font)
+
+    def fitted(self, x, y, parts, size, room):
+        """(text, whether bold, colour) side by side from ``x``, all in ``size`` or smaller, so that they fit ``room``."""
+
+        def fonts(size):
+            return [get_font(size, bold) for _, bold, _ in parts]
+
+        def wide(fonts):
+            return sum(self.width(text, font) for (text, _, _), font in zip(parts, fonts))
+
+        if (width := wide(fonts(size))) > room:
+            size = int(size * room / width)
+        for (text, _, color), font in zip(parts, fonts(size)):
+            self.text(x, y, text, font, color)
+            x += self.width(text, font)
 
     def runs(self, right, y, runs):
         """(text, font, colour) side by side, ending at ``right``. Returns where they start."""

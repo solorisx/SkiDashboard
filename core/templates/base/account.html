@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-{% load i18n static %}
+{% load i18n public_links static %}
 {# Signing in, signing up and the pages around them: the look of the new client, nothing from other hosts. #}
 {% get_current_language as language %}<html lang="{{ language|slice:":2" }}"{% if user.is_authenticated and user.userprofile.dark_mode %} class="dark"{% endif %}>
 <head>
@@ -35,7 +35,7 @@
 <body>
 <div class="page{% block page_class %}{% endblock %}">
     <header>
-        <a class="brand" href="/">
+        <a class="brand" href="{% public_url 'landing' %}">
             <img class="mark-light" src="{% static 'brand/mark.svg' %}" alt="" width="48" height="48">
             <img class="mark-dark" src="{% static 'brand/mark-dark.svg' %}" alt="" width="48" height="48">
             Slopelog
@@ -102,7 +102,7 @@
     {% block footer %}
     <footer>
         <a href="{% url 'privacy_policy' %}">{% trans "Privacy" %}</a>
-        <a href="{% url 'terms_of_service' %}">{% trans "Terms" %}</a>
+        <a href="{% url 'terms_of_service' %}">{% trans "Terms" %}</a>{% block languages %}{% endblock %}
     </footer>
     {% endblock %}
 </div>

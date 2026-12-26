@@ -1,8 +1,8 @@
-{% autoescape off %}Enter this code in Slopelog to confirm it's you:
+{% load i18n %}{% autoescape off %}{% trans "Enter this code in Slopelog to confirm it's you:" %}
 
 {{ code }}
 
-The code is for changing how you sign in to Slopelog, or for deleting your account. It works for a few minutes.
+{% trans "The code is for changing how you sign in to Slopelog, or for deleting your account. It works for a few minutes." %}
 
-If you didn't ask for it, someone is signed in to your account: write to contact@slopelog.com.
+{% trans "If you didn't ask for it, someone is signed in to your account: write to contact@slopelog.com." %}
 {% endautoescape %}

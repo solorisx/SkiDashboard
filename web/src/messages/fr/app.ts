@@ -130,6 +130,7 @@ export const app: Texts<typeof english> = {
   "more.passes": "Abonnements de saison",
   "more.privacy": "Protection des données",
   "more.terms": "Conditions",
+  "more.version": "Version {commit}",
   "feedback.title": "Envoyer un message",
   "feedback.link": "Une erreur, un oubli ? Écrivez-nous",
   "list.separator": ", ",

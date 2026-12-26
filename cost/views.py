@@ -13,9 +13,9 @@ from osm.models import SkiAreaNetwork
 from activities.models import Activity
 from activities.utils.seasons import get_season_dates
 from django.db.models.functions import Round
+from core.public_pages import by_name, public_path
 from core.premium import is_premium_user, premium_required
 from django.views.decorators.http import require_http_methods, require_POST
-from django.urls import reverse
 from django.utils.translation import gettext
 from allauth.core.internal import ratelimit
 
@@ -30,7 +30,8 @@ CALCULATOR_RATE = {"calculator": "10/m/ip"}
 def season_pass_calculator(request):
     """Public: what the areas and days in the address would cost with each listed pass. Stores nothing."""
     query = request.GET
-    refused, wanted, own, unknown = None, {}, {}, 0
+    refused, wanted, own, wrong, unknown = None, {}, {}, {}, 0
+    price_refused = False
     try:
         if "in" in query:
             # limit_get: without it allauth does not count a GET
@@ -39,9 +40,11 @@ def season_pass_calculator(request):
             wanted, own = calculator.from_address(query)
         elif "area" in query or "days" in query:
             wanted, own = calculator.from_form(query)
-            return redirect(f"{reverse('season_pass_calculator')}?{calculator.address(wanted, own)}#result")
+            return redirect(
+                f"{public_path(request, 'season_pass_calculator')}?{calculator.address(wanted, own)}#result"
+            )
     except calculator.Refused as error:
-        refused = str(error)
+        refused, price_refused = str(error), isinstance(error, calculator.RefusedPrice)
 
     listed = calculator.Listed()
     today = calculator.today()
@@ -53,27 +56,30 @@ def season_pass_calculator(request):
         if known:
             result = calculator.compare(listed, known, own, today)
     if refused:
-        entries, asked = calculator.as_typed(query)
+        entries, asked, wrong = calculator.as_typed(query)
         # A price field that was there stays, also when what it held is refused
         fields = {area: code or listed.currencies[area] for area, code in asked.items() if area in listed.areas}
+        if price_refused:
+            in_form = {area for area, _days, _price in entries[: calculator.AREAS]}
+            refused = calculator.price_hint([listed.areas[area] for area in wrong if area in fields.keys() & in_form])
     else:
         entries = [(area, days, own.get(area)) for area, days in wanted.items()]
-        entries.sort(key=lambda entry: listed.areas[entry[0]])
+        entries.sort(key=lambda entry: by_name(listed.areas[entry[0]]))
         fields = result["fields"] if result else {}
 
     context = {
         "listed": listed,
         "season": calculator.season_label(listed.year) if listed.year is not None else None,
         "areas": listed.areas.items(),
-        "rows": calculator.form_rows([entry for entry in entries if entry[0] or entry[1]], listed.areas, fields),
+        "rows": calculator.form_rows([entry for entry in entries if entry[0] or entry[1]], listed.areas, fields, wrong),
         "max_days": calculator.AREA_DAYS,
         "passes": listed.passes(today),
         "as_of": listed.as_of(),
         "result": result,
         "refused": refused,
+        "price_refused": price_refused,
         "unknown": gettext("An area in the address isn't on a listed pass and was left out.") if unknown else None,
         "inputs": bool(query.keys() & {"in", "area", "days"}),
-        "canonical": request.build_absolute_uri(reverse("season_pass_calculator")),
     }
     return render(request, "cost/calculator.html", context, status=400 if refused else 200)
 

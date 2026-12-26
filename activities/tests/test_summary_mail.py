@@ -1,18 +1,21 @@
 """The mail after a ski day. Invented rows; mail only goes to ``mail.outbox``."""
 
 import json
+import re
 from unittest.mock import patch
 
 from django.contrib.auth.models import User
 from django.core import mail
 from django.test import TestCase, override_settings
+from django.utils import translation
 
-from activities import tasks
+from activities import summary_mail, tasks
 from activities.activity_parser import ActivityParser, process_track, sync_strava_activity
 from activities.ingest.track import track_to_streams
 from activities.models import Activity, LiftRide
 from api.tests.support import make_activity, make_lap
 from core.models import UserProfile
+from core.tests_languages import live_languages
 from osm.models import Aerialway, SkiArea
 
 from .test_days import DayRidesTestCase, at, make_lift, make_piste
@@ -222,7 +225,9 @@ class Device(SummaryMailTestCase):
         _, text, html = self.send(activity)
         self.assertIn("\n1 new lift at Test Area\n10 January 2026\n\n", text)
         self.assertIn(">10 January 2026</p>", html)
-        self.assertEqual(self.send(self.in_area(activity, device_name="StravaGPX"))[1:], (text, html))
+        with patch("activities.summary_mail.make_token", return_value="token"):  # it holds the second it is made in
+            _, text, html = self.send(activity)
+            self.assertEqual(self.send(self.in_area(activity, device_name="StravaGPX"))[1:], (text, html))
 
     def test_alone_where_the_heading_holds_the_date(self):
         activity = make_activity(self.user, start_time=at(2026, 1, 10))
@@ -240,6 +245,146 @@ class Device(SummaryMailTestCase):
         self.assertIn(' · A<b>&"x"\n', text)
         self.assertIn(" · A&lt;b&gt;&amp;&quot;x&quot;</p>", html)
         self.assertNotIn("<b>", html)
+
+
+class Languages(SummaryMailTestCase):
+    """The language of the receiver, whatever the worker did before."""
+
+    def setUp(self):
+        super().setUp()
+        self.enterContext(live_languages("de,fr"))
+
+    def send_in(self, language, activity):
+        UserProfile.objects.filter(user=self.user).update(language=language)
+        return self.send(Activity.objects.get(pk=activity.pk))
+
+    def assert_headlines(self, activity, german, french):
+        for language, headline in (("de", german), ("fr", french)):
+            with self.subTest(language=language):
+                subject, text, html = self.send_in(language, activity)
+                self.assertEqual(subject, headline)
+                self.assertIn(f"\n{headline}\n", text)
+                self.assertIn(f">{headline}</h1>", html)
+                self.assertIn(f'<html lang="{language}">', html)
+
+    def test_one_and_many_new(self):
+        one = self.ride(at(2026, 1, 10), make_lift(), make_piste("A"))
+        self.assert_headlines(one, "1 neue Piste, 1 neue Bahn", "1 nouvelle piste, 1 nouvelle remontée")
+        two = self.in_area(self.ride(at(2026, 1, 11), make_lift(), make_lift(), make_piste("B"), make_piste("C")))
+        self.assert_headlines(
+            two,
+            "Test Area: 2 neue Pisten, 2 neue Bahnen",
+            "Test Area\u202f: 2 nouvelles pistes, 2 nouvelles remontées",
+        )
+
+    def test_first_this_season(self):
+        lift, other, piste = make_lift(), make_lift(), make_piste("A")
+        self.ride(at(2025, 1, 10), lift, other, piste)
+        one = self.ride(at(2026, 1, 10), lift, piste)
+        self.assert_headlines(
+            one, "Erstmals diese Saison: 1 Piste, 1 Bahn", "Première fois cette saison\u202f: 1 piste, 1 remontée"
+        )
+        self.assert_headlines(
+            self.in_area(one),
+            "Test Area, erstmals diese Saison: 1 Piste, 1 Bahn",
+            "Test Area, première fois cette saison\u202f: 1 piste, 1 remontée",
+        )
+
+    def test_nothing_new(self):
+        lift, other = make_lift(), make_lift()
+        self.ride(at(2026, 1, 10), lift, other)
+        activity = self.in_area(self.ride(at(2026, 1, 11), lift))
+        self.assert_headlines(activity, "Test Area: 1 Abfahrt, 1 Bahn", "Test Area\u202f: 1 descente, 1 remontée")
+        LiftRide.objects.create(lap=make_lap(activity, 2), aerialway=other, timestamp=at(2026, 1, 11, 10))
+        self.assert_headlines(activity, "Test Area: 2 Abfahrten, 2 Bahnen", "Test Area\u202f: 2 descentes, 2 remontées")
+
+    def test_no_rides(self):
+        activity = make_activity(self.user, start_time=at(2026, 3, 1))
+        self.assert_headlines(activity, "Dein Skitag vom 1. März 2026", "Votre journée de ski du 1 mars 2026")
+        self.assertEqual(self.send_in("fr", activity)[1].count("1 mars 2026"), 1)
+        self.assert_headlines(self.in_area(activity), "Test Area: dein Skitag", "Test Area\u202f: votre journée de ski")
+
+    @override_settings(NEW_CLIENT_ENABLED=True)
+    def test_the_whole_text(self):
+        activity = self.ride(at(2026, 1, 10), make_lift("Unnamed aerialway 1"), make_piste(ref="5"))
+        activity = self.in_area(activity, total_descent=4210.4, device_name="Garmin fēnix 6X")
+        again = self.ride(at(2026, 1, 11), LiftRide.objects.get().aerialway)
+        links = r"https://\S+"
+        with override_settings(NEW_CLIENT_USER_IDS=frozenset({self.user.pk})):
+            for language, first, second in (
+                (
+                    "de",
+                    "Slopelog\n\nTest Area: 1 neue Piste, 1 neue Bahn\n10. Januar 2026 · Garmin fēnix 6X\n\n"
+                    "NEU FÜR DICH\n\n- Piste 5\n- Bahn ohne Namen\n\n"
+                    "4\u202f210 m abwärts · 1 Fahrt · Skitag 1 deiner Saison\n\nDeinen Tag ansehen:\nLINK\n\n---\n"
+                    "Du bekommst diese E-Mail, weil du E-Mails nach einem Skitag eingeschaltet hast.\n"
+                    "E-Mail-Einstellungen ändern: LINK\nAbbestellen: LINK\n\n",
+                    "Wo gibt es Neues?",
+                ),
+                (
+                    "fr",
+                    "Slopelog\n\nTest Area\u202f: 1 nouvelle piste, 1 nouvelle remontée\n"
+                    "10 janvier 2026 · Garmin fēnix 6X\n\nNOUVEAU POUR VOUS\n\n- Piste 5\n- Remontée sans nom\n\n"
+                    "4\u202f210 m de descente · 1 trajet en remontée · jour 1 de votre saison\n\n"
+                    "Voir votre journée\u202f:\nLINK\n\n---\n"
+                    "Vous recevez cet e-mail, car vous avez activé les e-mails après une journée de ski.\n"
+                    "Modifier les réglages des e-mails\u202f: LINK\nSe désabonner\u202f: LINK\n\n",
+                    "Où trouver du nouveau\u202f?",
+                ),
+            ):
+                with self.subTest(language):
+                    _, text, html = self.send_in(language, activity)
+                    self.assertEqual(re.sub(links, "LINK", text), first)
+                    words = re.sub(r"<style.*?</style>|<[^>]+>", "", html)
+                    for line in first.replace("LINK", "").replace("---", "").splitlines():
+                        for part in line.removeprefix("- ").rstrip(": \u202f").split(" · "):
+                            self.assertIn(part.lower(), words.lower())
+                    _, text, html = self.send_in(language, again)
+                    self.assertIn(f"\n{second}\n{SITE}/app/next\n", text)
+                    self.assertIn(f">{second}</a>", html)
+
+    def test_more_than_eight_names(self):
+        activity = self.ride(at(2026, 1, 10), *[make_lift(f"Chair {number}") for number in range(12)])
+        for language, more in (("de", "und 4 weitere"), ("fr", "et 4 de plus")):
+            _, text, html = self.send_in(language, activity)
+            self.assertIn(f"\n{more}\n", text)
+            self.assertIn(f">{more}</p>", html)
+
+    def test_names_keep_the_subject_on_one_line_and_are_escaped_in_html(self):
+        area = SkiArea.objects.create(osm_id=2, name="L'Alpe\r\n& <b>100%(area)s</b>")
+        activity = self.in_area(self.ride(at(2026, 1, 10), make_lift()), area)
+        subject, text, html = self.send_in("fr", activity)
+        self.assertEqual(subject, "L'Alpe & <b>100%(area)s</b>\u202f: 1 nouvelle remontée")
+        self.assertIn("L&#x27;Alpe &amp; &lt;b&gt;100%(area)s&lt;/b&gt;\u202f: 1 nouvelle remontée", html)
+        self.assertNotIn("<b>", html)
+
+    def test_what_the_worker_did_before_does_not_count(self):
+        activity = self.ride(at(2026, 1, 10), make_lift())
+        for before in ("fr", "de", "en"):
+            for language, headline in (("en", "1 new lift"), ("de", "1 neue Bahn"), ("fr", "1 nouvelle remontée")):
+                with self.subTest(before=before, language=language), translation.override(before):
+                    self.assertEqual(self.send_in(language, activity)[0], headline)
+                    self.assertEqual(translation.get_language(), before)
+
+    def test_restored_after_an_error(self):
+        activity = self.ride(at(2026, 1, 10), make_lift())
+        UserProfile.objects.filter(user=self.user).update(language="de")
+        activity = Activity.objects.get(pk=activity.pk)
+        found = []
+
+        def fail(*args):
+            found.append(translation.get_language())
+            raise ValueError
+
+        with translation.override("fr"), patch("activities.summary_mail.render_to_string", fail):
+            with self.assertRaises(ValueError):
+                summary_mail.build(activity, "from@example.test")
+            self.assertEqual((found, translation.get_language()), (["de"], "fr"))
+
+    def test_english_until_the_language_is_live(self):
+        activity = self.ride(at(2026, 1, 10), make_lift())
+        with live_languages("de"):
+            self.assertEqual(self.send_in("fr", activity)[0], "1 new lift")
 
 
 class OncePerDay(TestCase):
