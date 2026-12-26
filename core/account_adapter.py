@@ -5,6 +5,9 @@ from allauth.account.adapter import DefaultAccountAdapter
 from allauth.account.models import EmailAddress
 from django.template.loader import render_to_string
 from django.conf import settings
+from django.utils import translation
+
+from core.languages import language_of
 
 logger = logging.getLogger(__name__)
 
@@ -60,21 +63,25 @@ class AsyncEmailAccountAdapter(DefaultAccountAdapter):
         }
         ctx.update(context)
 
-        # Render the email subject
-        subject_template = f"{template_prefix}_subject.txt"
-        subject = render_to_string(subject_template, ctx).strip()
+        # In the user's language. Without a user in that of the page, which is all we know about who asked:
+        # never look the account up by the address
+        user = context.get("user")
+        with translation.override(language_of(user) if user else translation.get_language()):
+            # Render the email subject
+            subject_template = f"{template_prefix}_subject.txt"
+            subject = render_to_string(subject_template, ctx).strip()
 
-        # Render the plain text body
-        body_template = f"{template_prefix}_message.txt"
-        body = render_to_string(body_template, ctx)
+            # Render the plain text body
+            body_template = f"{template_prefix}_message.txt"
+            body = render_to_string(body_template, ctx)
 
-        # Try to render HTML version if it exists
-        html_body = None
-        try:
-            html_template = f"{template_prefix}_message.html"
-            html_body = render_to_string(html_template, ctx)
-        except Exception as e:
-            logger.debug(f"No HTML template found for {template_prefix}: {e}")
+            # Try to render HTML version if it exists
+            html_body = None
+            try:
+                html_template = f"{template_prefix}_message.html"
+                html_body = render_to_string(html_template, ctx)
+            except Exception as e:
+                logger.debug(f"No HTML template found for {template_prefix}: {e}")
 
         # Get sender email
         from_email = self.get_from_email()

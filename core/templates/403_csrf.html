@@ -1,15 +1,1 @@
-{% extends "base/base.html" %}
-
-{% block title %}This form has expired - Slopelog{% endblock %}
-
-{% block content %}
-<div class="container text-center py-5">
-    <h1 class="h3">This form has expired</h1>
-    <p class="text-muted mb-4">Go back, reload the page and submit the form again.</p>
-    {% if user.is_authenticated %}
-    <a class="btn btn-primary" href="{% url 'home' %}">Go to your dashboard</a>
-    {% else %}
-    <a class="btn btn-primary" href="{% url 'landing' %}">Back to Slopelog</a>
-    {% endif %}
-</div>
-{% endblock %}
+{# Only sets the language; the page itself is errors/403_csrf.html #}{% load i18n page_language %}{% page_language as language %}{% language language %}{% include "errors/403_csrf.html" %}{% endlanguage %}

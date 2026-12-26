@@ -1,4 +1,5 @@
-# The texts of the account pages (core/middleware.py, TRANSLATED). After a change: python3 manage.py compile_texts
+# The texts of the account pages (core/middleware.py, TRANSLATED), the account mails and the error pages. After a
+# change: python3 manage.py compile_texts
 # Tone: vous; U+202F before ; : ! ? and inside « ». Words as in web/src/messages/fr/
 msgid ""
 msgstr ""
@@ -625,6 +626,213 @@ msgstr "L’adresse principale a été définie."
 
 msgid "This step has expired. Please start again."
 msgstr "Cette étape a expiré. Recommencez."
+
+# Error pages
+msgid "Bad request"
+msgstr "Requête non valable"
+
+msgid "Your browser sent a request that could not be processed."
+msgstr "Votre navigateur a envoyé une requête qui n’a pas pu être traitée."
+
+msgid "Access denied"
+msgstr "Accès refusé"
+
+msgid "You don't have permission to view this page."
+msgstr "Vous n’avez pas le droit de voir cette page."
+
+msgid "This form has expired"
+msgstr "Ce formulaire a expiré"
+
+msgid "Go back, reload the page and submit the form again."
+msgstr "Revenez en arrière, rechargez la page et envoyez le formulaire à nouveau."
+
+msgid "Page not found"
+msgstr "Page introuvable"
+
+msgid "There is nothing at this address. The link may be old or mistyped."
+msgstr "Il n’y a rien à cette adresse. Le lien est peut-être ancien ou mal saisi."
+
+msgid "Go to your dashboard"
+msgstr "Aller à votre aperçu"
+
+# Unsubscribing from the mail after a ski day
+msgid "Unsubscribe"
+msgstr "Se désabonner"
+
+msgid "Activity summary emails"
+msgstr "E-mails après une journée de ski"
+
+msgid "Stop receiving a summary email after each new activity?"
+msgstr "Ne plus recevoir d’e-mail après chaque nouvelle journée de ski ?"
+
+msgid "Unsubscribed"
+msgstr "Désabonnement effectué"
+
+msgid "You're unsubscribed"
+msgstr "Désabonnement effectué"
+
+msgid "You won't receive activity summary emails any more."
+msgstr "Vous ne recevrez plus d’e-mail après une journée de ski."
+
+msgid "Email settings"
+msgstr "Réglages des e-mails"
+
+# Mail: the code that confirms who you are
+msgid "Enter this code in Slopelog to confirm it's you:"
+msgstr "Saisissez ce code dans Slopelog pour confirmer que c’est bien vous :"
+
+msgid "The code is for changing how you sign in to Slopelog, or for deleting your account. It works for a few minutes."
+msgstr ""
+"Le code sert à modifier votre façon de vous connecter à Slopelog, ou à supprimer votre compte. Il est valable "
+"quelques minutes."
+
+msgid "If you didn't ask for it, someone is signed in to your account: write to contact@slopelog.com."
+msgstr "Si vous ne l’avez pas demandé, quelqu’un est connecté à votre compte : écrivez à contact@slopelog.com."
+
+# Mail: welcome
+msgid "Your Slopelog account is ready"
+msgstr "Votre compte Slopelog est prêt"
+
+#, python-format
+msgid "Hi %(name)s!"
+msgstr "Bonjour %(name)s !"
+
+#, python-format
+msgid "Hi <strong>%(name)s</strong>!"
+msgstr "Bonjour <strong>%(name)s</strong> !"
+
+msgid "Hi there!"
+msgstr "Bonjour !"
+
+msgid "Your account is ready. One ski day is enough to see what Slopelog does with it."
+msgstr "Votre compte est prêt. Une journée de ski suffit pour voir ce que Slopelog en fait."
+
+msgid "Get your first day in"
+msgstr "Importez votre première journée"
+
+msgid "Upload a recording: a GPX or FIT file from your watch or app."
+msgstr "Envoyez un enregistrement : un fichier GPX ou FIT de votre montre ou de votre app."
+
+msgid "Import a ski day"
+msgstr "Importer une journée de ski"
+
+msgid "Import a ski day:"
+msgstr "Importer une journée de ski :"
+
+msgid "Or connect Strava, and new days arrive by themselves."
+msgstr "Ou connectez Strava, et les nouvelles journées arrivent automatiquement."
+
+msgid "Connect Strava"
+msgstr "Connecter Strava"
+
+msgid "Connect Strava:"
+msgstr "Connecter Strava :"
+
+msgid "Then you'll see"
+msgstr "Vous verrez alors"
+
+msgid "the lifts and pistes you rode, by name"
+msgstr "les remontées et les pistes que vous avez parcourues, avec leur nom"
+
+msgid "what is left to ride in each area"
+msgstr "ce qu’il vous reste à parcourir dans chaque domaine"
+
+msgid "what your season pass has saved you"
+msgstr "ce que votre abonnement de saison vous a fait économiser"
+
+msgid "Something wrong or missing? Write to contact@slopelog.com."
+msgstr "Quelque chose est faux ou manque ? Écrivez à contact@slopelog.com."
+
+msgid ""
+"Something wrong or missing? Write to <a href=\"mailto:contact@slopelog.com\" style=\"color: "
+"#0369a1;\">contact@slopelog.com</a>."
+msgstr ""
+"Quelque chose est faux ou manque ? Écrivez à <a href=\"mailto:contact@slopelog.com\" style=\"color: "
+"#0369a1;\">contact@slopelog.com</a>."
+
+msgid "You get this mail because this address was confirmed for a Slopelog account."
+msgstr "Vous recevez cet e-mail parce que cette adresse a été confirmée pour un compte Slopelog."
+
+# allauth: mails. Of these only the ones we send (core/tests_account_mails.py)
+#, python-format
+msgid "Hello from %(site_name)s!"
+msgstr "Bonjour de la part de %(site_name)s !"
+
+#, python-format
+msgid ""
+"Thank you for using %(site_name)s!\n"
+"%(site_domain)s"
+msgstr ""
+"Merci d’utiliser %(site_name)s !\n"
+"%(site_domain)s"
+
+msgid "Account Already Exists"
+msgstr "Ce compte existe déjà"
+
+#, python-format
+msgid ""
+"You are receiving this email because you or someone else tried to signup for an\n"
+"account using email address:\n"
+"\n"
+"%(email)s\n"
+"\n"
+"However, an account using that email address already exists.  In case you have\n"
+"forgotten about this, please use the password forgotten procedure to recover\n"
+"your account:\n"
+"\n"
+"%(password_reset_url)s"
+msgstr ""
+"Vous recevez cet e-mail parce que quelqu’un, peut-être vous, a voulu créer un compte avec cette adresse :\n"
+"\n"
+"%(email)s\n"
+"\n"
+"Il existe pourtant déjà un compte avec cette adresse. Si vous l’aviez oublié, réinitialisez le mot de passe ici :\n"
+"\n"
+"%(password_reset_url)s"
+
+msgid "Neither works? Write to contact@slopelog.com."
+msgstr "Rien de tout cela ne fonctionne ? Écrivez à contact@slopelog.com."
+
+msgid "Unknown Account"
+msgstr "Aucun compte trouvé"
+
+#, python-format
+msgid ""
+"You are receiving this email because you, or someone else, tried to access an account with email %(email)s. "
+"However, we do not have any record of such an account in our database."
+msgstr ""
+"Vous recevez cet e-mail parce que quelqu’un, peut-être vous, a voulu accéder à un compte avec l’adresse %(email)s. "
+"Nous n’avons pourtant aucun compte avec cette adresse."
+
+msgid "This mail can be safely ignored if you did not initiate this action."
+msgstr "Si ce n’était pas vous, vous pouvez ignorer cet e-mail."
+
+msgid "If it was you, you can sign up for an account using the link below."
+msgstr "Si c’était vous, vous pouvez créer un compte ici :"
+
+msgid "Please Confirm Your Email Address"
+msgstr "Confirmez votre adresse e-mail"
+
+#, python-format
+msgid ""
+"You're receiving this email because user %(user_display)s has given your email address to register an account on "
+"%(site_domain)s."
+msgstr "Vous recevez cet e-mail parce que votre adresse a été indiquée sur %(site_domain)s pour le compte %(user_display)s."
+
+#, python-format
+msgid "To confirm this is correct, go to %(activate_url)s"
+msgstr "Pour le confirmer, ouvrez ce lien : %(activate_url)s"
+
+msgid "Password Reset Email"
+msgstr "Réinitialiser le mot de passe"
+
+msgid ""
+"You're receiving this email because you or someone else has requested a password reset for your user account.\n"
+"It can be safely ignored if you did not request a password reset. Click the link below to reset your password."
+msgstr ""
+"Vous recevez cet e-mail parce que quelqu’un, peut-être vous, a demandé à réinitialiser le mot de passe de votre "
+"compte.\n"
+"Si ce n’était pas vous, vous pouvez l’ignorer. Ouvrez ce lien pour réinitialiser votre mot de passe :"
 
 # Django: fields
 msgid "This field is required."

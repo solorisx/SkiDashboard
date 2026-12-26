@@ -1,12 +1,13 @@
 {% extends "base/account.html" %}
+{% load i18n %}
 
-{% block title %}Unsubscribe - Slopelog{% endblock %}
-{% block heading %}Activity summary emails{% endblock %}
+{% block title %}{% trans "Unsubscribe" %} - Slopelog{% endblock %}
+{% block heading %}{% trans "Activity summary emails" %}{% endblock %}
 
 {% block card %}
-  <p>Stop receiving a summary email after each new activity?</p>
+  <p>{% trans "Stop receiving a summary email after each new activity?" %}</p>
   {# No token on purpose: one-click unsubscribe, see the view #}
   <form method="post">
-    <button class="button" type="submit">Unsubscribe</button>
+    <button class="button" type="submit">{% trans "Unsubscribe" %}</button>
   </form>
 {% endblock %}

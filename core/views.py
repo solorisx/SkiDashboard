@@ -50,7 +50,7 @@ from .cache_lock import add_if_free
 from .confirm_first import question
 from .export import CONTACT, MAX_UPLOAD_MB
 from .forms import UserDeleteForm, UserProfileForm
-from .languages import browser_language, live
+from .languages import browser_language, language_of, live
 from .map_tiles import get_map_tile_config
 from .models import DataDownload, UserProfile
 from .new_client import client_for_everyone
@@ -476,15 +476,20 @@ def summary_email_unsubscribe(request, token):
     """Turn off activity summary emails from the signed link in the email. No login; GET changes nothing."""
     user_id = read_token(token)
     profiles = UserProfile.objects.filter(user_id=user_id)
+    profile = profiles.select_related("user").first()
     if request.method not in ("GET", "HEAD", "POST"):
         return HttpResponseNotAllowed(["GET", "HEAD", "POST"])
-    elif user_id is None or not profiles.exists():
+    elif user_id is None or profile is None:
         return render(request, "404.html", status=404)
     elif request.method == "POST":
         profiles.update(opt_in_summary_email=False)
-        return render(request, "emails/unsubscribe_done.html")
+        page = "emails/unsubscribe_done.html"
     else:
-        return render(request, "emails/unsubscribe.html")
+        page = "emails/unsubscribe.html"
+    # The mail's receiver, whoever is signed in here. ProfileConfirmationMiddleware says it in the headers
+    request.page_language = language_of(profile.user)
+    with translation.override(request.page_language):
+        return render(request, page)
 
 
 @login_required
