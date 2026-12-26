@@ -19,8 +19,10 @@ from PIL import Image, ImageChops, ImageDraw
 
 from activities.models import Activity
 from activities.tests.test_log_levels import every_record
+from activities.tests.test_map_background import KEYED, OfflineTiles, tile
+from activities.tests.test_map_background import response as tile_response
 from activities.tests.test_season_image import chunks, overlap
-from activities.utils import day_image, image_basics
+from activities.utils import day_image, image_basics, map_background
 from activities.utils.sign_lines import LINES
 from api.tests.support import make_activity, make_area
 from api.tests.test_areas import make_covered_area, make_lift, make_piste, name_apart, ride
@@ -111,8 +113,13 @@ def colors_in(image):
     return {color for _, color in image.getcolors(1 << 22)}
 
 
+def plain_map(bounds, size):
+    """A base map of one colour that nothing else on a picture has."""
+    return Image.new("RGB", size, "#123456")
+
+
 class DrawingTests(SimpleTestCase):
-    def render(self, day, lines=NO_LINES):
+    def render(self, day, lines=NO_LINES, background=None):
         maps = []
         real = day_image._Map.__init__
 
@@ -121,7 +128,7 @@ class DrawingTests(SimpleTestCase):
             real(drawn_map, box, *args)
 
         with mock.patch.object(day_image._Map, "__init__", record):
-            image, texts, _ = drawn(lambda: day_image.day_image(day, lines))
+            image, texts, _ = drawn(lambda: day_image.day_image(day, lines, background))
         self.assertEqual(image.size, (1080, 1920))
         self.assert_apart([*texts, *(("the map", box) for box in maps)])
         return image, words(texts)
@@ -182,7 +189,6 @@ class DrawingTests(SimpleTestCase):
                 "1 new piste",
                 "1 new lift",
                 "slopelog.com",
-                "Map data © OpenStreetMap",
                 "2×",
                 "Sonnenlift",
                 "Unnamed lift",
@@ -195,6 +201,7 @@ class DrawingTests(SimpleTestCase):
                 "7\u202f075",
                 "metres down",
                 *("Distance skied", "45.5 km", "Longest run", "6.2 km", "Lift rides", "3", "Day of the season", "4"),
+                "Map data © OpenStreetMap",
             ],
         )
 
@@ -212,10 +219,11 @@ class DrawingTests(SimpleTestCase):
             found["de"],
             [
                 *("Slopelog", "Alpenfirst", "24. Dez. 2025 · Garmin fēnix 6X", "1 neue Piste", "2 neue Bahnen"),
-                *("slopelog.com", "Kartendaten © OpenStreetMap"),
+                "slopelog.com",
                 *("Bahn ohne Namen", "Lift", "Piste 5a", "Piste ohne Namen"),
                 *("11 von 17 Bahnen", " bisher gefahren", "7 an diesem Tag", "7\u202f075", "Höhenmeter abwärts"),
                 *("Strecke", "45.5 km", "Längste Abfahrt", "6.2 km", "Fahrten", "2", "Skitag der Saison", "4"),
+                "Kartendaten © OpenStreetMap",
             ],
         )
         self.assertEqual(
@@ -228,11 +236,12 @@ class DrawingTests(SimpleTestCase):
                     "1 nouvelle piste",
                     "2 nouvelles remontées",
                 ),
-                *("slopelog.com", "Données de la carte © OpenStreetMap"),
+                "slopelog.com",
                 *("Remontée sans nom", "Lift", "Piste 5a", "Piste sans nom"),
                 *("11 sur 17 remontées", " déjà parcourues", "7 ce jour-là", "7\u202f075", "m de descente"),
                 *("Distance", "45,5 km", "Plus longue descente", "6,2 km"),
                 *("Trajets en remontée", "2", "Jour de la saison", "4"),
+                "Données de la carte © OpenStreetMap",
             ],
         )
 
@@ -311,7 +320,7 @@ class DrawingTests(SimpleTestCase):
 
         self.assertEqual(
             texts,
-            ["Slopelog", "10 Jan 2026", "slopelog.com", "Map data © OpenStreetMap", "Day of the season", "4"],
+            ["Slopelog", "10 Jan 2026", "slopelog.com", "Day of the season", "4", "Map data © OpenStreetMap"],
         )
 
     def test_zero_is_left_out_as_on_the_page(self):
@@ -343,7 +352,7 @@ class DrawingTests(SimpleTestCase):
 
         _, texts = self.render(day)
 
-        rows = texts[texts.index("Map data © OpenStreetMap") + 1 : texts.index("11 of 17 lifts")]
+        rows = texts[texts.index("slopelog.com") + 1 : texts.index("11 of 17 lifts")]
         self.assertEqual(rows, ["2×", "B", "C", "A", "Lift 4", "2×", "Two", "New", "One", "Unnamed piste"])
 
     def boxes(self, lifts, spots):
@@ -403,10 +412,10 @@ class DrawingTests(SimpleTestCase):
         plain = Image.new("RGB", crop.size, rgb(image_basics.COLOR_BG))
         return ImageChops.difference(crop, plain).getbbox()
 
-    def map_ink(self, lines, runs=()):
+    def map_ink(self, lines, runs=(), background=None):
         """What the map draws, on a box of 1080 x 900."""
         picture = image_basics.Picture()
-        day_image._map(picture, make_day(*runs), lines, (0, 400, 1080, 1300), day_image.EUROPE)
+        day_image._map(picture, make_day(*runs), lines, (0, 400, 1080, 1300), day_image.EUROPE, background)
         return picture.image, self.ink(picture.image)
 
     def test_the_map_is_in_proportion_and_north_up(self):
@@ -466,6 +475,74 @@ class DrawingTests(SimpleTestCase):
 
         self.assertGreater(ink[2] - ink[0], 900)
         self.assertIn(rgb(day_image.COLOR_TRACK), colors_in(image))
+
+    def test_the_track_on_the_base_map(self):
+        level = [[9.8, 46.81], [9.83, 46.81]]
+        for lifts, width in (([line(1, (9.8, 46.8), (9.83, 46.82))], 3), ([], 8)):
+            with self.subTest(width):
+                image, _ = self.map_ink(make_lines(lifts, track=[level]), background=plain_map)
+                column = [image.convert("L").getpixel((300, y)) for y in range(840, 861)]
+                self.assertAlmostEqual(sum(grey > 128 for grey in column), width, delta=1)
+                self.assertAlmostEqual(sum(grey < 36 for grey in column), 4, delta=2)  # the edge; the map has 48
+
+        # No edge is across another part of the track
+        crossing = [[[9.8, 46.8], [9.83, 46.82]], [[9.8, 46.82], [9.83, 46.8]]]
+        image, _ = self.map_ink(make_lines(track=crossing), background=plain_map)
+        self.assertEqual(image.getpixel((540, 850)), rgb(day_image.COLOR_MAP_TRACK))
+        for x in (530, 550):
+            self.assertEqual(image.getpixel((x, 850 - x + 540)), rgb(day_image.COLOR_MAP_TRACK))
+
+    def test_without_the_base_map_the_picture_is_as_before(self):
+        rides = run(lift(1, new=True), piste(1))
+        lines = make_lines([line(1, (9.8, 46.8), (9.83, 46.82))], [line(1, (9.83, 46.82), (9.81, 46.8))], TRACK)
+        plain, texts = self.render(make_day(rides), lines)
+
+        without, _ = self.render(make_day(rides), lines, lambda bounds, size: None)
+        with_map, texts_with_map = self.render(make_day(rides), lines, plain_map)
+
+        self.assertEqual(without.tobytes(), plain.tobytes())
+        self.assertIn(rgb("#123456"), colors_in(with_map))
+        self.assertEqual(texts[:-1], texts_with_map[:-1])
+
+    def test_the_credit_of_the_base_map(self):
+        day, lines = make_day(run(lift(1))), make_lines([line(1, (9.8, 46.8), (9.83, 46.82))])
+        ours = dict(zip(KNOWN, ("Map data", "Kartendaten", "Données de la carte")))
+        for attribution, shown in (
+            ('&copy; <a href="https://osm.example">OpenStreetMap</a>\ncontributors', "© OpenStreetMap contributors"),
+            ("<b>Alp</b> &amp; Co", "{} © OpenStreetMap · Alp & Co"),
+            ("© Alp, © OpenStreetMap", "© Alp, © OpenStreetMap"),
+            ("", "{} © OpenStreetMap"),
+        ):
+            for language in KNOWN:
+                with (
+                    self.subTest(attribution, language=language),
+                    override_settings(MAP_TILE_ATTRIBUTION=attribution),
+                    translation.override(language),
+                ):
+                    image, texts = self.render(day, lines, plain_map)
+                    self.assertIn(rgb("#123456"), colors_in(image))
+                    self.assertEqual(texts[-1], shown.format(ours[language]))
+                    self.assertEqual(
+                        self.render(day, lines, lambda *_: None)[1][-1], f"{ours[language]} © OpenStreetMap"
+                    )
+
+    @override_settings(
+        MAP_TILE_ATTRIBUTION="A very long name of a map service, © OpenStreetMap contributors and others"
+    )
+    def test_no_base_map_where_its_credit_has_no_room(self):
+        background = mock.Mock()
+        lines = make_lines([line(1, (9.8, 46.8), (9.83, 46.82))])
+
+        _, texts = self.render(make_day(run(lift(1))), lines, background)
+
+        background.assert_not_called()
+        self.assertEqual(texts[-1], "Map data © OpenStreetMap")
+
+    def test_no_base_map_is_asked_for_without_lines_or_before_the_analysis(self):
+        background = mock.Mock()
+        self.render(make_day(run(lift(1))), NO_LINES, background)
+        self.render(make_day(processed=False), make_lines(track=TRACK), background)
+        background.assert_not_called()
 
     def test_one_sign_on_a_new_piste_of_several_ways(self):
         ways = [
@@ -731,7 +808,7 @@ class SameAsTheAppTests(SimpleTestCase):
                 self.assertEqual(ours, lookup(f"--sl-{token}", self.tokens))
 
 
-class ViewTests(DaysTestCase):
+class ViewTests(OfflineTiles, DaysTestCase):
     def picture(self, activity, status=200):
         """(response, texts on the picture)"""
         response, texts, _ = drawn(lambda: self.client.get(f"/activities/{activity.pk}/share-image/"))
@@ -882,6 +959,31 @@ class ViewTests(DaysTestCase):
         image = Image.open(io.BytesIO(self.picture(activity)[0].content)).convert("RGB")
 
         self.assertIn(rgb(day_image.COLOR_TRACK), colors_in(image))
+
+    @override_settings(**KEYED)
+    def test_the_base_map(self):
+        activity = self.ride(on(2026, 1, 15), "gondola_and_chair")
+        self.serve(lambda path: tile_response(status=404))
+        with every_record() as records:
+            without, _ = self.picture(activity)
+        [warning] = [record.getMessage() for record in records if "No map" in record.getMessage()]
+        self.assertFalse([record for record in records if "secret-key" in record.getMessage()])
+        self.assertTrue(warning.endswith("tiles of s.tiles.example: ValueError"), warning)
+        with mock.patch.object(map_background, "map_background", return_value=None):
+            self.assertEqual(self.picture(activity)[0].content, without.content)
+
+        self.serve(lambda path: tile("#6d6d6d"))
+        with_map, texts = self.picture(activity)
+
+        self.assertNotEqual(with_map.content, without.content)
+        self.assertIn("© OpenStreetMap contributors", texts)
+        self.assertEqual({headers["Referer"] for *_, headers in self.server.requests}, {"http://testserver/"})
+        self.serve()
+        self.assertEqual(self.picture(activity)[0].content, with_map.content)
+        Activity.objects.filter(pk=activity.pk).update(processed_on=None)
+        map_background.TILES.clear()
+        self.picture(activity)
+        self.assertEqual(self.server.requests, [])
 
     def test_the_queries_do_not_grow_with_the_rides(self):
         area = make_covered_area()
