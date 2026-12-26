@@ -16,6 +16,7 @@ node_modules/
 !/web/package-lock.json
 !/web/tsconfig.json
 !/web/.oxlintrc.json
+!/web/src/messages/*/source.json
 
 
 
