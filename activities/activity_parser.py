@@ -16,7 +16,7 @@ from celery.exceptions import SoftTimeLimitExceeded
 from django.utils import timezone
 import pytz
 import re
-from activities.models import Activity, ActivitySource, Lap, LiftRide, ActivityPisteSegment, PisteRide
+from activities.models import Activity, ActivitySource, Lap, LiftRide, ActivityPisteSegment, PisteRide, RideCorrection
 from osm.models import (
     Node,
     Aerialway,
@@ -2522,10 +2522,19 @@ class ActivityParser:
 
     @staticmethod
     def _ride_after_last_run(lap: Lap) -> Optional[LiftRide]:
-        """The latest ride from the end of a recording's last lap on, if any."""
+        """
+        The latest ride from the end of a recording's last lap on, if any.
+
+        Without the lifts that the user added for after the recording's end: the recording does not hold them. One of an
+        added lap for a time up to that end counts like any other ride.
+        """
         if lap.end_time is None:
             return None
-        return LiftRide.objects.filter(lap=lap, timestamp__gte=lap.end_time).order_by("-timestamp", "-id").first()
+        ended = lap.activity.start_time + lap.activity.total_elapsed_time
+        added = RideCorrection.objects.filter(activity=lap.activity_id, kind=RideCorrection.Kind.LIFT_ADD)
+        rides = LiftRide.objects.filter(lap=lap, timestamp__gte=lap.end_time)
+        rides = rides.exclude(timestamp__gt=ended, pk__in=added.values("ride_id"))
+        return rides.order_by("-timestamp", "-id").first()
 
     def _is_same_ride(self, ride: LiftRide, held: LiftRide, stopped: Point, resumed: Point, run_start: Point) -> bool:
         """

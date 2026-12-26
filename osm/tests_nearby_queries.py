@@ -68,7 +68,7 @@ class PisteQueriesJitTests(TransactionTestCase):
         during = {}
 
         def watch(execute, sql, params, many, context):
-            for name in ("PISTES_NEAR_SQL", "GONE_PARTS_SQL"):
+            for name in ("PISTES_NEAR_SQL", "PISTES_FROM_SQL", "GONE_PARTS_SQL"):
                 if sql == getattr(nearby, name):
                     during[name] = jit()
             return execute(sql, params, many, context)
