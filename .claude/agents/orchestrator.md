@@ -42,7 +42,7 @@ Rules: ADR-0018. Prepare a release at 10 merged PRs since `production` or a sche
 2. **Start** the workflow, only with CI green on the SHA and no `hold` (log or release issue): write `{"ref": "main", "inputs": {"version": "X.Y.Z", "sha": "<SHA>", "text": "…"}}` to a file, then `gh api -X POST repos/solorisx/SkiDashboard/actions/workflows/release.yml/dispatches --input <file>`. It cancels an earlier run: fine while that one waits, but start none while one is past the approval. Read the result of its job "Check": a refusal ends green, with the reason in the annotation.
 3. **Hand over:** put the run link and the release issue into the owner inbox. Never approve or reject it. For a newer candidate, update the issue and start again; to withdraw one, cancel the run.
 4. **Afterwards** check: `production` at the SHA, the tag `vX.Y.Z` on it, the production deployments, the GitHub release. Only the GitHub release missing: start again with the same inputs. Then log the SHA and close the issue.
-5. **A failed or rejected run** blocks the commit that was the tip of `main` when it started. Simplest: take a newer commit as candidate. Otherwise free the commit, without asking the owner: repeat that run (all jobs), cancel it once it waits, then start the new one. Never leave the old one waiting for approval.
+5. **A failed or rejected run** blocks the commit that was the tip of `main` when it started. Take a newer commit as candidate. Repeat such a run only if the owner asks: it offers the old release for approval again.
 
 ## Hotfix and rollback
 

@@ -191,8 +191,7 @@ def check_runs(sha):
             continue
         if run["path"] == RELEASE_WORKFLOW and run["status"] == "completed":
             raise Stop(
-                f"The release run {run['id']} on the commit failed or was rejected. Take a newer commit of main. Or, to "
-                "free this one: repeat that run (all jobs), cancel it once it waits, then start the new one."
+                f"The release run {run['id']} on the commit failed or was rejected. Take a newer commit of main."
             )
         raise Stop(f"The run {run['id']} on the commit failed or has not finished.")
 
