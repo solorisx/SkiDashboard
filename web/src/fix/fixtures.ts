@@ -56,6 +56,7 @@ export const runPiste = (change: Partial<RunPiste> = {}): RunPiste => ({
 export const run = (change: Partial<FixRun> = {}): FixRun => ({
   id: 100,
   from: "2026-01-10T08:00:00Z",
+  started_at: "2026-01-10T08:14:00Z",
   until: "2026-01-10T08:20:00Z",
   add_at: "2026-01-10T08:12:00Z",
   start: { lat: 47.012, lon: 8.034 },
@@ -66,10 +67,11 @@ export const run = (change: Partial<FixRun> = {}): FixRun => ({
 
 /** Two runs: one with a lift and a piste, one with nothing found. */
 export const rides = (change: Partial<Rides> = {}): Rides => ({
+  laps: [],
   revision: "1-0",
   runs: [
     run(),
-    run({ id: 101, from: "2026-01-10T08:20:00Z", until: "2026-01-10T09:00:00Z", add_at: "2026-01-10T08:20:00Z", lifts: [], pistes: [] }),
+    run({ id: 101, from: "2026-01-10T08:20:00Z", started_at: "2026-01-10T08:30:00Z", until: "2026-01-10T09:00:00Z", add_at: "2026-01-10T08:20:00Z", lifts: [], pistes: [] }),
   ],
   ...change,
 });

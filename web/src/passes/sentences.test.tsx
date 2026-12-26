@@ -192,8 +192,10 @@ test("the ticket of a day: its name is what stands on it, then the rest of one t
   expect(clean(screen.getByRole("button").textContent!)).toBe("CHF 67dein Preis, Tageskarte vom 14 Feb ändern");
 });
 
+/** The texts of Passes in every language that has them. */
+const files = import.meta.glob<Record<string, string>>("../messages/{en,de,fr}/passes.ts", { eager: true, import: "passes" });
+
 test("in every language the names of these buttons begin with what stands on them", () => {
-  const files = import.meta.glob<Record<string, string>>("../messages/{en,de,fr}/passes.ts", { eager: true, import: "passes" });
   expect(Object.keys(files).length).toBeGreaterThan(0);
   for (const texts of Object.values(files)) {
     expect(texts["price.edit"]!.startsWith("{price}")).toBe(true);
@@ -201,7 +203,7 @@ test("in every language the names of these buttons begin with what stands on the
   }
 });
 
-const sources = import.meta.glob<string>(["../**/*.{ts,tsx}", "!../**/*.test.*", "!../messages/en/*"], {
+const sources = import.meta.glob<string>(["../**/*.{ts,tsx}", "!../**/*.test.*", "!../messages/{en,de,fr}/*"], {
   eager: true,
   query: "?raw",
   import: "default",
@@ -212,5 +214,7 @@ test("every text of Passes is used, and none is the end of another", async () =>
   const code = Object.values(sources).join("\n");
   const keys = Object.keys(passes).map((key) => key.replace(/\.(one|other)$/, ""));
   expect(keys.filter((key) => !code.includes(`"${key}"`))).toEqual([]);
-  expect(Object.entries(passes).filter(([, text]) => /^[\s,:]/.test(text))).toEqual([]);
+  for (const texts of Object.values(files)) {
+    expect(Object.entries(texts).filter(([, text]) => /^[\s,:]/.test(text))).toEqual([]);
+  }
 });

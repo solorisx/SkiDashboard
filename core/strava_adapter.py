@@ -150,6 +150,7 @@ class CustomSocialAccountAdapter(DefaultSocialAccountAdapter):
             if "strava_reauth_write_scope" in request.session:
                 del request.session["strava_reauth_write_scope"]
                 logger.info("Cleared strava_reauth_write_scope flag")
+            request.session.pop("strava_ask_private", None)
 
 
 def get_dynamic_strava_scope(request):
@@ -160,7 +161,7 @@ def get_dynamic_strava_scope(request):
     # Base scopes that are always required
     scopes = ["read", "activity:read"]
 
-    # Check if user has a profile with write access preference
+    # Check what the user has switched on
     if request and hasattr(request, "user") and request.user.is_authenticated:
         try:
             from core.models import UserProfile
@@ -169,6 +170,8 @@ def get_dynamic_strava_scope(request):
             if profile.opt_in_strava_write:
                 scopes.append("activity:write")
                 logger.info(f"Adding activity:write scope for user {request.user.id}")
+            if profile.strava_read_private:
+                scopes.append("activity:read_all")
         except UserProfile.DoesNotExist:
             logger.debug("No profile found for user")
         except Exception as e:
@@ -180,6 +183,9 @@ def get_dynamic_strava_scope(request):
             if "activity:write" not in scopes:
                 scopes.append("activity:write")
             logger.info("Adding activity:write scope from session reauth flag")
+        # Asked for in the settings (activities.strava_link)
+        if request.session.get("strava_ask_private", False) and "activity:read_all" not in scopes:
+            scopes.append("activity:read_all")
 
     logger.info(f"Strava scopes (list): {scopes}")
     return scopes

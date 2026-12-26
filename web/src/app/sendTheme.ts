@@ -18,6 +18,9 @@ export function onSent(listener: () => void) {
   return () => void listeners.delete(listener);
 }
 
+/** Done once every theme chosen so far has been sent or has failed. */
+export const themeSent = () => sending;
+
 export const notSaved = (client: QueryClient) => unsaved.get(client)?.failed ?? false;
 
 /** Holds `/me` at this theme, also over what is read meanwhile. */

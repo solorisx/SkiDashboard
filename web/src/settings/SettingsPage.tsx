@@ -5,9 +5,10 @@ import { Link } from "react-router";
 import { ApiError } from "../api/client";
 import { meQuery } from "../api/me";
 import { changeSettings, deletedCountQuery, type Settings, type SettingsChange, settingsQuery } from "../api/settings";
-import { canFollow, chooseTheme, notSaved, onSent } from "../app/sendTheme";
+import { canFollow, chooseTheme, notSaved, onSent, themeSent } from "../app/sendTheme";
 import { followedTheme, type Theme, useTheme } from "../app/theme";
 import { action, Failed, Heading, link, Loading, Page } from "../app/ui";
+import { navigation } from "../app/worker";
 import { LIFT_GROUPS } from "../areas/pistes";
 import { formatDateTime, formatMonthName } from "../format";
 import { LiftSign } from "../lines/signs";
@@ -57,6 +58,29 @@ async function store(client: QueryClient, change: SettingsChange) {
   }
 }
 
+/** The settings are sent one after the other, also from two cards or visits, so that no answer overtakes a later one. */
+const SCOPE = "settings";
+
+/** The clients with a reload that waits: one is enough. */
+const reloading = new WeakSet<QueryClient>();
+
+/** A reload would lose a setting that is still on its way: it comes after the last of them. */
+async function reloadOnceSaved(client: QueryClient) {
+  if (reloading.has(client)) return;
+  reloading.add(client);
+  let theme;
+  do {
+    theme = themeSent();
+    await theme;
+    while (client.isMutating({ predicate: ({ options }) => options.scope?.id === SCOPE })) {
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+  } while (theme !== themeSent());
+  // Before it: the browser may ask and the user stay
+  reloading.delete(client);
+  navigation.reload();
+}
+
 /** Stores a change. `after` runs whenever it may have been stored. */
 function useChange(after?: (client: QueryClient) => void) {
   const client = useQueryClient();
@@ -65,8 +89,7 @@ function useChange(after?: (client: QueryClient) => void) {
   const sending = useRef(false);
   const mutation = useMutation({
     mutationFn: (change: SettingsChange) => store(client, change),
-    // One after the other, also from two cards or visits, so that no answer overtakes a later one
-    scope: { id: "settings" },
+    scope: { id: SCOPE },
     // Offline it fails at once instead of waiting for a connection
     networkMode: "always",
     onSuccess: async (answer, sent) => {
@@ -76,6 +99,8 @@ function useChange(after?: (client: QueryClient) => void) {
       const updatedAt = client.getQueryState(settingsQuery.queryKey)?.dataUpdatedAt ?? 0;
       client.setQueryData(settingsQuery.queryKey, (before) => before && { ...before, ...stored }, { updatedAt });
       after?.(client);
+      // Here, not where it was sent from: also after another save, and with the screen left. Not awaited, as it waits for this one
+      if ("language" in sent) void reloadOnceSaved(client);
     },
     onError: (error) => {
       if (error instanceof Unknown) after?.(client);
@@ -90,10 +115,10 @@ function useChange(after?: (client: QueryClient) => void) {
   useEffect(() => {
     if (unknown && dataUpdatedAt > submittedAt) reset();
   }, [unknown, dataUpdatedAt, submittedAt, reset]);
-  const send = (change: SettingsChange, onSuccess?: () => void) => {
+  const send = (change: SettingsChange, onSuccess?: () => void, onError?: () => void) => {
     if (sending.current) return;
     sending.current = true;
-    mutation.mutate(change, onSuccess && { onSuccess });
+    mutation.mutate(change, { ...(onSuccess && { onSuccess }), ...(onError && { onError }) });
   };
   return { ...mutation, unknown, send };
 }
@@ -361,6 +386,48 @@ function Mail({ name, label, value }: { name: "summary_email" | "newsletter"; la
   );
 }
 
+/** Each language by its own name, whatever the page's is. */
+const LANGUAGE_NAMES: Record<Settings["language"], string> = { en: "English", de: "Deutsch", fr: "Français" };
+
+/** After the save the page loads again (useChange), as a build has one language only. */
+function LanguageCard({ settings }: { settings: Settings }) {
+  const [draft, setDraft] = useState<Settings["language"]>();
+  const save = useChange();
+  const language = draft ?? settings.language;
+  const dirty = language !== settings.language;
+  const wrong = save.error ? (reasons(save.error).form ?? t("settings.refused")) : undefined;
+  const submit = (event: FormEvent) => {
+    event.preventDefault();
+    if (!dirty) return;
+    const sent = draft;
+    const drop = () => setDraft((now) => (now === sent ? undefined : now));
+    // Refused or no signal: the select goes back
+    save.send({ language }, drop, drop);
+  };
+  return (
+    <Card title={t("settings.language")}>
+      <form onSubmit={submit}>
+        <select
+          aria-label={t("settings.language")}
+          className={`${field} mt-3`}
+          value={language}
+          onChange={(event) => {
+            if (!save.isIdle && !save.isPending) save.reset();
+            setDraft(event.target.value as Settings["language"]);
+          }}
+        >
+          {settings.languages.map((code) => (
+            <option key={code} value={code} lang={code}>
+              {LANGUAGE_NAMES[code]}
+            </option>
+          ))}
+        </select>
+        <Save dirty={dirty} saving={save.isPending} saved={false} unknown={false} wrong={wrong} />
+      </form>
+    </Card>
+  );
+}
+
 /** Only when there are some. */
 function DeletedDays() {
   const total = useQuery(deletedCountQuery).data?.total;
@@ -471,6 +538,7 @@ function Account() {
 function Cards({ settings }: { settings: Settings }) {
   return (
     <>
+      {settings.languages.length > 1 && <LanguageCard settings={settings} />}
       <Appearance stored={settings.theme} />
       <Dates settings={settings} />
       {settings.lift_types.length > 0 && <Lifts settings={settings} />}

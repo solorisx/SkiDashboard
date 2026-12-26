@@ -35,7 +35,7 @@ from stravalib.exc import AccessUnauthorized, Fault, ObjectNotFound
 from core.cache_lock import add_if_free
 from core.models import UserProfile
 
-from . import reprocess_campaign, strava_quota
+from . import private_days, reprocess_campaign, strava_quota
 from .models import ActivitySource
 from .sources import find_strava_imports, ignored_external_ids, lock_user_imports
 from .sport_types import is_imported_type
@@ -392,8 +392,14 @@ def _list(token: str, user, state: dict) -> bool:
             # Without those listed already (the pages overlap), and without the late ones, which wait for the end of
             # the walk
             known = set(state["ids"]) | set(state["late"])
+            # Private days that are here are not imported again either
+            private_too = private_days.wanted(user.pk)
             changes["ids"] = state["ids"] + [
-                activity.id for activity in newest_first if is_imported_type(activity.type) and activity.id not in known
+                activity.id
+                for activity in newest_first
+                if is_imported_type(activity.type)
+                and activity.id not in known
+                and (private_too or not private_days.is_private(activity))
             ]
             changes["oldest"] = oldest
             # The next page ends a second after the oldest, so that one that started in the same second is not missed

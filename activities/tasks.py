@@ -34,7 +34,15 @@ from core.account_deletion import _named_resource
 from core.cache_lock import add_if_free
 from core.logging_filters import describe_database_error, without_database_message
 from core.models import UserProfile
-from . import corrected_days, history_import, reprocess_campaign, ride_edits, strava_quota, sync_status
+from . import (
+    corrected_days,
+    history_import,
+    private_days,
+    reprocess_campaign,
+    ride_edits,
+    strava_quota,
+    sync_status,
+)
 from .strava_interface import load_activities, load_activity, load_activity_streams
 from .utils.data_processing import load_analysis_libraries
 
@@ -261,6 +269,17 @@ def sync_strava_activity_task(
         ).exclude(activity__strava_id=activity_id)
         return attached.exists()
 
+    def kept_out(user, detail):
+        """Whether a day is private on Strava, not here yet, and the user has private days off."""
+        if (
+            not private_days.is_private(detail)
+            or private_days.wanted(user.id)
+            or find_strava_import(user, activity_id) is not None
+        ):
+            return False
+        logger.info(f"A private Strava activity of user {user_id} was not imported: switched off.")
+        return True
+
     def import_activity(user):
         """Returns False if the activity can't be imported for this user."""
         was_imported = update and find_strava_import(user, activity_id) is not None
@@ -277,6 +296,8 @@ def sync_strava_activity_task(
             if not is_imported_type(detail.type):
                 logger.warning(f"Strava activity {activity_id} is not a ski or snowboard activity.")
                 return
+            if kept_out(user, detail):  # only saves the tracks
+                return
             streams = load_activity_streams(user, activity_id)
         # One lock for the check and the import, so a delete in between cannot be undone
         with transaction.atomic():
@@ -288,7 +309,11 @@ def sync_strava_activity_task(
             if was_imported and find_strava_import(user, activity_id) is None:
                 logger.info(f"Strava activity {activity_id} was removed during the update of user {user_id}.")
                 return
-            silence = {"write_back": False, "notify": False} if quiet else {}
+            if kept_out(user, detail):
+                return
+            arrives = find_strava_import(user, activity_id) is None
+            silent = quiet or (arrives and private_days.arrives_quietly(detail))
+            silence = {"write_back": False, "notify": False} if silent else {}
             if restored:
                 silence["notify"] = False
             sync_strava_activity(user, activity_id, update=update, force=force, prefetched=(detail, streams), **silence)
@@ -437,6 +462,7 @@ def handle_strava_deauthorization_task(self, user_id, owner_id, _deferrals=0, _e
         with transaction.atomic():
             deleted, _ = SocialToken.objects.filter(pk=token_pk, account=account, token=checked_token).delete()
             if deleted:
+                UserProfile.objects.filter(user_id=user_id).update(strava_read_private=False)
                 SocialAccount.objects.filter(pk=account.pk, uid=str(owner_id)).delete()
         if deleted:
             logger.info(f"Removed the Strava link of user {user_id}: authorization revoked.")
@@ -567,10 +593,13 @@ def _list_and_queue_strava_activities(user_id, all, update, scheduled=False, on_
             _fail_sync(user.id, exc, run)
         raise
 
-    listed_ids = [activity.id for activity in activities if is_imported_type(activity.type)]
+    listed = [activity for activity in activities if is_imported_type(activity.type)]
+    listed_ids = [activity.id for activity in listed]
     skipped = {"not_ski": len(activities) - len(listed_ids), "deleted": 0, "already_imported": 0}
     ignored = ignored_external_ids(user, ActivitySource.Provider.STRAVA)
     imported = find_strava_imports(user, listed_ids)
+    # Left out without a word, unless they are here
+    private = set() if private_days.wanted(user.id) else {a.id for a in listed if private_days.is_private(a)}
 
     activity_ids = []
     for activity_id in listed_ids:
@@ -586,6 +615,8 @@ def _list_and_queue_strava_activities(user_id, all, update, scheduled=False, on_
                 logger.info(f"Skipping update of manually modified activity {activity_id} for user {user.id}")
                 skipped["already_imported"] += 1
                 continue
+        elif activity_id in private:
+            continue
         activity_ids.append(activity_id)
 
     if sync_status.superseded(user.id, run):

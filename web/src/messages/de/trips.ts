@@ -1,0 +1,31 @@
+import type { trips as english } from "../en/trips";
+import type { Texts } from "../types";
+
+export const trips: Texts<typeof english> = {
+  "trips.intro": "Skitage mit höchstens einem Ruhetag dazwischen.",
+  "trips.only": "Skireisen {count}",
+  "trips.all": "Mit einzelnen Tagen {count}",
+  "trips.days.one": "Tag",
+  "trips.days.other": "Tage",
+  "trips.empty": "Noch keine Skireise",
+  "trips.emptyText": "Zwei Skitage mit höchstens einem Ruhetag dazwischen werden hier von selbst zu einer Skireise.",
+  "trip.heading": "Skireise",
+  "trip.notFound": "Diese Skireise gibt es nicht.",
+  "trip.skiDays": "Skitage",
+  "trip.best": "Am meisten, am {date}",
+  "trip.metres": "{metres} m",
+  "trip.days": "Tage",
+  "trip.rename": "Skireise umbenennen",
+  "trip.name": "Name der Skireise",
+  "trip.save": "Speichern",
+  "trip.saving": "Wird gespeichert…",
+  "trip.cancel": "Abbrechen",
+  "trip.automatic": "Automatischen Namen verwenden",
+  "trip.automaticName": "«{name}»",
+  "trip.saved": "Name gespeichert",
+  "trip.empty": "Gib einen Namen ein.",
+  "trip.tooLong": "Verwende höchstens {count} Zeichen.",
+  "trip.refused": "Dieser Name geht nicht. Ändere ihn und versuch es nochmals.",
+  "trip.offline": "Der Name wurde nicht gespeichert. Prüfe deine Verbindung und versuch es nochmals.",
+  "trip.failed": "Der Name konnte nicht gespeichert werden. Versuch es nochmals.",
+};

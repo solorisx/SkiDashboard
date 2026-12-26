@@ -76,18 +76,34 @@ class PrivacyPageTests(TestCase):
 
     def test_what_the_download_leaves_out(self):
         self.assertIn(
-            "You can download your data (without original uploads and some recording details), correct it, "
-            "disconnect Strava and delete your account.",
+            "You can download your data, with your original uploads (without some recording details, uploads above "
+            "10 MB on request), correct it, disconnect Strava and delete your account.",
+            self.text(),
+        )
+
+    def test_how_long_a_prepared_download_is_kept(self):
+        self.assertIn(
+            "A prepared download is kept for 24 hours and then deleted. Until then it holds what you had when you "
+            "prepared it, even if you delete a day. Backups made in that time can contain it.",
             self.text(),
         )
 
     def test_what_happens_to_an_activity_deleted_or_made_private_on_strava(self):
         self.assertIn(
             "If you delete an imported activity on Strava or make it private there, it is deleted here too. "
+            "With private activities on, and until you connect again after switching them off, those made private stay. "
             "Days imported from your own file stay.",
             self.text(),
         )
         self.assertNotIn("stay until you delete them", self.text())
+
+    def test_private_activities_come_only_if_switched_on(self):
+        self.assertIn(
+            "Activities only you can see are requested only if you switch that on. Tracks then include the start and end "
+            "you hide on Strava, even after switching it off, until you connect again. Tracks already here keep them.",
+            self.text(),
+        )
+        self.assertNotIn("does not request access", self.text())
 
     def test_bulk_import_sentence_follows_the_setting(self):
         sentence = (
@@ -174,7 +190,7 @@ class PrivacyPageTests(TestCase):
     def test_short_and_impersonal(self):
         text = self.text()
         self.assertIsNone(re.search(r"\b(we|us|our)\b", text, re.I))
-        self.assertLessEqual(len(text.split()), 490)
+        self.assertLessEqual(len(text.split()), 575)
 
     def test_headings_signed_out_and_in(self):
         user = User.objects.create_user("skier", "skier@example.com", "pw")

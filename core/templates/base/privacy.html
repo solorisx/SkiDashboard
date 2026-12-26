@@ -21,7 +21,7 @@
     <p>This data shows your ski days, helps improve lift detection and is used to count how many people use Slopelog. It is not sold. No ads or analytics tools.</p>
 
     <h2 class="h5 mt-4">Strava</h2>
-    <p>Slopelog reads your activity list and imports only alpine skiing and snowboarding. It does not request access to activities only you can see. If you delete an imported activity on Strava or make it private there, it is deleted here too. Days imported from your own file stay. With write access on, Slopelog can add your lifts to a Strava description.</p>
+    <p>Slopelog reads your activity list and imports only alpine skiing and snowboarding. Activities only you can see are requested only if you switch that on. Tracks then include the start and end you hide on Strava, even after switching it off, until you connect again. Tracks already here keep them. If you delete an imported activity on Strava or make it private there, it is deleted here too. With private activities on, and until you connect again after switching them off, those made private stay. Days imported from your own file stay. With write access on, Slopelog can add your lifts to a Strava description.</p>
 
     <h2 class="h5 mt-4">Other services</h2>
     <p>An email service receives your address, the messages sent to you and the feedback you send.{% if error_reports %} It also sends the operator error reports: type, code location, page or job.{% endif %}</p>
@@ -37,8 +37,9 @@
     <p>Cookies keep you signed in, protect forms and carry notices. Your browser stores display choices and your account number. Your browser may keep copies of your ski days and areas for offline use. Signing out deletes them. Server logs of actions and errors can identify accounts. Railway handles every request, including IP addresses.</p>
 
     <h2 class="h5 mt-4">Your data</h2>
-    <p>You can <a href="{% url 'data_export' %}">download your data</a> (without original uploads and some recording details), correct it, <a href="{% url 'strava-connection' %}">disconnect Strava</a> and <a href="{% url 'account_delete' %}">delete your account</a>.</p>
+    <p>You can <a href="{% url 'data_export' %}">download your data</a>, with your original uploads (without some recording details, uploads above {{ upload_limit }} MB on request), correct it, <a href="{% url 'strava-connection' %}">disconnect Strava</a> and <a href="{% url 'account_delete' %}">delete your account</a>.</p>
     <ul>
+        <li>A prepared download is kept for 24 hours and then deleted. Until then it holds what you had when you prepared it, even if you delete a day. Backups made in that time can contain it.</li>
         <li>Disconnecting deletes the Strava link and tokens. Imported activities stay.</li>
         <li>Deleting an activity deletes its uploaded file. Its Strava number is kept to prevent a new import.</li>
         <li>Deleting your account deletes everything under "What is stored". Server logs, any backups, feedback you sent and the operator's sign-up notice (account number and date) stay.</li>

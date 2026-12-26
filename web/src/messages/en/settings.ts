@@ -1,4 +1,5 @@
 export const settings = {
+  "settings.language": "Language",
   "settings.appearance": "Appearance",
   "settings.light": "Light",
   "settings.dark": "Dark",
@@ -47,6 +48,11 @@ export const settings = {
   "strava.write": "Write lifts into descriptions on Strava",
   "strava.writeOff": "Strava still lists the permission until you connect again. Descriptions already written stay.",
   "strava.missingWrite": "Strava didn't allow writing. Try again and tick changing activities.",
+  "strava.private": "Also import private activities",
+  "strava.privateHint": "Those only you can see on Strava. Tracks then include the start and end you hide there.",
+  "strava.privateOff": "No new private days. Strava still lists the permission, and hidden starts and ends still come, until you connect again.",
+  "strava.privateGo": "Private days here may then go.",
+  "strava.missingPrivate": "Strava didn't allow it. Try again and tick private activities.",
   "strava.missingRead": "Slopelog can't read your days. Connect again and tick viewing activities.",
   "strava.disconnectTitle": "Disconnect Strava?",
   "strava.disconnectText": "New days no longer arrive. Your ski days stay. Descriptions already written stay on Strava.",

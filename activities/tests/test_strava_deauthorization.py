@@ -12,6 +12,7 @@ from stravalib.exc import AccessUnauthorized, Fault, ObjectNotFound
 from stravalib.model import DetailedActivity
 
 from activities.models import Activity
+from core.models import UserProfile
 from activities.tasks import (
     DEAUTH_MAX_RETRIES,
     handle_strava_deauthorization_task,
@@ -70,9 +71,15 @@ class DeauthorizationTaskTests(TestCase):
 
     def test_unauthorized_removes_link_and_token_but_keeps_activities(self):
         self.client_mock.get_athlete.side_effect = AccessUnauthorized("401")
+        other = User.objects.create_user("other", "other@example.com")
+        for user in (self.user, other):
+            UserProfile.objects.create(user=user, strava_read_private=True)
         self.run_task()
         self.assertFalse(SocialAccount.objects.filter(pk=self.account.pk).exists())
         self.assertFalse(SocialToken.objects.filter(pk=self.token.pk).exists())
+        self.assertEqual(
+            list(UserProfile.objects.filter(strava_read_private=True).values_list("user", flat=True)), [other.pk]
+        )
         self.assertNotIn(self.user, iter_strava_users())
         self.assert_activities_kept()
         self.assertTrue(User.objects.filter(pk=self.user.pk).exists())
@@ -125,8 +132,10 @@ class DeauthorizationTaskTests(TestCase):
             raise AccessUnauthorized("401")
 
         self.client_mock.get_athlete.side_effect = reconnect_then_reject
+        UserProfile.objects.create(user=self.user, strava_read_private=True)
         self.run_task()
         self.assert_link_kept()
+        self.assertTrue(UserProfile.objects.get(user=self.user).strava_read_private)
         self.assertEqual(SocialToken.objects.get(pk=self.token.pk).token, "access-2")
 
     def test_other_errors_retry_and_remove_nothing(self):

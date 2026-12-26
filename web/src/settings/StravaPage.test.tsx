@@ -78,6 +78,40 @@ test("a failed change leaves the switch as it was", async () => {
   expect(assign).not.toHaveBeenCalled();
 });
 
+const privately = () => screen.findByRole("switch", { name: t("strava.private") });
+
+test("private activities on: asks the server for those alone, then goes to Strava", async () => {
+  const assign = vi.spyOn(navigation, "assign").mockImplementation(() => undefined);
+  show(strava());
+  expect((await privately()).getAttribute("aria-checked")).toBe("false");
+  // What comes with it is said before the tap
+  expect(screen.getByText(t("strava.privateHint"))).toBeDefined();
+  fireEvent.click(await privately());
+  await vi.waitFor(() => expect(assign).toHaveBeenCalledWith(CONNECT));
+  expect(sent).toEqual([{ may_read_private: true }]);
+  expect(await checked()).toBe("false");
+});
+
+test("private activities off: at once, says what stays and leads to Strava", async () => {
+  const assign = vi.spyOn(navigation, "assign").mockImplementation(() => undefined);
+  show(strava({ may_write: true, may_read_private: true }));
+  expect(screen.queryByText(t("strava.privateOff"))).toBeNull();
+  fireEvent.click(await privately());
+  await screen.findByText(t("strava.privateOff"));
+  expect((await privately()).getAttribute("aria-checked")).toBe("false");
+  expect(sent).toEqual([{ may_read_private: false }]);
+  expect(await checked()).toBe("true");
+  expect(screen.getByRole("link", { name: t("strava.connectAgain") }).getAttribute("href")).toBe(CONNECT);
+  expect(screen.getByText(t("strava.privateGo"))).toBeDefined();
+  expect(assign).not.toHaveBeenCalled();
+});
+
+test("says that Strava did not allow private activities, until they are switched off", async () => {
+  show(strava({ missing: ["private"] }));
+  await screen.findByText(t("strava.missingPrivate"));
+  expect(screen.queryByText(t("strava.missingWrite"))).toBeNull();
+});
+
 test("says what Strava did not grant", async () => {
   show(strava({ missing: ["read", "write"] }));
   await screen.findByText(t("strava.missingRead"));

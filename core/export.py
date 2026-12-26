@@ -1,4 +1,4 @@
-"""Builds the "Download my data" ZIP.
+"""Builds the "Download my data" ZIPs.
 
 ``entries`` yields its files one after the other, so that never more than one chunk of days is in memory.
 
@@ -9,11 +9,11 @@ filtered by the owner, and the number of queries does not grow with the number o
 
 import json
 import re
+import unicodedata
 import zipfile
 from contextlib import closing
 from datetime import timezone as dt_timezone
 from tempfile import TemporaryFile
-from time import monotonic
 from xml.sax.saxutils import escape
 
 from allauth.account.models import EmailAddress
@@ -39,15 +39,18 @@ from cost.models import SeasonPass, TicketPrice
 from .models import UserProfile
 
 FORMAT = 2
-# Builds stop after this long. Gunicorn's 30 s worker timeout covers building and sending, so the size cap below
-# limits the send time: a worker killed mid-send leaves a truncated ZIP and no refund.
-EXPORT_SECONDS = 20
+# One ZIP. Gunicorn stops a web worker after 30 s, also while it sends, so this limits the time it takes to send one
 MAX_ZIP_BYTES = 10 * 1024 * 1024
 # All parts of a prepared download together
 MAX_DOWNLOAD_BYTES = 100 * 1024 * 1024
+# Uploaded files above this, as stored, aren't offered: README and page name the contact address. An uploaded file is
+# never split, so with a higher value a larger one becomes a ZIP of its own
+MAX_UPLOAD_MB = 10
+MAX_UPLOAD_BYTES = MAX_UPLOAD_MB * 1024 * 1024
+CONTACT = "contact@slopelog.com"
 CHUNK_SIZE = 100
 
-README = """Your Slopelog data
+README = f"""Your Slopelog data
 ==================
 
 slopelog.json  Your account with all email addresses, settings, Strava profile, trips, season passes, ticket prices,
@@ -55,15 +58,17 @@ slopelog.json  Your account with all email addresses, settings, Strava profile, 
 days/          One JSON file per ski day with laps and lift and piste rides, named after its id.
 tracks/        One GPX 1.1 file per day with a GPS track, named after the same id, with the recording device where
                it is known. The tracks hold positions only.
+uploads/       The original files you uploaded, compressed with gzip, named after their id in slopelog.json.
 
 Not in this download:
-- The original files you uploaded.
+- Uploaded files above {MAX_UPLOAD_MB} MB (compressed). Write to {CONTACT} for them.
 - Some recording details, such as the time and height of each point of a track.
   Days from Strava: Slopelog doesn't store the time and height of each point. Strava's own account export has them.
-  Days from a file: both are in the file you uploaded.
+  Days from a file: both are in the file you uploaded, in uploads/.
 - Your password and the keys of the Strava connection.
 
-A large download has several parts. Each file is in one of them: unpack all parts into the same folder.
+The download has several parts, and your uploaded files have parts of their own. Each file is in one of them: unpack
+all parts into the same folder.
 Times are UTC (ISO 8601). Durations are in seconds, distances and altitudes in metres. Speeds are as recorded.
 """
 
@@ -75,7 +80,7 @@ XML_INVALID = re.compile("[^\t\n\r\x20-\ud7ff\ue000-\ufffd\U00010000-\U0010ffff]
 
 
 class ExportTooLarge(Exception):
-    """The export goes beyond a limit (time or size)."""
+    """The download goes beyond a size limit."""
 
 
 def _time(value):
@@ -152,6 +157,7 @@ def _activity(activity):
             {
                 "provider": s.provider,
                 "external_id": s.external_id,
+                "canonical": s.canonical,
                 "imported_on": _time(s.imported_on),
                 "last_synced_on": _time(s.last_synced_on),
             }
@@ -226,6 +232,7 @@ def _profile(user):
         "opt_in_newsletter": profile.opt_in_newsletter,
         "opt_in_summary_email": profile.opt_in_summary_email,
         "opt_in_strava_write": profile.opt_in_strava_write,
+        "strava_read_private": profile.strava_read_private,
         "is_premium": profile.is_premium,
         "premium_plan": profile.premium_plan,
         "premium_expires_at": _time(profile.premium_expires_at),
@@ -320,6 +327,7 @@ def _general(user):
         ],
         "uploads": [
             {
+                "id": u.pk,
                 "original_name": u.original_name,
                 "size_bytes": u.size_bytes,
                 "status": u.status,
@@ -351,22 +359,13 @@ def entries(user):
             yield f"tracks/{activity.pk}.gpx", _gpx(activity)
 
 
-def build_export(user, fileobj, deadline):
-    """Write the user's ZIP to ``fileobj``. ``deadline`` is a ``time.monotonic()`` value.
-
-    Raises ExportTooLarge once the deadline has passed or the ZIP outgrows MAX_ZIP_BYTES.
-    """
-
-    def check():
-        if monotonic() > deadline or fileobj.tell() > MAX_ZIP_BYTES:
-            raise ExportTooLarge
-
-    with zipfile.ZipFile(fileobj, "w", compression=zipfile.ZIP_DEFLATED) as archive:
-        for name, text in entries(user):
-            check()
-            archive.writestr(name, text)
-    # Again after the last entry and the central directory are written
-    check()
+def upload_name(upload_id, original_name):
+    """The name of an uploaded file in the download: safe on every system, with the ending of what was uploaded."""
+    name = unicodedata.normalize("NFC", original_name)
+    stem, ending = re.fullmatch(r"(.*?)(\.gpx|\.fit)?(?:\.gz)?", name, re.IGNORECASE | re.DOTALL).groups()
+    # At most 50 characters: some systems allow 255 bytes for a name
+    stem = re.sub(r"[^\w ()+-]", "_", stem)[:50].strip()
+    return f"uploads/{upload_id}-{stem}{(ending or '.gpx').lower()}.gz"
 
 
 def _most_bytes(name, data):
