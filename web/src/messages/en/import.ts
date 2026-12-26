@@ -58,7 +58,6 @@ export const imports = {
   "strava.year": "12 months",
   "strava.days": "{count} days",
   "strava.connected": "Strava is connected",
-  "strava.connectAgain": "Connect again",
   "strava.queued": "Waiting to start",
   "strava.listing": "Checking Strava",
   "strava.importing": "Importing {done} of {total}",

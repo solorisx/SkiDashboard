@@ -12,7 +12,7 @@ from django.core.cache import cache
 from django.test import TestCase, override_settings
 from django.utils import timezone
 
-from activities.models import Activity
+from activities.models import Activity, IgnoredSource
 from activities.tasks import delete_strava_activity_task, queue_strava_check_task, remove_non_ski_activity_task
 from core.logging_filters import RedactSecretsFilter
 
@@ -290,6 +290,22 @@ class ActivityUpdateEventTests(WebhookBase):
     def test_type_change_to_ski_for_existing_activity_is_ignored(self):
         self.make_activity(self.owner, 999)
         self.post(event(aspect_type="update", updates={"type": "AlpineSki"}))
+        self.assert_no_side_effects()
+
+    def test_made_public_imports_what_is_not_here(self):
+        self.post(event(aspect_type="update", updates={"private": "false"}))
+        self.sync.apply_async.assert_called_once()
+        self.assertEqual(self.sync.apply_async.call_args.kwargs["args"], (self.owner.id, 999))
+
+    def test_made_public_is_ignored_for_one_that_is_here_or_deleted(self):
+        self.make_activity(self.owner, 999)
+        IgnoredSource.objects.create(user=self.owner, provider="strava", external_id="998")
+        self.post(event(aspect_type="update", updates={"private": "false"}))
+        self.post(event(aspect_type="update", object_id=998, updates={"private": "false"}))
+        self.assert_no_side_effects()
+
+    def test_made_private_is_ignored_for_one_that_is_not_here(self):
+        self.post(event(aspect_type="update", updates={"private": "true"}))
         self.assert_no_side_effects()
 
     def test_type_takes_precedence_over_private(self):

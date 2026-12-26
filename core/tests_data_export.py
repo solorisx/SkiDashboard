@@ -254,6 +254,7 @@ class ExportContentTests(TestCase):
                     "opt_in_newsletter",
                     "opt_in_summary_email",
                     "opt_in_strava_write",
+                    "strava_read_private",
                     "is_premium",
                     "premium_plan",
                     "premium_expires_at",

@@ -8,7 +8,8 @@ from datetime import datetime
 from typing import Literal
 
 from ninja import Schema, Status
-from pydantic import ConfigDict, StrictBool
+from pydantic import ConfigDict, StrictBool, model_validator
+from pydantic_core import PydanticCustomError
 
 from activities import strava_link
 from core.ratelimit import hit
@@ -49,7 +50,8 @@ class StravaOut(Schema):
     sync: SyncState
     history: History | None
     may_write: bool
-    missing: list[Literal["read", "write"]]
+    may_read_private: bool
+    missing: list[Literal["read", "write", "private"]]
     has_password: bool
     can_sign_in: bool
 
@@ -59,9 +61,18 @@ class Disconnected(Schema):
 
 
 class StravaIn(Schema):
+    """Only what is sent is changed, at least one; null is not a value."""
+
     model_config = ConfigDict(extra="forbid")
 
-    may_write: StrictBool
+    may_write: StrictBool = None
+    may_read_private: StrictBool = None
+
+    @model_validator(mode="after")
+    def something_sent(self):
+        if not self.model_fields_set:
+            raise PydanticCustomError("nothing_sent", "Send at least one field")
+        return self
 
 
 @router.get("/strava", response=StravaOut)
@@ -72,13 +83,20 @@ def strava(request):
 
 @router.patch("/strava", response={204: None, 409: ErrorOut})
 def change_strava(request, body: StravaIn):
-    """Switch writing to Strava off, or ask for it: the client then sends the user to Strava, whose answer decides.
+    """Switch writing to Strava or private activities off, or ask for them: the client then sends the user to Strava,
+    whose answer decides.
 
     409 ``not_connected`` if asked for without a link.
     """
-    if body.may_write and not strava_link.connected(request.user):
+    if (body.may_write or body.may_read_private) and not strava_link.connected(request.user):
         raise ApiError(409, "not_connected")
-    strava_link.set_write(request, body.may_write)
+    if body.may_write or body.may_read_private:
+        # Strava is asked for what this request names. An earlier wish can be left from a way there that was broken off
+        strava_link.end_write_wish(request)
+    if body.may_write is not None:
+        strava_link.set_write(request, body.may_write)
+    if body.may_read_private is not None:
+        strava_link.set_private(request, body.may_read_private)
     return Status(204, None)
 
 

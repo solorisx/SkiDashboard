@@ -266,11 +266,15 @@ def _handle_deauthorization(user, event):
 
 
 def _handle_activity_update(user, event):
-    """Act on activity type changes; other updates (title, privacy) have nothing to refresh and are ignored."""
-    new_type = event.get("updates", {}).get("type")
-    if not isinstance(new_type, str):
+    """Act on activity type changes, and on an activity made public that is not here: it can have been left out as
+    private. Other updates (title, made private) have nothing to refresh and are ignored.
+    """
+    updates = event.get("updates", {})
+    new_type = updates.get("type")
+    has_type = isinstance(new_type, str)
+    if not has_type and updates.get("private") != "false":
         return HttpResponse("OK")
-    if not is_imported_type(new_type):
+    if has_type and not is_imported_type(new_type):
         response = _enqueue_check(event, remove_non_ski_activity_task, user)
     elif find_strava_import(user, event["object_id"]) is None and not is_ignored(
         user, ActivitySource.Provider.STRAVA, event["object_id"]
@@ -278,7 +282,7 @@ def _handle_activity_update(user, event):
         response = _enqueue_once(event, sync_strava_activity_task, user)
     else:
         return HttpResponse("OK")
-    logger.info(f"Handled type change event for user {user.id}")
+    logger.info(f"Handled update event for user {user.id}")
     return response
 
 
