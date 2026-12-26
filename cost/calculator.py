@@ -8,7 +8,7 @@ import math
 import re
 from collections import Counter
 from datetime import date
-from decimal import Decimal
+from decimal import ROUND_HALF_EVEN, Decimal
 from zoneinfo import ZoneInfo
 
 from django.db.models import Prefetch
@@ -20,7 +20,7 @@ from activities.utils.seasons import get_season_dates_containing
 from core.templatetags.sl_format import num, sl_date
 from cost import advisor
 from cost.models import ComparisonRate, PassOffer
-from cost.verdict import highest_price, main_currency, next_season_price, ticket_prices
+from cost.verdict import CENT, highest_price, main_currency, next_season_price, ticket_prices
 from osm.models import SkiAreaNetworkMember
 
 AREAS, AREA_DAYS, ALL_DAYS = 8, 100, 150
@@ -139,9 +139,7 @@ class Listed:
                 self.areas[offer.skiarea_id] = offer.skiarea.name
                 continue
             for member in offer.skiarea_network.members.all():
-                if (member.valid_from is None or member.valid_from <= offer.valid_until) and (
-                    member.valid_to is None or member.valid_to >= offer.valid_from
-                ):
+                if _during(member, offer):
                     self.areas[member.member_id] = member.member.name
         self.areas = {pk: name for pk, name in sorted(self.areas.items(), key=lambda item: (item[1] or "", item[0]))}
         self.areas = {pk: name for pk, name in self.areas.items() if name}
@@ -230,20 +228,23 @@ def compare(listed, wanted, on):
     tickets, used, missing, codes = [], [], [], {currency}
     for area_id in sorted(wanted, key=lambda area_id: (listed.areas[area_id], area_id)):
         dates = [day for day, area_ids in days.items() if area_id in area_ids]
-        rows = [row for row in (price_of(area_id, day) for day in dates) if row]
-        rows = [row for row in rows if str(row.price.currency) in convertible]
+        found = [(day, price_of(area_id, day)) for day in dates]
+        found = [(day, row) for day, row in found if row and str(row.price.currency) in convertible]
+        rows = [row for _day, row in found]
         ticket = {"name": listed.areas[area_id], "days": _days(wanted[area_id]), "price": None, "season": None}
         if len(rows) < len(dates):
             missing.append(listed.areas[area_id])
         if rows:
             code = str(rows[0].price.currency)
-            rows = [row for row in rows if str(row.price.currency) == code]
+            found = [(day, row) for day, row in found if str(row.price.currency) == code]
+            rows = [row for _day, row in found]
             used += rows
             codes.add(code)
             low = min(row.price.amount for row in rows)
             high = max((highest_price(row) or row.price).amount for row in rows)
             ticket["price"] = money(code, low, high)
-            if any(known(area_id, day) is None or known(area_id, day) not in rows for day in dates):
+            # Only for a price taken from a year before, not for one of this season that leaves days out
+            if any(row != known(area_id, day) for day, row in found):
                 ticket["season"] = season_label(listed.year - 1)
         tickets.append(ticket)
     codes |= {prices[offer.pk][2] for offer in listed.offers if offer.pk not in result.left_out}
@@ -274,14 +275,14 @@ def compare(listed, wanted, on):
                 for pk in row.passes
             ),
             Decimal(0),
-        )
+        ).quantize(CENT, ROUND_HALF_EVEN)
         covered = len(days) - row.ticket_days
         low, high = no_pass.low - (row.low - price), no_pass.high - (row.high - price)
         unpriced = bool(set(no_pass.unpriced) - set(row.unpriced))
         after = None
         if covered and low > 0 and not unpriced:
             early, late = math.ceil(price * covered / high), math.ceil(price * covered / low)
-            after = _days(early) if early == late else _("%(early)s to %(late)s days") % {"early": early, "late": late}
+            after = _pays_off(early, late, _most_days([in_result[pk] for pk in row.passes], days))
         return price, covered, low, high, unpriced, after
 
     found = {row.passes: figures(row) for row in shown if row.passes}
@@ -306,7 +307,7 @@ def compare(listed, wanted, on):
                 if unpriced
                 else _("Saves day tickets for %(amount)s") % {"amount": saved}
             )
-            item["after"] = _("Pays off after %(days)s") % {"days": after} if after else None
+            item["after"] = after
             item["prices"] = [
                 (listed.names[pk] if len(row.passes) > 1 else None, _price_text(offers[pk], on, prices[pk][2]))
                 for pk in row.passes
@@ -360,6 +361,43 @@ def compare(listed, wanted, on):
         ],
         "as_of": listed.as_of(used),
     }
+
+
+def _pays_off(early, late, most):
+    """From how many days on the passes pay off, at the highest and the lowest ticket; ``most`` is their limit."""
+    if most is not None and early > most:
+        return _("Doesn't pay off within the limit of days")
+    after = _days(early) if early == late else _("%(early)s to %(late)s days") % {"early": early, "late": late}
+    if most is not None and late > most:
+        return _("Pays off after %(days)s, or not within the limit of days") % {"days": _days(early)}
+    return _("Pays off after %(days)s") % {"days": after}
+
+
+def _most_days(passes, days):
+    """The most days the passes could ever cover at the areas of ``days``; None if one of them has no limit there."""
+    most = 0
+    for area_id in set().union(*days.values()):
+        for season_pass in passes:
+            if season_pass.skiarea_id is not None:
+                if season_pass.skiarea_id == area_id:
+                    return None
+                continue
+            limits = [
+                member.max_days
+                for member in season_pass.skiarea_network.members.all()
+                if member.member_id == area_id and _during(member, season_pass)
+            ]
+            if any(not 0 < limit < 365 for limit in limits):
+                return None
+            most += max(limits, default=0)
+    return most
+
+
+def _during(member, offer):
+    """Whether the membership overlaps the time the pass or offer is valid."""
+    return (member.valid_from is None or member.valid_from <= offer.valid_until) and (
+        member.valid_to is None or member.valid_to >= offer.valid_from
+    )
 
 
 def _days(number):

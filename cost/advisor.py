@@ -130,7 +130,9 @@ def compare(offers, prices, days, ticket_of, rates, currency):
 
     singles = {offer.pk: _row([covers[offer.pk]], *fixed) for offer in usable}
     rows = [_row([], *fixed), *singles.values()]
-    for first, second in combinations(usable, 2):
+    # A pass that covers none of the days only adds its price to a pair, so such a pair is never worth a row
+    covering = [offer for offer in usable if covers[offer.pk].limits]
+    for first, second in combinations(covering, 2):
         if (first.skiarea_id, first.skiarea_network_id) == (second.skiarea_id, second.skiarea_network_id):
             continue
         ordered = sorted((first, second), key=_precedence)

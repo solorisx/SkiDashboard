@@ -23,7 +23,7 @@ from . import calculator
 
 logger = logging.getLogger(__name__)
 
-CALCULATOR_RATE = {"calculator": "30/m/ip"}
+CALCULATOR_RATE = {"calculator": "10/m/ip"}
 
 
 @require_http_methods(["GET", "HEAD"])

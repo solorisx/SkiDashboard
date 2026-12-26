@@ -3,6 +3,7 @@
 import re
 from datetime import date, datetime, timezone as dt_timezone
 from decimal import Decimal
+from itertools import combinations
 from unittest import mock
 
 from django.contrib.auth.models import User
@@ -13,6 +14,7 @@ from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 
 from cost import advisor, calculator
+from cost.calculator import Listed
 from cost.models import ComparisonRate, PassOffer, TicketPrice
 from cost.verdict import next_season_price, ticket_prices
 from osm.models import SkiArea, SkiAreaNetwork, SkiAreaNetworkMember
@@ -298,6 +300,90 @@ class AmountTests(CalculatorTestCase):
         row = self.rows(self.result((self.marmot, 5)))["Chamois Bowl"]
         self.assertIsNone(row["after"])
 
+    def test_no_day_to_pay_off_beyond_the_limit_of_days(self):
+        PassOffer.objects.all().delete()
+        few = make_network("Few Days Card", self.marmot, max_days=3)
+        make_offer(few, 500)
+        # 500 against 210 for the three days it can ever cover
+        row = self.rows(self.result((self.marmot, 10)))["Few Days Card"]
+        self.assertEqual(row["after"], "Doesn't pay off within the limit of days")
+        PassOffer.objects.update(price=200)
+        row = self.rows(self.result((self.marmot, 10)))["Few Days Card"]
+        self.assertEqual(row["after"], "Pays off after 3 days")
+        # A range: within the limit at the highest ticket only
+        TicketPrice.objects.filter(skiarea=self.marmot).update(price=50, price_high=100)
+        row = self.rows(self.result((self.marmot, 10)))["Few Days Card"]
+        self.assertEqual(row["after"], "Pays off after 2 days, or not within the limit of days")
+
+    def test_a_limit_at_one_area_only_leaves_the_day_to_pay_off(self):
+        PassOffer.objects.all().delete()
+        card = make_network("Half Card", self.marmot, max_days=3)
+        SkiAreaNetworkMember.objects.create(ski_area_network=card, member=self.larch)
+        make_offer(card, 900)
+        row = self.rows(self.result((self.marmot, 3), (self.larch, 2)))["Half Card"]
+        self.assertRegex(row["after"], r"^Pays off after \d+ days$")
+
+    def test_a_ticket_of_this_season_for_some_days_is_not_said_to_be_older(self):
+        TicketPrice.objects.filter(skiarea=self.marmot).delete()
+        make_ticket(self.marmot, 70, valid_from=date(2028, 1, 25), valid_until=date(2028, 2, 5))
+        result = self.result((self.marmot, 40))
+        self.assertEqual(result["head"]["title"], "A day-ticket price is missing")
+        self.assertEqual(result["tickets"][0]["price"], "CHF\xa070")
+        self.assertIsNone(result["tickets"][0]["season"])
+
+    def test_a_converted_price_is_rounded_as_the_totals_are(self):
+        PassOffer.objects.all().delete()
+        make_offer(self.marmot, 900)
+        TicketPrice.objects.filter(skiarea=self.marmot).update(price_currency="EUR")
+        ComparisonRate.objects.create(currency="EUR", valid_from=date(2027, 1, 1), chf=Decimal("0.9"))
+        row = self.rows(self.result((self.marmot, 10)))["Marmot Alp"]
+        self.assertEqual(row["cost"], "EUR\xa01\u202f000")
+        self.assertEqual(row["saves"], "Saves day tickets for EUR\xa0700")
+
+    def test_passes_that_cover_none_of_the_days_are_not_paired_and_nothing_changes(self):
+        PassOffer.objects.all().delete()
+        other, third = make_area(3, "Chamois Bowl"), make_area(4, "Ibex Point")
+        offers = [
+            make_offer(self.marmot, 500),
+            make_offer(self.larch, 250),
+            make_offer(make_network("Few Days Card", self.marmot, self.larch, max_days=4), 300),
+            make_offer(self.two, 850),
+            make_offer(other, 0),
+            make_offer(other, 40, valid_from=date(2027, 12, 1)),
+            make_offer(make_network("Far Card", other, third), 90),
+            make_offer(third, 100),
+        ]
+        passes = [advisor.offer_pass(offer) for offer in Listed().offers]
+        prices = {offer.pk: advisor.offer_price(offer) for offer in offers}
+        days = advisor.plan({}, {self.marmot.pk: 8, self.larch.pk: 5}, date(2027, 7, 1), date(2028, 6, 30))
+
+        # Without a price for every other Larch day, so that the rule about missing prices is exercised as well
+        def ticket_of(area_id, day):
+            if area_id == self.larch.pk and day.day % 2:
+                return None
+            return Decimal(60), Decimal(80), "CHF"
+
+        def total(chosen):
+            return advisor.total(chosen, prices, days, ticket_of, {}, "CHF")
+
+        # The result worked out without leaving any pass out before pairing
+        singles = {season_pass.pk: total([season_pass]) for season_pass in passes}
+        expected = [total([]), *singles.values()]
+        for first, second in combinations(sorted(passes, key=lambda item: item.pk), 2):
+            if (first.skiarea_id, first.skiarea_network_id) == (second.skiarea_id, second.skiarea_network_id):
+                continue
+            pair = total([first, second])
+            halves = (singles[first.pk], singles[second.pk])
+            beaten = any(half.low <= pair.low and half.high <= pair.high for half in halves)
+            if not beaten or all(len(pair.unpriced) < len(half.unpriced) for half in halves):
+                expected.append(pair)
+
+        with mock.patch("cost.advisor._row", wraps=advisor._row) as row:
+            result = advisor.compare(passes, prices, days, ticket_of, {}, "CHF")
+        self.assertCountEqual(result.rows, expected)
+        # Day tickets, the 8 single passes and the pairs of the 4 that cover a day
+        self.assertEqual(row.call_count, 1 + 8 + 6)
+
     def test_too_close_to_call(self):
         PassOffer.objects.filter(pk=self.two_offer.pk).update(price=600)
         self.assertEqual(self.result((self.marmot, 12))["head"]["title"], "Too close to call")
@@ -359,9 +445,9 @@ class LimitTests(CalculatorTestCase):
     def query(self):
         return f"{reverse('season_pass_calculator')}?in={self.marmot.pk}:5"
 
-    def test_30_a_minute_for_an_address(self):
+    def test_10_a_minute_for_an_address(self):
         first = {"HTTP_X_FORWARDED_FOR": "198.51.100.1"}
-        for _ in range(30):
+        for _ in range(10):
             self.assertEqual(self.client.get(self.query(), **first).status_code, 200)
         self.assertEqual(self.client.get(self.query(), **first).status_code, 429)
         # A made-up first entry doesn't help: the proxy's entry counts
@@ -374,7 +460,7 @@ class LimitTests(CalculatorTestCase):
 
     def test_refused_inputs_count_too(self):
         url = f"{reverse('season_pass_calculator')}?in=x"
-        for _ in range(30):
+        for _ in range(10):
             self.assertEqual(self.client.get(url).status_code, 400)
         self.assertEqual(self.client.get(url).status_code, 429)
 
