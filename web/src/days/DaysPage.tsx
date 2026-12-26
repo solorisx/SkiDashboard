@@ -254,7 +254,8 @@ export function DaysPage() {
           <Heading title={t("days.title")} className="text-2xl font-bold">
             {t("days.title")}
           </Heading>
-          <Link to="/import" className={secondary}>
+          {/* Narrower on a phone, so that it stays beside the title with the wider fonts of some machines */}
+          <Link to="/import" className={`${secondary} max-sm:px-3`}>
             {t("days.add")}
           </Link>
         </div>
