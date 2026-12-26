@@ -79,6 +79,53 @@ test("201 lifts are a bar", () => {
   expect(screen.getByText("3 of 201 lifts ridden, 1 new on this day")).toBeDefined();
 });
 
+const kindsOf = (container: HTMLElement) =>
+  [...container.querySelectorAll("[data-box]")].map((box) => box.getAttribute("data-box"));
+const each = (...parts: [number, string][]) => parts.flatMap(([count, kind]) => Array<string>(count).fill(kind));
+
+test("the lifts of the day: ridden on it, new on it, only ridden before, never", () => {
+  const container = show({ ridden: 11, total: 17, new: 2, today: 7 });
+  expect(kindsOf(container)).toEqual(each([5, "ridden"], [2, "new"], [4, "before"], [6, "left"]));
+  const before = [...container.querySelectorAll("[data-box=before]")];
+  expect(before.every((box) => box.classList.contains("bg-ridden-before") && !box.classList.contains("bg-ridden"))).toBe(true);
+  expect(screen.getByText("11 of 17 lifts ridden")).toBeDefined();
+  const day = screen.getByText("7 on this day, 2 of them new");
+  expect(day.classList.contains("text-ridden")).toBe(true);
+  expect(day.classList.contains("font-bold")).toBe(true);
+  expect(day.closest("[aria-hidden]")).toBeNull();
+});
+
+test("the lifts of the day without a new one", () => {
+  const container = show({ ridden: 11, total: 17, new: 0, today: 7 });
+  expect(kindsOf(container)).toEqual(each([7, "ridden"], [4, "before"], [6, "left"]));
+  expect(screen.getByText("11 of 17 lifts ridden")).toBeDefined();
+  expect(screen.getByText("7 on this day")).toBeDefined();
+});
+
+test("no lift of the area on the day: nothing is said about the day", () => {
+  const container = show({ ridden: 2, total: 3, new: 0, today: 0 });
+  expect(kindsOf(container)).toEqual(each([2, "before"], [1, "left"]));
+  expect(container.textContent).not.toContain("on this day");
+});
+
+test.each([undefined, null])("a day stored without its own lifts (%s) says and shows what it did", (today) => {
+  const container = show({ ridden: 9, total: 15, new: 2, ...(today === null && { today }) });
+  expect(kindsOf(container)).toEqual(each([7, "ridden"], [2, "new"], [6, "left"]));
+  expect(screen.getByText("9 of 15 lifts ridden, 2 new on this day")).toBeDefined();
+});
+
+test.each([
+  [51, 102, ["12.5%", "12.5%", "25%"], ["bg-ridden", "bg-new", "bg-ridden-before"]],
+  [0, 102, ["25%", "25%"], ["bg-ridden", "bg-ridden-before"]],
+])("more than 200 lifts with %i new: a bar in the same order", (fresh, today, widths, fills) => {
+  // In lifts of 408: 102 on the day, 204 ridden
+  const container = show({ ridden: 204, total: 408, new: fresh, today });
+  const parts = [...container.querySelectorAll<HTMLElement>("[aria-hidden=true] > span")];
+  expect(parts.map((part) => part.style.width)).toEqual(widths);
+  expect(parts.map((part) => part.className.match(/bg-[a-z-]+/)![0])).toEqual(fills);
+  expect(parts.some((part) => part.classList.contains("min-w-1.5"))).toBe(fresh > 0);
+});
+
 test("without the area's lifts there is only the link", () => {
   const container = show(null);
   expect(container.textContent).toBe(t("day.whatsLeft", { area: "Fictive Peak" }));
