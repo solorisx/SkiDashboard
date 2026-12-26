@@ -10,6 +10,9 @@ const LOCALES: Record<Language, string> = { en: "en-US", de: "de-CH", fr: "fr-CH
 /** German counts its days: "24. Dez." */
 const DOTS: Record<Language, string> = { en: "", de: ".", fr: "" };
 
+/** For what happens now, such as the last sync; the times of a ski day are in the zone of the day. */
+export const deviceZone = () => new Intl.DateTimeFormat().resolvedOptions().timeZone;
+
 function parts(value: string | number | Date, timeZone: string, language: Language = "en", month: "short" | "long" = "short") {
   const format = new Intl.DateTimeFormat(LOCALES[language], {
     timeZone,

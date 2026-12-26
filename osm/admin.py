@@ -2,7 +2,7 @@ from collections import defaultdict
 from datetime import date
 
 from django import forms
-from django.contrib import admin
+from django.contrib import admin, messages
 from django.core.exceptions import ValidationError
 from django.db import transaction
 from django.db.models import F
@@ -10,7 +10,7 @@ from django.forms.models import BaseInlineFormSet
 from django.utils import timezone
 from django_countries import countries
 
-from . import places, topology
+from . import network_files, places, topology
 from .models import (
     OVERLAPPING_PERIODS,
     Aerialway,
@@ -130,6 +130,11 @@ class PeriodFormSet(BaseInlineFormSet):
             periods[data["member"]].append((first, last))
 
 
+def _kept(network):
+    """The file the network is kept in, or None. Then only its price is changed here."""
+    return network_files.file_for(network.name) if network and network.pk else None
+
+
 class SkiAreaNetworkMemberInline(admin.TabularInline):
     """The areas of a pass. Only changes are entered: an area that stays needs no new row."""
 
@@ -143,15 +148,73 @@ class SkiAreaNetworkMemberInline(admin.TabularInline):
     def get_queryset(self, request):
         return super().get_queryset(request).select_related("member", "ski_area_network")
 
+    # ``obj`` is the network
+    def has_add_permission(self, request, obj=None):
+        return not _kept(obj) and super().has_add_permission(request, obj)
+
+    def has_change_permission(self, request, obj=None):
+        return not _kept(obj) and super().has_change_permission(request, obj)
+
+    def has_delete_permission(self, request, obj=None):
+        return not _kept(obj) and super().has_delete_permission(request, obj)
+
+
+class NetworkAdminForm(forms.ModelForm):
+    def clean_name(self):
+        name = self.cleaned_data["name"]
+        if refused := network_files.refusal(name):
+            raise ValidationError(refused)
+        return name
+
 
 @admin.register(SkiAreaNetwork)
 class SkiAreaNetworkAdmin(admin.ModelAdmin):
     search_fields = ["name"]
+    form = NetworkAdminForm
     inlines = [SkiAreaNetworkMemberInline]
+
+    def get_readonly_fields(self, request, obj=None):
+        return ["name"] if _kept(obj) else []
+
+    def get_fieldsets(self, request, obj=None):
+        fieldsets = super().get_fieldsets(request, obj)
+        if file := _kept(obj):
+            fieldsets[0][1]["description"] = f"Name and areas are kept in {file}: change them there."
+        return fieldsets
+
+    def has_delete_permission(self, request, obj=None):
+        return not _kept(obj) and super().has_delete_permission(request, obj)
+
+    def delete_queryset(self, request, queryset):
+        kept = [network.pk for network in queryset if _kept(network)]
+        if kept:
+            self.message_user(request, "Networks that are kept in a file were not deleted.", messages.ERROR)
+        super().delete_queryset(request, queryset.exclude(pk__in=kept))
+
+
+class SkiAreaNetworkMemberForm(forms.ModelForm):
+    def clean_ski_area_network(self):
+        network = self.cleaned_data["ski_area_network"]
+        if refused := network_files.refusal(network.name):
+            raise ValidationError(refused)
+        return network
 
 
 @admin.register(SkiAreaNetworkMember)
 class SkiAreaNetworkMemberAdmin(admin.ModelAdmin):
+    form = SkiAreaNetworkMemberForm
     autocomplete_fields = ["ski_area_network", "member"]
     list_select_related = ["ski_area_network", "member"]
     search_fields = ["ski_area_network__name", "member__name"]
+
+    def has_change_permission(self, request, obj=None):
+        return not (obj and _kept(obj.ski_area_network)) and super().has_change_permission(request, obj)
+
+    def has_delete_permission(self, request, obj=None):
+        return not (obj and _kept(obj.ski_area_network)) and super().has_delete_permission(request, obj)
+
+    def delete_queryset(self, request, queryset):
+        kept = [row.pk for row in queryset.select_related("ski_area_network") if _kept(row.ski_area_network)]
+        if kept:
+            self.message_user(request, "Areas of networks that are kept in a file were not deleted.", messages.ERROR)
+        super().delete_queryset(request, queryset.exclude(pk__in=kept))
