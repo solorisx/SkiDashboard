@@ -1370,7 +1370,7 @@ test("a day is saved as a picture", async ({ page }) => {
   await page.locator('main li a[href^="/app/days/"]').first().click();
   const download = page.waitForEvent("download");
   await page.getByRole("link", { name: "Save as picture" }).click();
-  expect((await download).suggestedFilename()).toMatch(/_share\.png$/);
+  expect((await download).suggestedFilename()).toMatch(/^slopelog_\d{4}-\d\d-\d\d\.png$/);
 });
 
 for (const width of [320, 360]) {
