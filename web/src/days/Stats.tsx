@@ -26,7 +26,7 @@ export function Stats({ day }: { day: Day }) {
       <dl className="flex-1 space-y-1.5 text-sm @max-[14rem]:basis-full">
         {rest.map(([value, label]) => (
           <div key={label} className="flex items-baseline justify-between gap-3">
-            <dt className="text-text-muted">{label}</dt>
+            <dt className="wrap-normal text-text-muted">{label}</dt>
             <dd className="font-bold whitespace-nowrap tabular-nums">{value}</dd>
           </div>
         ))}

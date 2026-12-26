@@ -73,7 +73,7 @@ export const app: Texts<typeof english> = {
   "most.title": "Meistgefahren",
   "most.intro": "Deine Bahnen und Pisten aus allen Skigebieten.",
   "badges.title": "Abzeichen",
-  "most.entry": "Meistgefahrene Bahnen und Pisten",
+  "most.entry": "Meistgefahren: Bahnen und Pisten",
   "most.entryShort": "Meistgefahren",
   "most.lifts": "Bahnen",
   "most.pistes": "Pisten",

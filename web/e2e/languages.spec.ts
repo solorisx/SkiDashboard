@@ -1,0 +1,334 @@
+// Every screen of the client in German and French, on a small phone, and the change of language itself. The other files
+// run in English. No sentence is compared here: src/messages/messages.test.ts checks the texts.
+//
+// Screens without a test of their own:
+// - e-mail address, password, data download, account deletion, sign-in: pages of the server, not of the client
+// - the offline page, "Loading…" and the error states: one line of text in a layout that the screens here have
+import type { APIRequestContext, Page, PlaywrightWorkerArgs } from "@playwright/test";
+
+import { STATE } from "../scripts/e2e-fixture";
+import { imports, importRow, strava } from "../src/import/fixtures";
+import { app as de } from "../src/messages/de/app";
+import { app as en } from "../src/messages/en/app";
+import { comparison, nextComparison } from "../src/passes/fixtures";
+import { expect, test } from "./helpers";
+
+test.skip(({ isMobile }) => !isMobile, "a phone's screens only");
+
+/** The account's language, as the settings page saves it: the server picks the build of the next page by it. */
+async function setLanguage(api: APIRequestContext, baseURL: string, language: string) {
+  const { cookies } = await api.storageState();
+  const headers = { "X-CSRFToken": cookies.find((cookie) => cookie.name === "csrftoken")!.value, Referer: `${baseURL}/` };
+  // Playwright's error would print the request headers, the session cookie among them
+  const response = await api.patch("/api/v1/settings", { data: { language }, headers }).catch(() => {
+    throw new Error("could not save the language");
+  });
+  expect(response.status()).toBe(200);
+}
+
+const read = async (page: Page, path: string) => (await page.request.get(`/api/v1/${path}`)).json();
+
+/** The ids of the seeded account differ between databases. */
+async function seeded(page: Page) {
+  const days: { id: number; date: string }[] = (await read(page, "days?limit=50")).items;
+  const areas: { id: number; name: string }[] = await read(page, "areas");
+  const area = areas.find(({ name }) => name === "Fictive Peak")!.id;
+  const map = await read(page, `areas/${area}/map`);
+  const passes: { id: number }[] = await read(page, "passes");
+  const trips: { id: number }[] = await read(page, "trips");
+  const day = (date: string) => days.find((found) => found.date === date)!.id;
+  return {
+    area,
+    day: day("2026-01-10"),
+    fix: day("2026-03-07"),
+    lift: map.lifts.features.find(({ properties }: { properties: { name: string } }) => properties.name === "Alpha Gondola").id,
+    piste: map.pistes.features.find(({ properties }: { properties: { name: string } }) => properties.name === "Bravo Red").properties.piste,
+    pass: passes[0]!.id,
+    trip: trips[0]!.id,
+  };
+}
+
+type Ids = Awaited<ReturnType<typeof seeded>>;
+// `shows`: there only once the screen has its answers
+// `mock`: answers that the seeded account doesn't have
+// `open`: what to tap first
+// `words`: short labels whose words must stay whole, at both widths
+type Screen = { name: string; path: (ids: Ids) => string; shows: string; mock?: Record<string, unknown>; open?: (page: Page) => Promise<void>; words?: string };
+
+const answered = "main :is(section, ul, ol, table, form, [role=status]) >> visible=true";
+
+const SCREENS: Screen[] = [
+  { name: "days", path: () => "/app/", shows: 'main a[href^="/app/days/"]' },
+  { name: "day", path: (ids) => `/app/days/${ids.day}`, shows: "main [data-ready]", words: "main section dl dt" },
+  { name: "fix", path: (ids) => `/app/days/${ids.fix}/fix`, shows: "[data-run]" },
+  {
+    name: "add-lap",
+    path: (ids) => `/app/days/${ids.fix}/fix`,
+    shows: "main form",
+    open: async (page) => page.locator("#fix-add-lap").click(),
+  },
+  { name: "season", path: () => "/app/season", shows: answered },
+  { name: "season-all", path: () => "/app/season?season=all", shows: "main table" },
+  { name: "areas", path: () => "/app/areas", shows: "main [data-totals]" },
+  { name: "area", path: (ids) => `/app/areas/${ids.area}`, shows: "main [data-ready]" },
+  { name: "area-days", path: (ids) => `/app/areas/${ids.area}/days`, shows: 'main a[href^="/app/days/"]' },
+  { name: "lift", path: (ids) => `/app/areas/${ids.area}/lifts/${ids.lift}`, shows: "main [data-figures]" },
+  { name: "piste", path: (ids) => `/app/areas/${ids.area}/pistes/${ids.piste}`, shows: "main [data-figures]" },
+  { name: "badges", path: () => "/app/areas/badges", shows: "main li" },
+  { name: "most-ridden", path: () => "/app/areas/most-ridden", shows: "main li" },
+  { name: "next", path: () => "/app/next", shows: "[data-lines] li" },
+  { name: "passes", path: () => "/app/passes", shows: "main [data-card]" },
+  { name: "pass", path: (ids) => `/app/passes/${ids.pass}`, shows: answered },
+  { name: "pass-new", path: () => "/app/passes/new", shows: "main form" },
+  { name: "pass-edit", path: (ids) => `/app/passes/${ids.pass}/edit`, shows: "main form" },
+  { name: "without", path: () => "/app/passes/without", shows: answered },
+  { name: "compare", path: () => "/app/passes/compare", shows: answered, mock: { "pass-comparison*": comparison() } },
+  { name: "next-season", path: () => "/app/passes/next", shows: answered, mock: { "pass-comparison/next*": nextComparison() } },
+  {
+    name: "import",
+    path: () => "/app/import",
+    shows: "main li",
+    mock: {
+      imports: imports([
+        importRow({ id: 1, name: "slow.fit" }),
+        importRow({ id: 2, name: "walk.gpx", state: "failed", reason: "no_track" }),
+        importRow({ id: 3, name: "whole-week.gpx", state: "failed", reason: "too_large" }),
+      ]),
+    },
+  },
+  { name: "more", path: () => "/app/more", shows: 'main a[href="/app/settings"]' },
+  { name: "trips", path: () => "/app/trips", shows: 'main a[href^="/app/trips/"]' },
+  { name: "trip", path: (ids) => `/app/trips/${ids.trip}`, shows: 'main a[href^="/app/days/"]' },
+  { name: "settings", path: () => "/app/settings", shows: "main form" },
+  {
+    name: "deleted-days",
+    path: () => "/app/settings/deleted-days",
+    shows: "main li",
+    mock: {
+      "deleted-days": {
+        connected: true,
+        total: 14,
+        items: [{ id: 1, strava_url: "https://www.strava.com/activities/1", deleted_on: "2026-01-14T12:00:00Z" }],
+      },
+    },
+  },
+  {
+    name: "strava",
+    path: () => "/app/settings/strava",
+    shows: "main button",
+    mock: { strava: strava({ may_write: true, may_read_private: true, missing: ["read", "write"], has_password: false }) },
+  },
+  { name: "feedback", path: () => "/app/feedback", shows: "main form" },
+  { name: "not-found", path: () => "/app/nope", shows: "main h1" },
+];
+
+/** What is wrong with the words of the bar: each on one line, inside its own place, clear of the next. */
+const barFaults = (page: Page) =>
+  page.evaluate(() => {
+    const faults: string[] = [];
+    let end = -Infinity;
+    const links = [...document.querySelectorAll("nav li a")].filter((link) => link.getClientRects().length);
+    if (!links.length) return ["no bar"];
+    for (const link of links) {
+      const word = [...link.childNodes].find((node) => node.nodeType === Node.TEXT_NODE)!;
+      const range = document.createRange();
+      range.selectNodeContents(word);
+      const lines = [...range.getClientRects()];
+      const { left, right } = range.getBoundingClientRect();
+      const place = link.getBoundingClientRect();
+      // The places share the width evenly: a word that doesn't fit its own widens it
+      const fair = window.innerWidth / links.length;
+      const say = (fault: string) => faults.push(`${word.textContent}: ${fault}`);
+      if (lines.length !== 1) say("on several lines");
+      if (left < Math.max(0, place.left) - 0.5 || right > Math.min(window.innerWidth, place.right) + 0.5) say("cut");
+      if (place.width > fair + 1) say("wider than its place");
+      if (left < end + 2) say("touches the word before");
+      end = right;
+    }
+    return faults;
+  });
+
+/** Controls and texts of the page that stick out of the window or of a box that cuts them off. */
+const cut = (page: Page) =>
+  page.evaluate(() => {
+    const found: string[] = [];
+    const check = (element: HTMLElement, boxes: DOMRect[], text: string) => {
+      // For screen readers only, or drawn by the map
+      if (element.closest(".sr-only, .maplibregl-map")) return;
+      let [left, right] = [0, document.documentElement.clientWidth];
+      for (let around: HTMLElement | null = element; around && around !== document.body; around = around.parentElement) {
+        // As `sr-only` leaves it, also under another name of the class
+        if (around.offsetWidth === 1 && around.offsetHeight === 1) return;
+        const { overflowX, textOverflow } = getComputedStyle(around);
+        // What scrolls or ends in "…" is meant to
+        if (overflowX === "auto" || overflowX === "scroll" || textOverflow === "ellipsis") return;
+        if (overflowX !== "visible" && around !== element) {
+          const inside = around.getBoundingClientRect();
+          [left, right] = [Math.max(left, inside.left), Math.min(right, inside.right)];
+        }
+      }
+      // A space at the end of a line hangs over it
+      if (boxes.some((box) => box.width > 1 && (box.left < left - 1 || box.right > right + 1))) found.push(text.slice(0, 60));
+    };
+    const main = document.querySelector("main")!;
+    const walker = document.createTreeWalker(main, NodeFilter.SHOW_TEXT);
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+      for (const word of node.textContent!.matchAll(/\S+/g)) {
+        const range = document.createRange();
+        range.setStart(node, word.index);
+        range.setEnd(node, word.index + word[0].length);
+        check(node.parentElement!, [...range.getClientRects()], node.textContent!);
+      }
+    }
+    for (const control of main.querySelectorAll<HTMLElement>("a, button, select, input")) {
+      if (control.getBoundingClientRect().width <= 1) continue;
+      check(control, [control.getBoundingClientRect()], control.outerHTML);
+      const spills = control.matches("a, button") && control.scrollWidth > control.clientWidth + 1;
+      if (spills && getComputedStyle(control).textOverflow !== "ellipsis") found.push(`spills: ${control.textContent!.slice(0, 60)}`);
+    }
+    return found;
+  });
+
+/** The words in `selector` that are broken over two lines. */
+const broken = (page: Page, selector: string) =>
+  page.evaluate((within) => {
+    const found: string[] = [];
+    for (const element of document.querySelectorAll(within)) {
+      const node = element.firstChild!;
+      for (const word of node.textContent!.matchAll(/[^ -]+/g)) {
+        const range = document.createRange();
+        range.setStart(node, word.index);
+        range.setEnd(node, word.index + word[0].length);
+        const lines = new Set([...range.getClientRects()].filter((box) => box.width > 1).map((box) => Math.round(box.top)));
+        if (lines.size > 1) found.push(word[0]);
+      }
+    }
+    return found;
+  }, selector);
+
+/** Placeholders of a text that nothing was put into. */
+const unfilled = (page: Page) =>
+  page.evaluate(() => {
+    const texts = [document.title, document.body.textContent!];
+    for (const node of document.querySelectorAll("[aria-label], [title], [alt], [placeholder]")) {
+      for (const name of ["aria-label", "title", "alt", "placeholder"]) texts.push(node.getAttribute(name) ?? "");
+    }
+    return texts.flatMap((text) => text.match(/\{\w+\}/g) ?? []);
+  });
+
+const overflow = (page: Page) => page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+
+for (const language of ["de", "fr"] as const) {
+  test.describe(language, () => {
+    // Set back after the tests also when one failed: the account is the other files'
+    test.beforeAll(async ({ playwright }, info) => {
+      const baseURL = info.project.use.baseURL!;
+      const api = await playwright.request.newContext({ baseURL, storageState: STATE });
+      await setLanguage(api, baseURL, language);
+      await api.dispose();
+    });
+    test.afterAll(async ({ playwright }, info) => {
+      const baseURL = info.project.use.baseURL!;
+      const api = await playwright.request.newContext({ baseURL, storageState: STATE });
+      await setLanguage(api, baseURL, "en");
+      await api.dispose();
+    });
+
+    for (const { name, path, shows, mock, open, words } of SCREENS) {
+      test(`${language}: ${name}`, async ({ page, checkScreen }) => {
+        const ids = await seeded(page);
+        for (const [url, json] of Object.entries(mock ?? {})) await page.route(`**/api/v1/${url}`, (route) => route.fulfill({ json }));
+        await page.goto(path(ids));
+        await open?.(page);
+        await expect(page.locator(shows).first()).toBeVisible();
+        await page.waitForLoadState("networkidle");
+        await expect(page.locator("div[data-room]")).toHaveCount(0);
+        await expect(page.locator("html")).toHaveAttribute("lang", language);
+        expect(await unfilled(page)).toEqual([]);
+        // Soft: the pictures are taken also when something is wrong
+        expect.soft(await overflow(page)).toBeLessThanOrEqual(0);
+        expect.soft(await cut(page)).toEqual([]);
+        expect.soft(await barFaults(page)).toEqual([]);
+        if (words) expect.soft(await broken(page, words)).toEqual([]);
+        await checkScreen(`${language}-${name}`);
+
+        // The smallest phone, then there with text of twice the size
+        await page.setViewportSize({ width: 320, height: 640 });
+        for (const size of ["100%", "200%"]) {
+          await page.evaluate((to) => void (document.documentElement.style.fontSize = to), size);
+          expect.soft(await overflow(page), size).toBeLessThanOrEqual(0);
+          expect.soft(await cut(page), size).toEqual([]);
+          expect.soft(await barFaults(page), size).toEqual([]);
+          if (words && size === "100%") expect.soft(await broken(page, words), size).toEqual([]);
+          if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/${language}-${name}-320-${size.slice(0, -1)}.png`, fullPage: true });
+        }
+      });
+    }
+  });
+}
+
+test.describe("the change of language", () => {
+  test.use({ serviceWorkers: "allow" });
+
+  // As above: whatever happens in between, the account is English before and after
+  const inEnglish = async (playwright: PlaywrightWorkerArgs["playwright"], baseURL: string) => {
+    const api = await playwright.request.newContext({ baseURL, storageState: STATE });
+    await setLanguage(api, baseURL, "en");
+    await api.dispose();
+  };
+  test.beforeAll(async ({ playwright }, info) => inEnglish(playwright, info.project.use.baseURL!));
+  test.afterAll(async ({ playwright }, info) => inEnglish(playwright, info.project.use.baseURL!));
+
+  /** The program files the client's worker holds. */
+  const stored = (page: Page) =>
+    page.evaluate(async () => {
+      const names = (await caches.keys()).filter((name) => name.startsWith("slopelog-app-"));
+      const keys = await Promise.all(names.map(async (name) => (await caches.open(name)).keys()));
+      return keys.flat().map((request) => new URL(request.url).pathname);
+    });
+  const controlledBy = (page: Page, worker: string) =>
+    page.waitForFunction((end) => navigator.serviceWorker.controller?.scriptURL.endsWith(end), worker);
+  const english = /^\/static\/app\/assets\/[^/]+$/;
+  const german = /^\/static\/app\/assets\/de\//;
+  const days = 'main a[href^="/app/days/"]';
+
+  /** Chooses in the settings and waits for the page that is loaded again. */
+  async function choose(page: Page, language: string) {
+    await page.goto("/app/settings");
+    await page.evaluate(() => Object.assign(window, { loadedBefore: true }));
+    await page.locator('main select:has(option[value="de"])').selectOption(language);
+    await page.locator("main form:has(select option[value=de]) button[type=submit]").click();
+    await page.waitForFunction(() => !("loadedBefore" in window));
+    await expect(page.locator("html")).toHaveAttribute("lang", language);
+  }
+
+  test("German with its own files, without a new-version prompt, also without a signal; then English again", async ({ page, context }) => {
+    test.slow();
+    await page.goto("/app/");
+    await controlledBy(page, "/app/sw.js");
+    await page.reload();
+    await expect(page.locator(days).first()).toBeVisible();
+    const before = await page.locator(days).count();
+    expect((await stored(page)).some((path) => english.test(path))).toBe(true);
+
+    await choose(page, "de");
+    await page.goto("/app/");
+    await expect(page.locator(days)).toHaveCount(before);
+    await controlledBy(page, "/app/sw.js?lang=de");
+    // The English worker's files go once the German one has taken over
+    await expect.poll(async () => (await stored(page)).filter((path) => english.test(path))).toEqual([]);
+    expect((await stored(page)).some((path) => german.test(path))).toBe(true);
+    for (const text of [de["version.ready"], en["version.ready"]]) await expect(page.getByText(text)).toHaveCount(0);
+
+    await context.setOffline(true);
+    await page.reload();
+    await expect(page.locator("html")).toHaveAttribute("lang", "de");
+    await expect(page.locator(days)).toHaveCount(before);
+    await context.setOffline(false);
+
+    await choose(page, "en");
+    await controlledBy(page, "/app/sw.js");
+    await expect.poll(async () => (await stored(page)).filter((path) => german.test(path))).toEqual([]);
+    for (const text of [de["version.ready"], en["version.ready"]]) await expect(page.getByText(text)).toHaveCount(0);
+  });
+});
