@@ -207,6 +207,7 @@ SkiDashboard/
 ### Core App
 - **UserProfile** — User preferences: language, timezone, units, excluded lift types, season boundaries, premium fields (`is_premium*`, `is_premium_active()`)
 - **PremiumConfig** — Singleton premium settings
+- **DataDownload**, **DataDownloadPart** — A user's prepared data download, at most one, and its ZIP files (see [Data download](#data-download)). Use `defer("data")` in lists of parts
 
 ### Activities App
 - **Trip** — Groups of consecutive activities (auto-clustered). Has `name`, `auto_name`, `name_modified` flag, `start_date`, `end_date`
@@ -724,6 +725,7 @@ python3 manage.py shell
   - `scheduled_strava_sync` ticks every 5 minutes (`STRAVA_SYNC_TICK_SECONDS`, `ignore_result=True`); it only sweeps when `StravaSyncSettings.enable_scheduled_sync` is on and `schedule_every_minutes` has elapsed since `last_run_at` (minimum 5, rounded up to the tick; admin changes apply without restarting beat). A cache lock prevents overlapping sweeps, per-user syncs are staggered 10 s apart, and each user's scan re-checks 3 days before `last_strava_sync` so failed imports are retried. Dispatch status (last run/success, users queued, consecutive failures, last error) shows in the Strava Sync Settings admin; it tracks queueing only, per-user sync errors are in the worker logs
   - `purge_unverified_users` daily at 03:17 UTC, `send_premium_expiry_reminders` daily at 08:00 UTC (a no-op while `PREMIUM_ENABLED` is off)
   - `check_database` daily at 06:20 UTC (see [Database check](#database-check))
+  - `clean_up_data_downloads` hourly at minute 50 (see [Data download](#data-download))
   - `weekly_osm_import_task` Wednesdays at 02:40 UTC queues a full OSM import, which is skipped if the file is unchanged. `OSM_WEEKLY_IMPORT_ENABLED` (default `true`; anything else switches it off) is read by each service on its own, so set it for all of them
   - Webhooks remain the primary real-time sync; the scheduled sweep is a reconciliation fallback
 - **Strava history import** (`activities/history_import.py`, only with `HISTORY_IMPORT_DAILY_ALLOWANCE`): one chain of `history_import_step_task` on the normal queue, users in turn; each step lists one page or imports one activity, `STRAVA_FANOUT_STAGGER_SECONDS` apart (soft limit 600 s, hard 660 s). It sends no summary email and writes nothing to Strava
@@ -849,6 +851,16 @@ A finding is an `ERROR`, so it is mailed with its class name, on the first day, 
   - `default_version` newer: after a backup, `SELECT postgis_extensions_upgrade();` (not tried here), or live with the reminder
   - `default_version` older: don't upgrade. The database image is too old: change the image
 - `DatabaseCheckFailed`: a query of the check failed; the log line says which. Look in the database's log
+
+### Data download
+
+`core/data_download.py` (ADR-0017): `request_download` queues `core.tasks.prepare_data_download`, which builds the ZIP files (`build_parts` in `core/export.py`) and saves them for 24 hours. No page uses it yet.
+
+- Read a status through `current_status`: it knows what has expired, and that a download still waiting after an hour has failed
+- One download is prepared at a time over all users; other tasks try again every 30 s. Limits: 5 minutes, 10 MB per part, 100 MB together. Beyond them the status is `too_large`
+- A failure gives the use of the daily limit back, except after a killed worker or a second start
+- Both foreign keys are `ON DELETE CASCADE` in the database, so that a release that doesn't know the tables can delete accounts
+- After going back to such a release nothing deletes the rows. To keep the 24 hours: `TRUNCATE core_datadownload, core_datadownloadpart;`
 
 ## Performance Optimization
 
