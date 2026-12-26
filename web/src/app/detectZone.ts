@@ -15,7 +15,7 @@ export async function detect(client: QueryClient) {
   if (!navigator.onLine || !zone || UTC.test(zone)) return;
   const { data } = await api.POST("/api/v1/settings/detected-time-zone", { body: { time_zone: zone } });
   if (!data?.updated) return;
-  // The settings page must not show the old zone, not even at first
-  void client.resetQueries({ queryKey: settingsQuery.queryKey });
+  // A settings page opened later must not show the old zone, not even at first. An open one keeps what is being changed
+  client.removeQueries({ queryKey: settingsQuery.queryKey, type: "inactive" });
   void client.invalidateQueries();
 }

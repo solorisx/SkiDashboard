@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { ApiError, navigation, session } from "../api/client";
 import { meQuery } from "../api/me";
 import { t } from "../messages";
+import { t as settingsText } from "../messages/settings";
 import { fakeDevice } from "./fakeDevice";
 import { createQueryClient } from "./queryClient";
 import { routes } from "./routes";
@@ -359,8 +360,18 @@ test.each([
   expect(screen.getByRole("button", { name: t("app.retry") })).toBeDefined();
 });
 
+const settings = {
+  season_start: { month: 7, day: 1 },
+  time_zones: ["Europe/Zurich", "UTC"],
+  lift_types: [],
+  excluded_lift_types: [],
+  theme: "dark",
+  summary_email: false,
+  newsletter: false,
+};
+
 /** What is sent as the zone; `/me` says UTC until the server has stored it, where it does. */
-function zones(setting: string, stores: boolean) {
+function zones(setting: string, stores: boolean, path = "/", answered: Promise<void> = Promise.resolve()) {
   const sent: string[] = [];
   let zone = setting;
   vi.stubGlobal("fetch", async (request: Request) => {
@@ -368,17 +379,23 @@ function zones(setting: string, stores: boolean) {
     if (pathname === "/api/v1/settings/detected-time-zone") {
       const { time_zone } = (await request.json()) as { time_zone: string };
       sent.push(time_zone);
+      await answered;
       if (stores) zone = time_zone;
       return Response.json({ updated: stores });
     }
     if (pathname === "/api/v1/days") return Response.json({ items: [row], count: 1 });
     if (pathname === "/api/v1/season") return Response.json({ now: { days: 0 }, before: null });
+    if (pathname === "/api/v1/settings") {
+      // As from a server, not at once: what the page shows meanwhile is drawn
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      return Response.json({ ...settings, time_zone: zone });
+    }
     return Response.json({ ...me, time_zone: zone });
   });
   client = createQueryClient();
   render(
     <QueryClientProvider client={client}>
-      <RouterProvider router={createMemoryRouter(routes, { initialEntries: ["/"] })} />
+      <RouterProvider router={createMemoryRouter(routes, { initialEntries: [path] })} />
     </QueryClientProvider>,
   );
   return { sent, zone: () => client.getQueryData(meQuery.queryKey)?.time_zone };
@@ -392,6 +409,20 @@ describe("an account without a time zone", () => {
     const { sent, zone } = zones("UTC", true);
     await vi.waitFor(() => expect(zone()).toBe("Europe/Zurich"));
     expect(sent).toEqual(["Europe/Zurich"]);
+  });
+
+  test("what is being changed in the settings stays when the answer comes late", async () => {
+    let give!: () => void;
+    const answered = new Promise<void>((resolve) => (give = resolve));
+    const { sent } = zones("UTC", true, "/settings", answered);
+    const month = (await screen.findByLabelText(settingsText("settings.month"))) as HTMLSelectElement;
+    fireEvent.change(month, { target: { value: "9" } });
+    await vi.waitFor(() => expect(sent).toHaveLength(1));
+    give();
+    const zone = () => screen.getByLabelText(settingsText("settings.zone")) as HTMLSelectElement;
+    await vi.waitFor(() => expect(zone().value).toBe("Europe/Zurich"));
+    expect(screen.getByLabelText(settingsText("settings.month"))).toBe(month);
+    expect(month.value).toBe("9");
   });
 
   test("keeps a UTC that was saved: asked once, refused by the server", async () => {
