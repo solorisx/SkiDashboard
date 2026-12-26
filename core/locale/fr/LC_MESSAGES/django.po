@@ -653,7 +653,7 @@ msgid "There is nothing at this address. The link may be old or mistyped."
 msgstr "Il n’y a rien à cette adresse. Le lien est peut-être ancien ou mal saisi."
 
 msgid "Go to your dashboard"
-msgstr "Aller à votre aperçu"
+msgstr "Aller à l’accueil"
 
 # Unsubscribing from the mail after a ski day
 msgid "Unsubscribe"
@@ -741,13 +741,13 @@ msgid "what your season pass has saved you"
 msgstr "ce que votre abonnement de saison vous a fait économiser"
 
 msgid "Something wrong or missing? Write to contact@slopelog.com."
-msgstr "Quelque chose est faux ou manque ? Écrivez à contact@slopelog.com."
+msgstr "Une erreur ou un oubli ? Écrivez à contact@slopelog.com."
 
 msgid ""
 "Something wrong or missing? Write to <a href=\"mailto:contact@slopelog.com\" style=\"color: "
 "#0369a1;\">contact@slopelog.com</a>."
 msgstr ""
-"Quelque chose est faux ou manque ? Écrivez à <a href=\"mailto:contact@slopelog.com\" style=\"color: "
+"Une erreur ou un oubli ? Écrivez à <a href=\"mailto:contact@slopelog.com\" style=\"color: "
 "#0369a1;\">contact@slopelog.com</a>."
 
 msgid "You get this mail because this address was confirmed for a Slopelog account."
@@ -767,7 +767,7 @@ msgstr ""
 "%(site_domain)s"
 
 msgid "Account Already Exists"
-msgstr "Ce compte existe déjà"
+msgstr "Un compte existe déjà"
 
 #, python-format
 msgid ""

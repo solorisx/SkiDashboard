@@ -95,7 +95,8 @@ class ProfileConfirmationMiddleware:
         try:
             response = self.get_response(request)
             if language := getattr(request, "page_language", None):
-                response["Content-Language"] = language
+                # The 500 page is English whatever the page was to be
+                response["Content-Language"] = "en" if response.status_code == 500 else language
                 patch_vary_headers(response, ("Accept-Language",))
                 self._write_out_messages(request)
             return response
