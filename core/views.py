@@ -75,11 +75,11 @@ def web_manifest(request):
 
 
 COVERED_AREAS_CACHE_KEY = "covered_ski_areas"
-COVERED_AREA_COUNT_CACHE_KEY = "covered_ski_area_count"
 
 # One spatial join over all stations, grouped by area. A subquery per area takes too long on the full data.
 # MATERIALIZED, so that only station nodes are ever tested against the areas, not all OSM nodes.
-# A lift belongs to an area if one of its stations is inside; OSM imports leave Aerialway.geom empty.
+# A lift belongs to an area if one of its stations is inside or on the edge, as in the app (osm.area_map);
+# OSM imports leave Aerialway.geom empty.
 LIFTS_PER_AREA_SQL = """
     WITH lift_station AS MATERIALIZED (
         SELECT lift.id AS lift_id, node.geom
@@ -91,21 +91,26 @@ LIFTS_PER_AREA_SQL = """
     )
     SELECT area.id, COUNT(DISTINCT lift_station.lift_id)
     FROM lift_station
-    JOIN osm_skiarea area ON ST_Within(lift_station.geom, area.geom)
+    JOIN osm_skiarea area ON ST_Intersects(lift_station.geom, area.geom)
     GROUP BY area.id
 """
 
 
 def _covered_areas():
-    """Named ski areas with something to ride and their lift counts, cached for an hour (two queries)."""
+    """The ski areas of the public list and their lift counts, cached for an hour.
+
+    Named areas with at least one lift of the count. One with only pistes, or only lifts of the types left out by
+    default, stays in the app, but is not in the list.
+    """
     areas = cache.get(COVERED_AREAS_CACHE_KEY)
     if areas is None:
         with connection.cursor() as cursor:
             cursor.execute(LIFTS_PER_AREA_SQL, [list(LiftFilterConfig.get_excluded_lift_types()), history.cutoff()])
             lift_counts = dict(cursor.fetchall())
         areas = [
-            {**area, "lift_count": lift_counts.get(area["id"], 0)}
+            {**area, "lift_count": lift_counts[area["id"]]}
             for area in covered_with_lines().order_by("name").values("id", "name", "country")
+            if area["id"] in lift_counts
         ]
         cache.set(COVERED_AREAS_CACHE_KEY, areas, 3600)
     return areas
@@ -114,8 +119,8 @@ def _covered_areas():
 def landing(request):
     if request.user.is_authenticated:
         return redirect("home")
-    # Only the number is shown, so the lifts are not counted here
-    count = cache.get_or_set(COVERED_AREA_COUNT_CACHE_KEY, lambda: covered_with_lines().count(), 3600)
+    # The number of the list, from its cache: the two always agree, and the lifts are counted once an hour
+    count = len(_covered_areas())
     # Below ten there is no number worth naming
     return render(request, "landing.html", {"area_count": f"{count // 10 * 10:,}+" if count >= 10 else ""})
 
