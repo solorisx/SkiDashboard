@@ -23,4 +23,4 @@ Status: `Proposed` → `Accepted` (merged and agreed) → possibly `Superseded b
 | [0015](0015-countries-and-regions-of-ski-areas.md) | Countries and regions of ski areas | Accepted |
 | [0016](0016-private-strava-activities.md) | Private Strava activities, only if switched on | Proposed |
 | [0017](0017-prepared-data-download.md) | Prepare the data download in the background | Accepted|
-| [0018](0018-release-workflow-with-owner-approval.md) | Release workflow that waits for the owner's approval | Proposed |
+| [0018](0018-release-workflow-with-owner-approval.md) | Releases by version tag, with the owner's approval | Proposed |

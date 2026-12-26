@@ -1,76 +1,65 @@
-# ADR-0018: Release workflow that waits for the owner's approval
+# ADR-0018: Releases by version tag, with the owner's approval
 
 - **Status:** Proposed
 - **Date:** 2026-12-26
 - **Milestone:** 2.0 (all phases)
-- **Issues:** planning #635 (spec, set-up, tests of the first release)
-- **Amends:** [ADR-0005](0005-main-integration-and-fast-forward-production-branch.md) "Promotion": how `production` is moved. Its conditions, hotfix and rollback rules stay.
+- **Issues:** planning #635 (spec, set-up, first release), #133 (cadence), #145 (content checks)
+- **Amends:** [ADR-0005](0005-main-integration-and-fast-forward-production-branch.md) "Promotion": how `production` is moved, how often, and that releases have a number. Its conditions, hotfix and rollback rules stay.
 
 ## Context
 
-A release moves `production` forward to a tested commit on `main`. GitHub has no button for a fast-forward, so the owner needs Git or the API at a computer. The owner wants to release from a phone.
+A release moves `production` forward to a tested commit on `main`. GitHub has no button for a fast-forward, so the owner needs a computer. The owner wants to release from a phone, and releases should have a version number.
 
-What must stay: the exact tested commit goes live, only the owner decides, a commit with failed checks can't get to `production`, and there are no pull requests into it. ADR-0006 already allows a promotion workflow if the owner approves before its identity can update the branch.
+What must stay: the exact tested commit goes live, only the owner decides, a commit with failed checks can't get to `production`, no pull requests into it.
 
-Facts that shape the design:
-
-- Railway's "Wait for CI" waits for **every** Actions run on the commit, and skips the deployment if one of them failed. A run started by hand belongs to the newest commit of `main`, which is often the one being released.
-- GitHub counts a rejected approval as a failed run.
+Two facts shape the design. Railway waits for **every** Actions run on a commit and skips the deployment if one failed; GitHub counts a rejected approval as a failed run. And a run started by a tag uses the workflow file of the tagged commit, which needn't be reviewed code.
 
 ## Options
 
-### A: A workflow that waits for the owner's approval (chosen)
-Checks the commit, shows what ships, waits for the owner in GitHub, then does the fast-forward. Needs a one-time set-up and an identity of its own for the push: the token built into Actions can't be let through without letting every workflow through.
-
-### B: A shortcut on the phone that calls the API
-Nothing to build, but a token with write access lies on the phone and nothing checks the commit.
-
-### C: Pull requests from `main` to `production`
-Work in the app, but GitHub makes new commits. `production` leaves `main`'s history and untested commits go live, which ADR-0005 ended.
-
-### D: Deploy by hand at Railway, without a `production` branch
-Every service is started on its own, and they can end up on different versions.
-
-### E: An agent promotes after a comment by the owner
-Easy on the phone, but an agent would need the right to update `production`. Contradicts ADR-0006.
+- **A: A version tag starts it, a workflow on `main` does it after the owner's approval (chosen, the owner's idea).** The tag is the version, the start and the text in one.
+- **B: Everything in the workflow that the tag starts.** One file less, but the approval could then free the push for code that isn't on `main`.
+- **C: A release pull request with `VERSION` and `CHANGELOG.md`.** The app would know its version. Costs a pull request and a CI run per release.
+- **D: A shortcut on the phone that calls the API.** A token with write access lies on the phone, and nothing checks the commit.
+- **E: Pull requests from `main` to `production`.** GitHub makes new, untested commits; ADR-0005 ended that.
 
 ## Decision
 
-**A**, a workflow named "Release" with two jobs.
+### Versions
+- `v1.x.y`: x + 1 for a release, y + 1 if it holds only fixes for the live version. The next one is `v1.1.0`.
+- `v2.0.0` is the release with which the owner switches everyone to the new app (planning #277). The switch is a setting, so the number stays when it is turned.
+- A version tag is never moved or deleted; only the owner can remove a mistaken one. Each number is higher than all before it.
+- A number that wasn't approved can still go live by repeating its run, as long as no newer one exists. After that it is skipped and never used again.
+- The text for people is the message of the tag: a few plain, neutral sentences. It can't change between the approval and the publication.
 
-1. **Start.** The orchestrator starts it for an open release issue, or the owner does in the browser. Input: the full commit SHA and the number of the release issue. Starting it changes nothing.
-2. **Check, before the owner is asked.** The commit is on `main` and ahead of `production`; its CI run and all required checks are green; no other Actions run on it is unfinished or failed. If something is missing, nobody is asked. The run then says why and doesn't end as failed, because a failed run would block a later release of that commit.
-3. **Ask.** The second job waits for the owner, the only one who can approve. Its name carries the short SHA and the number of commits and migrations, so the essentials show even where the summary doesn't.
-4. **Check again, after the approval.** `production` is still where the summary assumed, and everything in step 2 still holds. Otherwise nothing moves and the run fails. So an approval may come days later; GitHub ends the wait after 30 days.
-5. **Push** exactly that commit as a fast-forward, never forced. The branch rules for `production` keep applying to it. The run then ends at once: it never waits for the deployment, because the deployment waits for the run.
+### Flow
+1. **Tag.** The orchestrator tags a commit on `main` with green checks. The private release issue, titled with the version, has the full summary, the steps before and after, and the way back.
+2. **Start.** The tag's own run does one thing: it starts the workflow "Release" on `main` with the name of the tag. That one runs reviewed code only.
+3. **Check.** The number is well-formed and the highest, the tag has a text, its commit is on `main` and ahead of `production`, CI is green, and no other run on it failed. Otherwise nobody is asked. The run says why, without ending as failed, because that would block the commit.
+4. **Approve.** The owner approves on the phone. The request reads like "1.1.0: 13 commits, 1 migration"; the public summary adds the text of the tag and the commits.
+5. **Push.** The checks run again, then exactly that commit goes to `production`, never forced. If something changed, nothing moves and the run fails.
+6. **Publish.** A GitHub release with the text of the tag. If that fails, the run still succeeds and the release is added later. The run never waits for the deployment, because the deployment waits for it.
 
-**One request at a time.** A newer run cancels the one that is waiting.
+**Who may do what.** Agents may tag, start, and cancel a run they started, also unattended. They never approve, and repeat a rejected run only if the owner asks. A newer run cancels a waiting one. "Not now" means leaving or cancelling, not rejecting.
 
-**Summary.** The run page lists the commits, the migrations, whether the parser changed, and the number of the release issue. It is public, so it holds only what this repo already shows. The full text and the steps before a release stay in the private release issue, which the owner reads in the same app.
+**Identity.** The push uses a key that is available only to `main` and only after the approval. It is replaced yearly, and removed at once on suspicion (planning #635). A tag alone deploys nothing.
 
-**Who may do what.** Agents may start or cancel a release run. They never approve one, and never change its settings.
+### Cadence
+A release is prepared at 10 merged pull requests or a schema change, weekly at the latest, at most one a day and one open at a time. Fixes for the live version go at once.
 
-**Not now** means leaving the run or cancelling it, not rejecting it. After a rejected or failed run, run that same run again: its new result replaces the old one.
-
-**Identity.** The push uses a key that works for this repo only and is available only after the approval. It is replaced once a year, and removed at once on suspicion (planning #635).
-
-**Rollback** doesn't use the workflow, since `production` never goes backwards. The owner rolls back each service at Railway, which works in the phone's browser. The fix then ships as a normal release.
-
-**Fallback.** The owner's fast-forward with Git or the API stays, for when the workflow or Actions is down. Cancel a waiting release run first, or Railway waits for it.
+### Hotfix, rollback, fallback
+- **Hotfix:** fix on `main`, then y + 1. If other work would ship with it, ADR-0005 applies and it is x + 1.
+- **Rollback:** the owner rolls back each service at Railway, in the phone's browser too. `production` and the tags stay; the release issue records what is live. The fix gets a new number.
+- **Workflow down:** the owner's fast-forward by Git stays, to the same tag.
 
 ## Consequences
 
-- No change to the schema or the app. New: one workflow and its script, both owner-reviewed, and a one-time set-up.
-- A release takes the owner one tap, after the steps in the release issue. A release that changes the parser still needs the computer first, for the baseline check.
-- A green release run doesn't mean the app is live. The orchestrator checks `production` and the deployments afterwards.
-- Any failed Actions run on a commit blocks its deployment, not only CI. The check in step 2 shows this before the owner is asked.
-- One more long-lived key exists.
-- `docs/agents.md`, `CLAUDE.md` and the orchestrator's rules change with the workflow.
+- No change to the schema or the app. New: two small workflows, one script, a one-time set-up, one more long-lived key.
+- The list of GitHub releases is the changelog.
+- The app doesn't know its number: the hosting passes on the commit, not the tag. Mails already name the commit, and GitHub shows its tag. Showing the commit in the app is a small separate issue.
+- The workflow doesn't judge whether migrations suit the live code. That stays with the release issue; planning #145 can add it to step 3.
+- A release that changes the parser still needs the computer first.
 
 ## Open questions
 
-The first release answers these, with the owner at the computer and the fallback at hand:
-
-- Does Railway go on by itself when the release run on the same commit ends? Its documentation says so, and a deployment of 2026-12-20 started 5 seconds after the CI run it had waited for. A release run hasn't been tried.
-- Does a push by the workflow's own identity start the deployment as the owner's does?
-- What does the GitHub app show before the approval? If the name of the job isn't enough, the release issue is the place to read.
+- Can an agent's cloud session push a tag? To be tried before the build. If not, the orchestrator starts "Release" with commit, number and text, and that workflow sets the tag; the rest stays.
+- The first release shows whether Railway goes on when a release run on the same commit ends, whether it reacts to a push by this identity, and what the GitHub app shows before the approval.
