@@ -38,7 +38,7 @@ Rules: ADR-0018. Prepare a release at 10 merged PRs since `production` or a sche
    - The ADR-0004 §3 summary for `production..<SHA>`: PRs by tier (tier 1 first), migrations (reversible?), parser changes, settings and env vars, external steps before and after, defaults taken, the way back.
    - A check of the four promotable conditions in ADR-0005 "Promotion" (condition 2's owner check while there's no staging).
    - The text for people: a few plain, neutral sentences, no `@`. It is public as soon as the run starts.
-   - The owner's fallback, if the workflow is down: `git fetch origin --tags && git merge-base --is-ancestor <SHA> refs/remotes/origin/main && git tag -a vX.Y.Z <SHA> && git push --atomic origin <SHA>:refs/heads/production vX.Y.Z`.
+   - The owner's fallback, if the workflow is down: `git fetch origin --tags && git merge-base --is-ancestor <SHA> refs/remotes/origin/main && git tag -a vX.Y.Z <SHA> && git push --atomic origin "<SHA>^{commit}:refs/heads/production" vX.Y.Z`.
 2. **Start** "Release", not while `hold` is on the log or the release issue: `{"ref": "main", "inputs": {"version": "X.Y.Z", "sha": "<SHA>", "text": "…"}}` in a file, then `gh api -X POST repos/solorisx/SkiDashboard/actions/workflows/release.yml/dispatches --input <file>`. A new run waits behind one that waits for approval: cancel that one first, but never one that is approved. Put the run link and the release issue into the owner inbox. Never approve or reject.
 3. **Afterwards** check `production`, the tag, the deployments and the GitHub release, log the SHA and close the issue. If something is red or missing, tell the owner; don't repeat a run unasked. Railway can skip the commit that was the tip of `main` when a failed or rejected run started: take a newer one.
 

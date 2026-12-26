@@ -158,6 +158,11 @@ class ReleaseWorkflowTests(SimpleTestCase):
         self.assertEqual(self.git("tag", "-l", "--format=%(contents)", "v1.10.0", cwd=self.remote), TEXT)
         self.assertEqual(self.log, "")
 
+    def test_push_takes_the_commit_not_a_tag_of_that_name(self):
+        self.git("update-ref", f"refs/tags/{self.sha}", self.side, cwd=self.work)
+        self.assertEqual(self.push(), 0, self.log)
+        self.assertEqual(self.refs(), (self.sha, self.sha))
+
     def test_push_moves_both_or_neither(self):
         hook = self.remote / "hooks/update"
         hook.parent.mkdir(exist_ok=True)

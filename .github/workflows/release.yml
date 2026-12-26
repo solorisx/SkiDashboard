@@ -81,7 +81,7 @@ jobs:
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           printf '%s\n' "$TEXT" | git tag -a "v$VERSION" "$SHA" --cleanup=whitespace -F -
           # Both or neither, never forced. What GitHub answers is shown only after an error: this log is public
-          git push --atomic "git@github.com:$GITHUB_REPOSITORY.git" "$SHA:refs/heads/production" "refs/tags/v$VERSION" \
+          git push --atomic "git@github.com:$GITHUB_REPOSITORY.git" "$SHA^{commit}:refs/heads/production" "refs/tags/v$VERSION" \
             2> "$RUNNER_TEMP/push" || { cat "$RUNNER_TEMP/push"; echo "::error title=Release::The push failed. If the connection broke, look where production is."; exit 1; }
       - name: Publish the GitHub release
         env:
