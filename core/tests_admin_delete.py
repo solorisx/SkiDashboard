@@ -156,23 +156,27 @@ class CountTests(AdminDeleteTestCase):
 
     def test_one_user(self):
         # The two files attached to a day and the one that no day came of
-        self.assert_shows(self.ask(self.anna), ["User: anna"], {"Ski days": 3, "Uploaded files": 3})
+        self.assert_shows(self.ask(self.anna), [f"User: anna ({self.anna.pk})"], {"Ski days": 3, "Uploaded files": 3})
 
     def test_several_users(self):
         response = self.selected([self.anna, self.ben])
-        self.assert_shows(response, ["User: anna", "User: ben"], {"Ski days": 5, "Uploaded files": 8})
+        self.assert_shows(
+            response,
+            [f"User: anna ({self.anna.pk})", f"User: ben ({self.ben.pk})"],
+            {"Ski days": 5, "Uploaded files": 8},
+        )
 
     def test_one_day(self):
         day = ActivitySource.objects.filter(user=self.ben).first().activity
-        self.assert_shows(self.ask(day), ["Activity: Ski day"], {"Uploaded files": 4})
+        self.assert_shows(self.ask(day), [f"Activity: Ski day ({day.pk})"], {"Uploaded files": 4})
 
     def test_several_days(self):
         days = [ActivitySource.objects.filter(user=user).first().activity for user in (self.anna, self.ben)]
-        self.assert_shows(self.selected(days), ["Activity: Ski day"], {"Uploaded files": 6})
+        self.assert_shows(self.selected(days), [f"Activity: Ski day ({day.pk})" for day in days], {"Uploaded files": 6})
 
     def test_names_are_escaped(self):
         User.objects.filter(pk=self.anna.pk).update(username="<b>anna</b>")
-        self.assertContains(self.ask(self.anna), "User: &lt;b&gt;anna&lt;/b&gt;")
+        self.assertContains(self.ask(self.anna), "User: &lt;b&gt;anna&lt;/b&gt; (")
 
 
 class ConfirmedDeletionTests(AdminDeleteTestCase):

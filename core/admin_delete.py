@@ -22,7 +22,9 @@ class CountedDeletion:
             for label, model, lookup in self.counted
         }
         name = capfirst(self.opts.verbose_name)
-        listed = [f"{name}: {obj}" for obj in objs] + [f"{label}: {count}" for label, count in counts.items()]
+        listed = [f"{name}: {obj} ({obj.pk})" for obj in objs] + [
+            f"{label}: {count}" for label, count in counts.items()
+        ]
         # Django would ask for the right to delete each related model, which counts alone can't check
         perms_needed = set() if request.user.is_superuser else {str(self.opts.verbose_name)}
         return listed, counts, perms_needed, []
