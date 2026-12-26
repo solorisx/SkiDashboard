@@ -4,30 +4,28 @@ import { Link } from "react-router";
 import { meQuery } from "../api/me";
 import { costQuery, passesQuery, type SeasonCost, type SeasonPass } from "../api/passes";
 import { link } from "../app/ui";
-import { t as words } from "../messages/passes";
 import { t, tn } from "../messages/season";
 import { Chevron, hasEnded, headline, missing, money, name, result, today, totalsText } from "../passes/PassesPage";
 
 const row = "flex min-h-11 items-center justify-between gap-[min(0.75rem,2vw)] px-[min(1rem,4vw)] py-2 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-link";
 
 /** "CHF 41.09 a ski day so far", with "At least" where a day ticket may have cost more */
-function aDay({ per_day, from_lowest }: SeasonCost, soFar: boolean) {
+export function aDay({ per_day, from_lowest }: SeasonCost, soFar: boolean) {
   const amount = money(per_day!);
-  const line = words("passes.aDay", { amount: from_lowest ? words("price.atLeast", { amount }) : amount });
-  return soFar ? t("recap.cost.soFar", { line }) : line;
+  if (from_lowest) return t(soFar ? "recap.cost.aDay.atLeastSoFar" : "recap.cost.aDay.atLeast", { amount });
+  return t(soFar ? "recap.cost.aDay.soFar" : "recap.cost.aDay", { amount });
 }
 
 /** "Pass CHF 890 · day tickets CHF 959 for 15 days" */
-function partsOf({ passes, tickets, pass_ids, ticket_days, unpriced_days, from_lowest }: SeasonCost) {
+export function partsOf({ passes, tickets, pass_ids, ticket_days, unpriced_days, from_lowest }: SeasonCost) {
   const parts = [];
   if (passes.length) parts.push(tn("recap.cost.passes", pass_ids.length, { amount: totalsText(passes) }));
   if (tickets.length) {
     const sum = totalsText(tickets);
-    const amount = from_lowest ? words("passes.atLeast", { amount: sum }) : sum;
-    parts.push(tn("recap.cost.tickets", ticket_days - unpriced_days, { amount }));
+    const amount = from_lowest ? t("recap.cost.atLeast", { amount: sum }) : sum;
+    parts.push(tn(passes.length ? "recap.cost.tickets" : "recap.cost.ticketsOnly", ticket_days - unpriced_days, { amount }));
   }
-  const text = parts.join(" · ");
-  return text.charAt(0).toUpperCase() + text.slice(1);
+  return parts.join(" · ");
 }
 
 function Figure({ cost, soFar }: { cost: SeasonCost; soFar: boolean }) {
