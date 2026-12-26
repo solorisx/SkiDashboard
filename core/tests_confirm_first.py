@@ -3,6 +3,7 @@
 import logging
 import time
 from contextlib import contextmanager
+from datetime import timedelta
 from unittest import mock
 from urllib.parse import parse_qs, urlsplit
 
@@ -13,10 +14,11 @@ from django.contrib.auth.models import User
 from django.core.cache import cache
 from django.test import RequestFactory, TestCase
 from django.urls import reverse
+from django.utils import timezone
 from django.utils.crypto import get_random_string
 
 from core.confirm_first import question
-from core.models import UserProfile
+from core.models import DataDownload, UserProfile
 from core.ratelimit import hit
 from core.tests_account_pages import Page
 from core.tests_strava_signin import _response
@@ -288,18 +290,18 @@ class ConfirmFirstTests(TestCase):
     # ── The download ──
 
     def download(self):
-        """POST, with the build and the limit watched. Returns the response and whether each was called."""
+        """POST, with the request for a download and its limit watched. Returns the response and what was called."""
         with (
-            mock.patch("core.views.build_export") as build,
-            mock.patch("core.views.hit", wraps=hit) as count,
+            mock.patch("core.tasks.prepare_data_download.delay") as task,
+            mock.patch("core.data_download.hit", wraps=hit) as count,
+            self.captureOnCommitCallbacks(execute=True),
         ):
             response = self.client.post(reverse("data_export"))
-            if response.streaming:
-                b"".join(response.streaming_content)
-        return response, build.called, count.called
+        return response, task.called, count.called
 
-    def assert_nothing_done(self, built, counted):
-        self.assertEqual((built, counted), (False, False))
+    def assert_nothing_done(self, queued, counted):
+        self.assertEqual((queued, counted), (False, False))
+        self.assertFalse(DataDownload.objects.exists())
 
     def test_download_after_the_password(self, _sent):
         self.sign_in()
@@ -309,11 +311,12 @@ class ConfirmFirstTests(TestCase):
         self.assert_asked(response, "account_reauthenticate", page)
         self.assert_nothing_done(*done)
         self.confirm_by_password(page)
-        back = self.client.get(page)
-        self.assertEqual((back.status_code, back["Content-Type"]), (200, "text/html; charset=utf-8"))
+        self.assertEqual(self.client.get(page).status_code, 200)
+        self.assertFalse(DataDownload.objects.exists())
         response, *done = self.download()
-        self.assertEqual((response.status_code, response["Content-Type"]), (200, "application/zip"))
+        self.assertRedirects(response, page)
         self.assertEqual(done, [True, True])
+        DataDownload.objects.all().delete()
         with self.later(310):
             response, *done = self.download()
         self.assert_asked(response, "account_reauthenticate", page)
@@ -327,7 +330,7 @@ class ConfirmFirstTests(TestCase):
         self.assert_nothing_done(*done)
         self.confirm(sent, page)
         response, *done = self.download()
-        self.assertEqual((response.status_code, done), (200, [True, True]))
+        self.assertEqual((response.status_code, done), (302, [True, True]))
 
     def test_download_with_nothing_to_ask_for(self, sent):
         self.sign_in(password=False, verified=False)
@@ -341,6 +344,46 @@ class ConfirmFirstTests(TestCase):
         response, *done = self.download()
         self.assertEqual(urlsplit(response["Location"]).path, reverse("account_login"))
         self.assert_nothing_done(*done)
+
+    def part(self, download):
+        return self.client.get(reverse("data_export_part", args=(download.parts.get().number,)))
+
+    def test_a_part_opens_for_an_hour_after_the_answer(self, sent):
+        for password in (True, False):
+            with self.subTest(password=password):
+                cache.clear()
+                User.objects.all().delete()
+                user = self.sign_in(password=password)
+                ready = {"status": "ready", "requested_on": timezone.now()}
+                download = DataDownload.objects.create(
+                    user=user, expires_on=timezone.now() + timedelta(hours=9), **ready
+                )
+                download.parts.create(number=1, data=b"zip", size_bytes=3)
+                page = reverse("data_export")
+                way = "account_reauthenticate" if password else "account_request_reauthentication_code"
+                self.assert_asked(self.part(download), way, page)
+                if password:
+                    self.confirm_by_password(page)
+                else:
+                    self.confirm(sent, page)
+                for seconds in (0, 310, 3590):
+                    with self.later(seconds):
+                        response = self.part(download)
+                        self.assertEqual(response.status_code, 200)
+                        self.assertEqual(b"".join(response.streaming_content), b"zip")
+                with self.later(3610):
+                    self.assert_asked(self.part(download), way, page)
+
+    def test_a_sign_in_does_not_open_a_part(self, _sent):
+        user = self.sign_in()
+        now = timezone.now()
+        download = DataDownload.objects.create(
+            user=user, status="ready", requested_on=now, expires_on=now + timedelta(hours=9)
+        )
+        download.parts.create(number=1, data=b"zip", size_bytes=3)
+        self.client.logout()
+        self.client.post(reverse("account_login"), {"login": ADDRESS, "password": PASSWORD})
+        self.assert_asked(self.part(download), "account_reauthenticate", reverse("data_export"))
 
     def test_a_view_may_let_go_on_who_cannot_be_asked(self, _sent):
         user = self.sign_in(password=False, verified=False)

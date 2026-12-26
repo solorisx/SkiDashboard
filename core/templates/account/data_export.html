@@ -1,18 +1,84 @@
 {% extends "base/account.html" %}
-{% load i18n account_back %}
+{% load i18n account_back tz %}
 
-{% block title %}{% trans "Download my data" %} - Slopelog{% endblock %}
+{% block title %}{% if state == "waiting" %}{% trans "Your data is being prepared" %}{% elif state == "ready" %}{% trans "Your data is ready" %}{% elif state %}{% trans "Your data could not be prepared" %}{% else %}{% trans "Download my data" %}{% endif %} - Slopelog{% endblock %}
+{% block head %}
+  {% if state == "waiting" %}
+    {# With scripts the page reloads only when there is something new, so it isn't read out again every time #}
+    <noscript><meta http-equiv="refresh" content="10;url={% url 'data_export' %}"></noscript>
+    <script>
+        setInterval(function () {
+            fetch("{% url 'data_export' %}", { cache: "no-store" }).then(function (response) { return response.text(); }).then(function (html) {
+                var now = new DOMParser().parseFromString(html, "text/html").querySelector("[data-state]");
+                if (!now || now.dataset.state !== document.querySelector("[data-state]").dataset.state) location.replace("{% url 'data_export' %}");
+            }).catch(function () {});
+        }, 10000);
+    </script>
+  {% endif %}
+{% endblock %}
 {% block heading %}{% trans "Download my data" %}{% endblock %}
 {% block card %}
-  <p>{% trans "A ZIP file with your account, Strava profile, ski days, trips, season passes, ticket prices and a GPX file for each GPS track." %}</p>
-  <p>{% trans "Not in it: your original uploads and some recording details, such as the time and height of each point of a track." %}</p>
-  <p>{% trans "Before the download, you confirm with your password or a code by email." %}</p>
+  <div data-state="{{ state|default:'none' }}{% if may_be_lost %}-long{% endif %}">
   {% if error %}<p class="errors summary" role="alert">{{ error }}</p>{% endif %}
-  {{ block.super }}
+  {% if state == "waiting" %}
+    <p>{% trans "Your data is being prepared. You can leave this page." %}</p>
+    {% if may_be_lost %}
+      <p>{% trans "This takes longer than usual." %}</p>
+      <form method="post" action="{% url 'data_export' %}">
+        {% csrf_token %}
+        <button class="button" type="submit">{% trans "Start again" %}</button>
+      </form>
+    {% endif %}
+  {% elif state == "ready" %}
+    <p>{% trans "Your data is ready. Each part is a ZIP file." %} {% trans "Available until" %} <strong>{{ download.expires_on|timezone:zone|date:"j M, H:i" }}</strong>.</p>
+    <h2 id="days">{% trans "Ski days and account" %}</h2>
+    <ul class="parts" aria-labelledby="days">
+      {% for part in parts %}
+        <li><a href="{% url 'data_export_part' part.number %}">{% blocktrans with number=part.number %}Part {{ number }}{% endblocktrans %}</a> <span class="help">{{ part.size_bytes|filesizeformat }}</span></li>
+      {% endfor %}
+    </ul>
+    {% if upload_parts or not_offered %}
+      <h2 id="files">{% trans "Your uploaded files" %}</h2>
+      {% if upload_parts %}
+        <ul class="parts" aria-labelledby="files">
+          {% for part in upload_parts %}
+            <li><a href="{% url 'data_export_files' part.first part.last %}">{% blocktrans with number=forloop.counter %}Files, part {{ number }}{% endblocktrans %}</a> <span class="help">{% blocktrans count files=part.files %}{{ files }} file{% plural %}{{ files }} files{% endblocktrans %}, {{ part.size_bytes|filesizeformat }}</span></li>
+          {% endfor %}
+        </ul>
+      {% endif %}
+      {% if not_offered %}
+        <p>{% blocktrans %}Files above {{ upload_limit }} MB (compressed) can't be downloaded here. Write to{% endblocktrans %} <a href="mailto:{{ contact }}">{{ contact }}</a> {% trans "for:" %}</p>
+        <ul>{% for name in not_offered %}<li>{{ name }}</li>{% endfor %}</ul>
+      {% endif %}
+    {% endif %}
+    <p>{% trans "One part at a time. After an hour we ask for your password or a code by email again." %}</p>
+    <div class="actions">
+      <form method="post" action="{% url 'data_export' %}">
+        {% csrf_token %}
+        <button class="button secondary" type="submit">{% trans "Prepare again" %}</button>
+      </form>
+      <form method="post" action="{% url 'data_export_delete' %}">
+        {% csrf_token %}
+        <button class="button secondary danger" type="submit">{% trans "Delete now" %}</button>
+      </form>
+    </div>
+  {% elif state %}
+    <p>{% if state == "too_large" %}{% trans "There is too much data to prepare here." %}{% else %}{% trans "Your data could not be prepared." %}{% endif %} {% trans "Try again, or write to" %} <a href="mailto:{{ contact }}">{{ contact }}</a>.</p>
+    <form method="post" action="{% url 'data_export' %}">
+      {% csrf_token %}
+      <button class="button" type="submit">{% trans "Try again" %}</button>
+    </form>
+  {% else %}
+    <p>{% trans "ZIP files with your account, Strava profile, ski days, trips, season passes, ticket prices, a GPX file for each GPS track and your original uploads." %}</p>
+    <p>{% trans "Not in it: some recording details, such as the time and height of each point of a track." %} {% blocktrans %}Uploads above {{ upload_limit }} MB (compressed) are not in it either: write to{% endblocktrans %} <a href="mailto:{{ contact }}">{{ contact }}</a>.</p>
+    <p>{% trans "First you confirm with your password or a code by email. Then we prepare your data, which can take some minutes, and keep it here for 24 hours." %}</p>
+    <form method="post" action="{% url 'data_export' %}">
+      {% csrf_token %}
+      <button class="button" type="submit">{% trans "Prepare my data" %}</button>
+    </form>
+  {% endif %}
+  </div>
 {% endblock %}
-{% block action %} action="{% url 'data_export' %}"{% endblock %}
-{% block next %}{% endblock %}
-{% block button %}{% trans "Download" %}{% endblock %}
 
 {% block below %}
   {% settings_path as settings_page %}

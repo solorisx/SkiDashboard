@@ -1,18 +1,17 @@
-from datetime import datetime, timedelta
+from datetime import timedelta
 from itertools import groupby
+import io
 import json
 import logging
-import tempfile
 from time import monotonic
 from urllib.parse import urlparse
-import pytz
 from django.conf import settings
-from django.shortcuts import render, redirect
+from django.shortcuts import get_object_or_404, render, redirect
 from django.core.cache import cache
 from django.db import OperationalError, connection
 from django.db.models import F, Q
 from django_countries import countries
-from django.http import FileResponse, HttpResponse, HttpResponseNotAllowed
+from django.http import FileResponse, Http404, HttpResponse, HttpResponseNotAllowed
 from osm import history, topology
 from osm.area_map import covered_with_lines
 from osm.models import LiftFilterConfig, SkiAreaNetworkMember
@@ -23,7 +22,7 @@ from django.contrib.auth.decorators import login_required
 from django.views.decorators.http import require_http_methods
 from django.contrib.admin.views.decorators import staff_member_required
 from activities import history_import
-from activities.utils.seasons import get_season_dates_containing, user_today
+from activities.utils.seasons import _user_timezone, get_season_dates_containing, user_today
 from activities.models import Activity
 from activities.views import home_stats, season_stats
 
@@ -33,6 +32,7 @@ from django.contrib.auth.mixins import LoginRequiredMixin
 from django.contrib import messages
 from django.contrib.auth import logout
 from django.urls import reverse
+from django.utils.crypto import get_random_string
 from django.utils.translation import ngettext
 from django.views.generic import View
 from django.views.decorators.csrf import csrf_exempt
@@ -41,14 +41,16 @@ from allauth.account.models import EmailAddress
 from allauth.account.views import LogoutView
 from allauth.socialaccount.models import SocialAccount
 
-from . import profile_settings
+from . import data_download, profile_settings
 from .account_deletion import delete_account, disconnect_strava, is_busy
-from .export import EXPORT_SECONDS, ExportTooLarge, build_export
+from .cache_lock import add_if_free
+from .confirm_first import question
+from .export import CONTACT, MAX_UPLOAD_MB
 from .forms import UserDeleteForm, UserProfileForm
 from .map_tiles import get_map_tile_config
-from .models import UserProfile
+from .models import DataDownload, UserProfile
 from .new_client import client_for_everyone
-from .ratelimit import hit, refund, wait_text
+from .ratelimit import hit, wait_text
 from .tasks import clean_up_deleted_user
 from .unsubscribe import read_token
 from .usage_stats import usage_stats
@@ -307,56 +309,126 @@ def strava_unlink_view(request):
     return redirect("strava-connection")
 
 
-EXPORT_LOCK_KEY = "zz-lock:data_export"  # "zz-": culled last, see core/ratelimit.py
-EXPORT_LOCK_SECONDS = 60  # outlives a worker that gunicorn kills, so the lock cannot stick
+PART_LOCK_KEY = "zz-lock:data_part:%s"  # by user. "zz-": culled last, see core/ratelimit.py
+PART_LOCK_SECONDS = 60  # outlives a worker that gunicorn kills, so the lock cannot stick
+PART_LIMITS = [(60, 3600)]
 
 
 def _export_page(request, error=None, status=200):
-    return render(request, "account/data_export.html", {"error": error}, status=status)
+    """The page in its present state: nothing, waiting, ready, failed or too large."""
+    download = DataDownload.objects.filter(user=request.user).first()
+    state = data_download.current_status(download)
+    context = {
+        "error": error,
+        "state": state,
+        "download": download,
+        "contact": CONTACT,
+        "upload_limit": MAX_UPLOAD_MB,
+        "zone": _user_timezone(request.user),
+    }
+    if state == DataDownload.Status.WAITING:
+        context["may_be_lost"] = data_download.may_be_lost(download)
+    elif state == DataDownload.Status.READY:
+        context["parts"] = download.parts.order_by("number").values("number", "size_bytes")
+        context["upload_parts"] = data_download.upload_parts(request.user)
+        context["not_offered"] = data_download.uploads_not_offered(request.user)
+    return render(request, "account/data_export.html", context, status=status)
 
 
 @login_required
 @require_http_methods(["GET", "HEAD", "POST"])
 def data_export(request):
-    """Download all of the signed-in user's data as a ZIP, built within the request.
-
-    ``core.urls`` asks the user to confirm before a POST.
-    """
+    """The page of the data download. A POST has it prepared; ``core.urls`` asks the user to confirm before that."""
     if request.method != "POST":
         return _export_page(request)
-    # The own limit first, so that a request over it leaves the lock alone
-    allowance = hit("data_export", request.user)
+    allowance = data_download.request_download(request.user)
     if not allowance.allowed:
-        return _export_page(request, f"You can export again in {wait_text(allowance)}.", 429)
-    # One export at a time, so that the other web worker stays free
-    if not cache.add(EXPORT_LOCK_KEY, 1, EXPORT_LOCK_SECONDS):
-        refund(allowance)
-        return _export_page(request, "Another export is running. Please try again in a minute.", 429)
-    try:
-        archive = tempfile.SpooledTemporaryFile(max_size=8 * 1024 * 1024)
+        return _export_page(request, f"You can prepare your data again in {wait_text(allowance)}.", 429)
+    return redirect("data_export")
+
+
+@login_required
+@require_http_methods(["POST"])
+def data_export_delete(request):
+    data_download.delete_ready(request.user)
+    return redirect("data_export")
+
+
+class PartResponse(FileResponse):
+    """A file that is sent as an attachment, and what to do once it is sent or the connection breaks."""
+
+    def __init__(self, file, filename, on_close):
+        super().__init__(file, as_attachment=True, filename=filename, content_type="application/zip")
+        self.on_close = on_close
+        self["Cache-Control"] = "no-store"
+        self["X-Content-Type-Options"] = "nosniff"
+
+    def close(self):
+        # First: the end of the request, which closing signals, closes the database connection
         try:
-            build_export(request.user, archive, monotonic() + EXPORT_SECONDS)
-        except ExportTooLarge:
-            archive.close()
-            refund(allowance)
-            return _export_page(request, "Your export is too large to build here. Please contact us.", 503)
-        except Exception as exc:
-            archive.close()
-            refund(allowance)
-            # Type only: exception texts can carry personal data
-            logger.error("Data export failed for user %s: %s", request.user.id, type(exc).__name__)
-            return _export_page(request, "The export failed. Please try again.", 500)
-        archive.seek(0)
-        response = FileResponse(
-            archive,
-            as_attachment=True,
-            filename=f"slopelog-export-{datetime.now(pytz.utc):%Y-%m-%d}.zip",
-            content_type="application/zip",
-        )
-        response["Cache-Control"] = "no-store"
+            self.on_close()
+        finally:
+            super().close()
+
+
+def _send_part(request, name, find):
+    """Send a part of the download if the user may have it now.
+
+    ``find`` gets the download and returns a function that builds the file, or None if there is no such part.
+    """
+    if not data_download.confirmed_lately(request):
+        answer = question(request, reverse("data_export"))
+        if answer:
+            return answer
+    download = data_download.ready_download(request.user)
+    build = download and find(download)
+    if not build:
+        raise Http404
+    # One at a time per person, so that nobody holds both web workers
+    key, token = PART_LOCK_KEY % request.user.pk, get_random_string(16)
+    if not add_if_free(key, token, PART_LOCK_SECONDS):
+        return _export_page(request, "Another part is still being sent. Please try again in a minute.", 429)
+
+    def release():
+        if cache.get(key) == token:
+            cache.delete(key)
+
+    response = None
+    try:
+        allowance = hit("data_part", request.user, PART_LIMITS)
+        if not allowance.allowed:
+            return _export_page(request, f"You can download more parts in {wait_text(allowance)}.", 429)
+        response = PartResponse(build(), f"slopelog-{download.requested_on:%Y-%m-%d}-{name}.zip", release)
         return response
     finally:
-        cache.delete(EXPORT_LOCK_KEY)
+        if response is None:
+            release()
+
+
+@login_required
+@require_http_methods(["GET"])
+def data_export_part(request, number):
+    """One ZIP of the user's prepared download."""
+
+    def find(download):
+        part = download.parts.filter(number=number)
+        if part.exists():
+            return lambda: io.BytesIO(get_object_or_404(part).data)  # it may have been deleted by then
+
+    return _send_part(request, f"part-{number}", find)
+
+
+@login_required
+@require_http_methods(["GET"])
+def data_export_files(request, first, last):
+    """A ZIP of the user's uploaded files with these ids, straight from where they are stored."""
+
+    def find(_download):
+        uploads = data_download.uploads_between(request.user, first, last)
+        if uploads.exists():
+            return lambda: data_download.zip_uploads(uploads)
+
+    return _send_part(request, f"files-{first}-{last}", find)
 
 
 def privacy_policy(request):
@@ -373,6 +445,7 @@ def privacy_policy(request):
         "turnstile_on": turnstile_enabled(),
         "bulk_import": settings.BULK_IMPORT_ENABLED,
         "error_reports": bool(settings.ERROR_REPORT_EMAIL),
+        "upload_limit": MAX_UPLOAD_MB,
         "retention_days": settings.UNVERIFIED_USER_RETENTION_DAYS,
     }
     return render(request, "base/privacy.html", context)
