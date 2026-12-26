@@ -382,8 +382,9 @@ def lap_case(method):
             (PisteRide.objects.create(lap=lap, piste=piste, timestamp=added_at), "piste_add"),
         )
         for ride_added, kind in added:
+            after = {"timestamp": added_at.isoformat()}
             RideCorrection.objects.create(
-                activity_id=lap.activity_id, kind=kind, ride_id=ride_added.pk, activity_version=1
+                activity_id=lap.activity_id, kind=kind, ride_id=ride_added.pk, after=after, activity_version=1
             )
         return ids
 

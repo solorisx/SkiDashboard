@@ -2525,7 +2525,8 @@ class ActivityParser:
         """
         The latest ride from the end of a recording's last lap on, if any.
 
-        Without the lifts that the user added for after the recording's end: the recording does not hold them.
+        Without the lifts that the user added for after the recording's end: the recording does not hold them. One of an
+        added lap for a time up to that end counts like any other ride.
         """
         if lap.end_time is None:
             return None

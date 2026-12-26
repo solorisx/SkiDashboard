@@ -10,7 +10,7 @@ from typing import NamedTuple
 from django.contrib.gis.geos import LineString
 from django.db.models import Q
 
-from activities.added_laps import lap_keys
+from activities.added_laps import added_pistes, lap_keys
 from activities.models import Activity, LiftRide, PisteRide, RideCorrection
 from activities.utils.seasons import get_season_bounds, local_date
 from osm import area_map, history
@@ -262,17 +262,19 @@ def day_rides(scope, user, activity_ids, bounds=None):
     )
     cutoff = cutoff_of(scope)
     piste_rides, ways = _day_piste_rides(scope.mine(PisteRide), activity_ids, cutoff)
-    # The pistes that the user added or changed, for added laps and for what is listed
+    # What the user added or changed, for added laps and for what is listed
+    piste_kinds = (RideCorrection.Kind.PISTE_ADD, RideCorrection.Kind.PISTE_EDIT)
     corrected = list(
         RideCorrection.objects.filter(
             activity__in=activity_ids,
             activity__user=user,
-            kind__in=(RideCorrection.Kind.PISTE_ADD, RideCorrection.Kind.PISTE_EDIT),
-        ).values_list("ride_id", "kind")
+            kind__in=(*piste_kinds, RideCorrection.Kind.LIFT_ADD),
+        ).values_list("activity_id", "kind", "ride_id", "after")
     )
-    by_hand = {ride_id for ride_id, kind in corrected if kind == RideCorrection.Kind.PISTE_ADD}
+    added = added_pistes(corrected)
     lift_keys, piste_keys = lap_keys(
-        map(_of_run, lift_rides), [(*_of_run(ride), ride["id"] in by_hand) for ride in piste_rides]
+        map(_of_run, lift_rides),
+        [(*_of_run(ride), added(ride["lap__activity_id"], ride["id"], ride["timestamp"])) for ride in piste_rides],
     )
     for ride, key in zip(lift_rides + piste_rides, lift_keys + piste_keys):
         ride["lap_id"] = key  # from here on, an added lap is a lap like any other
@@ -303,7 +305,7 @@ def day_rides(scope, user, activity_ids, bounds=None):
             }
         )
     borrowed = _borrowed_labels(piste_rides, pistes)
-    changed = {ride_id for ride_id, _ in corrected}
+    changed = {ride_id for _, kind, ride_id, _ in corrected if kind in piste_kinds}
     by_lap = defaultdict(list)
     for ride in piste_rides:
         by_lap[ride["lap__activity_id"], ride["lap_id"]].append(ride)

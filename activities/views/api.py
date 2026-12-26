@@ -603,6 +603,10 @@ def _move_target_not_found():
     return JsonResponse({"error": "Lap not found or does not belong to this activity."}, status=404)
 
 
+def _added_lap_there():
+    return JsonResponse({"error": "There is an added lap at that time."}, status=400)
+
+
 def _day_busy():
     return JsonResponse({"error": "This day is being updated. Please try again in a moment."}, status=409)
 
@@ -699,6 +703,8 @@ def lift_ride_api(request, lift_ride_id=None):
             )
         except ride_edits.Busy:
             return _day_busy()
+        except ride_edits.NoRoom:
+            return _added_lap_there()
         except ride_edits.Gone as gone:
             return _move_target_not_found() if str(gone) == "target" else _lift_ride_not_found()
         return HttpResponse(status=204)
@@ -738,6 +744,8 @@ def lift_ride_api(request, lift_ride_id=None):
             ride_edits.add_lift_ride(request.user, lap.activity_id, lap.pk, aerialway, time_of_day, uphill)
         except ride_edits.Busy:
             return _day_busy()
+        except ride_edits.NoRoom:
+            return _added_lap_there()
         except ride_edits.Gone:
             return _lap_not_found()
         return HttpResponse(status=201)

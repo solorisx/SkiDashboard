@@ -22,7 +22,7 @@ from osm.models import Aerialway, Piste, Station
 from osm.nearby import along, gone_parts, pistes_from, pistes_near
 
 from .activity_parser import NEWER_PISTE_METERS, REDRAWN_PISTE_SHARE, _leg_uphill, _stations_along_lifts
-from .added_laps import lap_keys
+from .added_laps import added_pistes, lap_keys, minute_of
 from .badges import assign_badges, schedule_badge_refresh
 from .corrections import record, snapshot
 from .days import _counted_q, _day_piste_rides, _text, _whole_pistes
@@ -56,7 +56,10 @@ class AlreadyInRun(Exception):
 
 
 class NoRoom(Exception):
-    """The minute of an added lap is in a run, a ride or another recording, or the day has no run."""
+    """The minute of an added lap is in a run, a ride or another recording, or the day has no run.
+
+    Also: a lift would join an added lap.
+    """
 
 
 class Gone(Exception):
@@ -87,9 +90,19 @@ def _of_run(ride):
 
 def _keys(activity_id, lifts, pistes):
     """``added_laps.lap_keys`` of the day's rides."""
-    rows = RideCorrection.objects.filter(activity=activity_id, kind=RideCorrection.Kind.PISTE_ADD)
-    added = set(rows.values_list("ride_id", flat=True))
-    return lap_keys(map(_of_run, lifts), [(*_of_run(ride), ride.pk in added) for ride in pistes])
+    kinds = (RideCorrection.Kind.PISTE_ADD, RideCorrection.Kind.LIFT_ADD)
+    rows = RideCorrection.objects.filter(activity=activity_id, kind__in=kinds)
+    added = added_pistes(rows.values_list("activity_id", "kind", "ride_id", "after"))
+    piste_rides = [(*_of_run(ride), added(activity_id, ride.pk, ride.timestamp)) for ride in pistes]
+    return lap_keys(map(_of_run, lifts), piste_rides)
+
+
+def _check_no_added_lap(activity, timestamp):
+    """``NoRoom`` for the minute of an added lap: a lift put there would be a part of it."""
+    pistes = list(PisteRide.objects.filter(lap__activity=activity).select_related("lap"))
+    keys = _keys(activity.pk, (), pistes)[1]
+    if any(isinstance(key, tuple) and key[1] == minute_of(timestamp) for key in keys):
+        raise NoRoom
 
 
 def _run_pistes(lap):
@@ -254,6 +267,11 @@ def _new_ways(lap, pistes, present):
     return [wanted[pk] for pk in along(lap.geom, lap.start_position, wanted)]
 
 
+def _in_run(lap, first, index):
+    """The time of the way ``index`` of a piste from ``first`` on: one second apart, and not past the end of the run."""
+    return min(first + timedelta(seconds=index), lap_end(lap))
+
+
 def add_piste(user, activity_id, lap_id, pistes, seen):
     """One ride per way, one second apart from the start of the run. Ways that the run has already stay as they are."""
     with _correction(user, activity_id, seen) as activity:
@@ -264,7 +282,7 @@ def add_piste(user, activity_id, lap_id, pistes, seen):
         if not new:
             raise AlreadyInRun
         for index, piste in enumerate(new):
-            ride = PisteRide.objects.create(lap=lap, piste=piste, timestamp=lap.start_time + timedelta(seconds=index))
+            ride = PisteRide.objects.create(lap=lap, piste=piste, timestamp=_in_run(lap, lap.start_time, index))
             record(activity, RideCorrection.Kind.PISTE_ADD, ride.pk, None, snapshot(ride))
 
 
@@ -289,7 +307,7 @@ def swap_piste(user, activity_id, lap_id, piste_id, pistes, seen):
                 continue
             before = snapshot(ride) if ride else None
             ride = ride or PisteRide(lap=lap)
-            ride.piste, ride.timestamp = piste, start + timedelta(seconds=index)
+            ride.piste, ride.timestamp = piste, _in_run(lap, start, index)
             ride.save()
             kind = RideCorrection.Kind.PISTE_EDIT if before else RideCorrection.Kind.PISTE_ADD
             record(activity, kind, ride.pk, before, snapshot(ride))
@@ -424,6 +442,7 @@ def add_lift_ride(user, activity_id, lap_id, aerialway, time_of_day, uphill, see
     with _correction(user, activity_id, seen) as activity:
         lap = _lap_of(lap_id, activity)
         timestamp = _instant(activity, lap, time_of_day, seen)
+        _check_no_added_lap(activity, timestamp)
         ride = LiftRide.objects.create(aerialway=aerialway, timestamp=timestamp, lap=lap, uphill=uphill)
         record(activity, RideCorrection.Kind.LIFT_ADD, ride.pk, None, snapshot(ride))
     return ride
@@ -437,6 +456,7 @@ def edit_lift_ride(
         ride = _ride_of(ride_id, activity)
         target = _lap_of(lap_id, activity, "target") if lap_id else None
         before = snapshot(ride)
+        held = ride.lap_id, minute_of(ride.timestamp)
         if aerialway:
             ride.aerialway = aerialway
         if target:
@@ -445,6 +465,9 @@ def edit_lift_ride(
             ride.timestamp = _instant(activity, ride.lap, time_of_day, seen)
         if uphill is not None:
             ride.uphill = uphill
+        # A ride of an added lap may be changed where it is
+        if (ride.lap_id, minute_of(ride.timestamp)) != held:
+            _check_no_added_lap(activity, ride.timestamp)
         ride.save()
         record(activity, RideCorrection.Kind.LIFT_EDIT, ride.pk, before, snapshot(ride))
 

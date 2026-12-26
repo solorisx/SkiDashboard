@@ -1510,6 +1510,68 @@ class AddedLaps(AddedLapTestCase):
         self.assertIn("Long run", [piste["name"] for piste in response.json()["runs"][0]["pistes"]])
         self.assertEqual(response.json()["laps"], [])
 
+    def pistes_stamped(self, *times):
+        """The new piste's ways as rides of the second run at the times, logged as added to the run."""
+        rides = [PisteRide.objects.create(lap=self.laps[1], piste=self.new_way, timestamp=at) for at in times]
+        for ride in rides:
+            RideCorrection.objects.create(activity=self.activity, kind="piste_add", ride_id=ride.pk, activity_version=1)
+        return rides
+
+    def test_a_swap_near_the_end_of_a_run_stays_within_it(self):
+        ways = [make_piste(self.area) for _ in range(3)]
+        x, y = ways[0].geom.coords[0]
+        for way in ways:
+            way.name, way.geom = "Three ways", LineString((x, y + 0.03), (x + 0.01, y + 0.04), srid=4326)
+            way.save()
+        end = tokyo("09:35")
+        PisteRide.objects.create(lap=self.laps[1], piste=self.new_way, timestamp=end - timedelta(seconds=1))
+        body = {"piste_ids": [way.pk for way in ways], "revision": self.revision()}
+        url = self.url(f"/runs/{self.laps[1].pk}/pistes/{self.new_way.pk}")
+        response = self.client.put(url, json.dumps(body), content_type="application/json")
+        self.assertEqual(response.status_code, 200, response.content)
+        times = list(PisteRide.objects.filter(piste__in=ways).values_list("timestamp", flat=True))
+        self.assertEqual(sorted(times), [end - timedelta(seconds=1), end, end])
+        self.assertEqual(response.json()["laps"], [])
+        url = self.url(f"/runs/{self.laps[1].pk}/pistes/{ways[0].pk}?revision={self.revision()}")
+        response = self.client.delete(url)
+        self.assertEqual(response.status_code, 200, response.content)
+        self.assertFalse(PisteRide.objects.filter(piste__in=ways).exists())
+
+    def test_ways_stored_past_the_end_of_a_run_are_the_runs(self):
+        # The run's end at the end of a minute: what is past it can be in the next one
+        Lap.objects.filter(pk=self.laps[1].pk).update(end_time=tokyo("09:35") + timedelta(seconds=59))
+        for seconds in (59, 60):
+            with self.subTest(seconds=seconds):
+                end = tokyo("09:35") + timedelta(seconds=seconds)
+                rides = self.pistes_stamped(end - timedelta(seconds=1), end, end + timedelta(seconds=1))
+                data = self.get()
+                self.assertEqual(data["laps"], [])
+                self.assertEqual(data["runs"][1]["pistes"][0]["ride_ids"], [ride.pk for ride in rides])
+                self.assertEqual(self.entries()[1][2], ["Missed run"])
+                self.assert_error(self.delete_lap(self.at("09:36")), 404, "not_found")
+                url = self.url(f"/runs/{self.laps[1].pk}/pistes/{self.new_way.pk}?revision={self.revision()}")
+                self.assertEqual(self.client.delete(url).status_code, 200)
+                self.assertFalse(PisteRide.objects.filter(piste=self.new_way).exists())
+
+    def test_no_lift_goes_into_the_minute_of_an_added_lap(self):
+        recorded = self.lift_ride(self.laps[1], tokyo("09:25"))
+        self.added(time="09:15")
+        before = self.state()
+        self.assert_error(self.change(recorded, time="09:15"), 422, "no_room")
+        self.assert_error(self.add(time="09:15"), 422, "no_room")
+        response = self.old_add(time_of_day="09:15")
+        self.assertEqual(response.status_code, 400, response.content)
+        body = json.dumps({"timestamp": "09:15"})
+        response = self.client.patch(f"/api/lift-ride/{recorded.pk}/", body, content_type="application/json")
+        self.assertEqual(response.status_code, 400, response.content)
+        self.assertEqual(self.state(), before)
+        # The lap's own lift can be changed where it is
+        added = LiftRide.objects.get(lap=self.laps[1], aerialway=self.other_lift)
+        response = self.change(added, lift_id=self.lift.pk, time="09:15")
+        self.assertEqual(response.status_code, 200, response.content)
+        self.assertEqual([lift["lift_id"] for lift in response.json()["laps"][0]["lifts"]], [self.lift.pk])
+        self.assertEqual(self.delete_lap(self.at("09:15")).status_code, 200)
+
     def test_the_run_swaps_to_a_piste_of_the_added_lap(self):
         self.added(time="09:15", pistes=[[self.new_way]])
         # The lap is stored on the second run: that run can still get the piste

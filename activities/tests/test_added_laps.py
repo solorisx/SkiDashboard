@@ -30,6 +30,17 @@ class LapKeyTests(SimpleTestCase):
         self.assertEqual(keys[0], [(1, at(3)), (1, at(3)), 1, 1, (1, at(12)), 2])
         self.assertEqual(keys[1], [(1, at(3)), 1, 1, (1, at(12)), 2])
 
+    def test_a_minute_that_the_run_takes_part_of_is_the_runs(self):
+        def at(minute, second=0):
+            return datetime(2026, 1, 15, 9, minute, second, tzinfo=timezone.utc)
+
+        def ride(timestamp):
+            return 1, at(5, 30), at(10, 30), timedelta(minutes=5), timestamp, True
+
+        pistes = [ride(at(5, 10)), ride(at(10, 40)), ride(at(4, 59)), ride(at(11))]
+
+        self.assertEqual(lap_keys((), pistes)[1], [1, 1, (1, at(4)), (1, at(11))])
+
 
 class AddedLiftAfterTheEndTests(EdgeTestCase):
     """An earlier recording, from 06:00 to 06:30 with a run to 06:10. The one parsed begins at the top at 08:00."""
