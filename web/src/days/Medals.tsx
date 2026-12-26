@@ -2,6 +2,7 @@ import { Link } from "react-router";
 
 import type { Day } from "../api/days";
 import { link } from "../app/ui";
+import { formatDate } from "../format";
 import { Medal } from "../lines/Medal";
 import { t } from "../messages/badges";
 import { LANGUAGE } from "../messages/language";
@@ -49,10 +50,16 @@ function shortName({ family, step, area, place }: Badge) {
   return badgeName({ family, step: step ?? null });
 }
 
-function Row({ badge }: { badge: Badge }) {
+/** One badge in a list that is a `@container`. */
+export const badgeRow =
+  "flex items-center gap-x-4 border-b border-border px-[min(1rem,4vw)] py-3 last:border-0 @max-[14rem]:flex-col @max-[14rem]:gap-y-2 @max-[14rem]:text-center";
+
+/** With `date`, the day it was earned stands beside the level. */
+export function Row({ badge, date }: { badge: Badge; date?: string }) {
   const short = shortName(badge);
+  const level = t(`rarity.${badge.rarity}`);
   return (
-    <li className="flex items-center gap-x-4 border-b border-border px-[min(1rem,4vw)] py-3 last:border-0 @max-[14rem]:flex-col @max-[14rem]:gap-y-2 @max-[14rem]:text-center">
+    <li className={badgeRow}>
       <Medal family={badge.family} rarity={badge.rarity} />
       <span className="flex min-w-0 flex-col">
         <span className="leading-tight font-semibold hyphens-auto">{short ?? badge.name}</span>
@@ -62,7 +69,7 @@ function Row({ badge }: { badge: Badge }) {
         ) : (
           badge.description && <span className="pt-0.5 text-sm">{badge.description}</span>
         )}
-        <span className="pt-0.5 text-xs text-text-muted">{t(`rarity.${badge.rarity}`)}</span>
+        <span className="pt-0.5 text-xs text-text-muted">{date ? t("badges.when", { level, date: formatDate(date, "UTC") }) : level}</span>
       </span>
     </li>
   );

@@ -1,58 +1,14 @@
 import { useQuery } from "@tanstack/react-query";
-import type { ReactNode } from "react";
-import { Link, useSearchParams } from "react-router";
+import { useSearchParams } from "react-router";
 
-import { allMostRiddenQuery, type MostRidden, seasonMostRiddenQuery } from "../api/areas";
+import { allMostRiddenQuery, seasonMostRiddenQuery } from "../api/areas";
 import { meQuery } from "../api/me";
 import { columns, Failed, Heading, Loading, Page } from "../app/ui";
-import { beside, gradeOf, LiftSign, liftType, pisteName, PisteSign, schemeAt } from "../lines/signs";
+import { describe, isLift, type Line, pageOf, Row, Target, whereabouts } from "../lines/RiddenRow";
 import { t, tn } from "../messages";
-import { labelOf, type Period, periodOf, searchOf, when } from "./period";
+import { labelOf, type Period, periodOf, when } from "./period";
 import { SeasonSelect } from "./SeasonSelect";
 import { Chevron } from "./Totals";
-
-type Line = MostRidden["lifts"]["items"][number] | MostRidden["pistes"]["items"][number];
-
-const isLift = (line: Line) => "type" in line;
-
-/** The line's own page, in the area it is listed under and of the same period. A line gone from the map has none. */
-const pageOf = (line: Line, period: Period) =>
-  line.area && !line.gone ? `/areas/${line.area.id}/${isLift(line) ? "lifts" : "pistes"}/${line.id}${searchOf(period)}` : null;
-
-/** The name, the sign and what the line is in words. */
-function describe(line: Line) {
-  if ("type" in line) {
-    return { name: line.name, type: liftType(line).text, sign: <LiftSign lift={line} />, large: <LiftSign lift={line} size="md" /> };
-  }
-  const scheme = schemeAt(line.lon, line.lat);
-  const { key } = gradeOf(line.difficulty, scheme);
-  return {
-    name: pisteName(line),
-    type: key === "unknown" ? t("area.noGrade") : t(`line.grade.${key}`),
-    sign: <PisteSign piste={line} scheme={scheme} />,
-    large: <PisteSign piste={line} scheme={scheme} size="md" />,
-  };
-}
-
-/** The area, a number that doesn't fit the sign, and that the line is gone. */
-function whereabouts(line: Line) {
-  const area = [line.area?.name, line.gone ? t("most.gone") : ""].filter(Boolean).join(" · ");
-  return "type" in line ? area : beside(area, line);
-}
-
-const focus = "focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-link";
-
-/** A link to the line's page where it has one. */
-function Target({ line, period, className, children }: { line: Line; period: Period; className: string; children: ReactNode }) {
-  const to = pageOf(line, period);
-  return to ? (
-    <Link to={to} className={`${className} ${focus}`}>
-      {children}
-    </Link>
-  ) : (
-    <div className={className}>{children}</div>
-  );
-}
 
 /** The first of a list, large. */
 function First({ line, period }: { line: Line; period: Period }) {
@@ -82,34 +38,6 @@ function First({ line, period }: { line: Line; period: Period }) {
         <span className="text-[2.5rem] leading-none font-extrabold whitespace-nowrap tabular-nums @max-[14rem]:text-3xl">{line.count}</span>
         <span className="text-sm font-semibold">{said}</span>
       </span>
-    </Target>
-  );
-}
-
-function Row({ line, place, period }: { line: Line; place: number; period: Period }) {
-  const { name, type, sign } = describe(line);
-  const where = whereabouts(line);
-  const kind = type && `${type}, `;
-  const word = ` ${tn(isLift(line) ? "most.rides" : "most.runs", line.count)}`;
-  return (
-    <Target line={line} period={period} className="flex min-h-14 items-center gap-x-3 rounded-[inherit] px-4 py-2 @max-[14rem]:flex-wrap @max-[14rem]:px-2">
-      <span className="min-w-5 text-sm text-text-muted tabular-nums">{place}</span>
-      {sign}
-      {/* The sign says it to the eye only */}
-      <span className="min-w-0 flex-1 @max-[14rem]:basis-32">
-        <span className="block leading-tight font-semibold hyphens-auto">{name}</span>
-        {kind && <span className="sr-only">{kind}</span>}
-        {where && <span className="block text-xs text-text-muted">{where}</span>}
-      </span>
-      <span className="ml-auto shrink-0 text-right leading-tight">
-        <span className="block text-sm text-text-muted">
-          <span className="text-lg font-extrabold text-text-primary tabular-nums">{line.count}</span>
-          {word}
-        </span>
-        <span className="block pt-0.5 text-xs text-text-muted tabular-nums">{tn("line.days", line.days)}</span>
-      </span>
-      {/* Keeps the figures of a row without a page in line with the others */}
-      {pageOf(line, period) ? <Chevron /> : <span className="size-4 shrink-0 @max-[14rem]:hidden" />}
     </Target>
   );
 }

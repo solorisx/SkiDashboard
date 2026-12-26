@@ -9,6 +9,7 @@ import { formatNumber, formatShortMonth } from "../format";
 import type { components } from "../generated/api";
 import { t, tn } from "../messages/season";
 import { BestDays } from "./BestDays";
+import { Badges, MostRidden } from "./Highlights";
 
 type Recap = components["schemas"]["RecapOut"];
 type Season = components["schemas"]["RecapSeason"];
@@ -170,6 +171,8 @@ export function AllSeasons({ recap, children }: { recap: Recap; children: ReactN
       <p className={`text-lg leading-snug text-text-secondary ${ridden ? "pt-2" : "pt-5"}`}>{summary(recap)}</p>
       <Seasons seasons={recap.seasons ?? []} />
       <BestDays best={recap.best} year />
+      <MostRidden period="" label="" />
+      <Badges />
       <section aria-labelledby="recap-areas">
         <div className="flex flex-wrap items-baseline justify-between gap-x-3 pt-7 pb-2">
           <h2 id="recap-areas" className="text-lg font-bold">
@@ -192,15 +195,9 @@ export function AllSeasons({ recap, children }: { recap: Recap; children: ReactN
               </AreaRow>
             );
           })}
-          <li className="border-b border-border">
+          <li>
             <Link to="/areas" className={link}>
               {t("areas.title")}
-              <Arrow />
-            </Link>
-          </li>
-          <li>
-            <Link to="/areas/most-ridden" className={link}>
-              {t("most.entry")}
               <Arrow />
             </Link>
           </li>

@@ -14,6 +14,7 @@ import { t, tn } from "../messages/season";
 import { AllSeasons, AreaRow } from "./AllSeasons";
 import { BestDays } from "./BestDays";
 import { Cost } from "./Cost";
+import { Badges, MostRidden } from "./Highlights";
 import { SeasonPicture } from "./SeasonPicture";
 import { SkiDays } from "./SkiDays";
 
@@ -96,6 +97,8 @@ function Season({ season, period, label }: { season: Recap; period: Period; labe
       <SeasonPicture key={label} label={label} season={season} soFar={period === "this"} />
       <SkiDays dates={season.dates} />
       <BestDays best={season.best} />
+      <MostRidden period={period} label={label} />
+      <Badges range={{ first: season.first ?? "", last: season.last ?? "" }} />
       {season.areas.length > 0 && (
         <section aria-labelledby="recap-areas">
           <h2 id="recap-areas" className="pt-7 pb-2 text-lg font-bold">

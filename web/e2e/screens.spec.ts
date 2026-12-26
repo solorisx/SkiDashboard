@@ -11,7 +11,15 @@ import {
   stravaSync,
 } from "../src/import/fixtures";
 import { strava as stravaExport } from "../src/import/zipFixture";
-import { allSeasons, noRecap, recap, recapArea, seasonCost } from "../src/season/fixtures";
+import {
+  allSeasons,
+  badges as seasonBadges,
+  mostRidden as seasonMost,
+  noRecap,
+  recap,
+  recapArea,
+  seasonCost,
+} from "../src/season/fixtures";
 
 import {
   area as dayArea,
@@ -6050,7 +6058,7 @@ for (const theme of ["light", "dark"] as const) {
       await expect(page.getByText("Loading…")).toBeVisible();
       await checkScreen("season-loading");
       release();
-      await expect(page.getByText("Fictive Peak")).toBeVisible();
+      await expect(page.getByRole("link", { name: /^Fictive Peak/ })).toBeVisible();
     });
   });
 }
@@ -6201,6 +6209,70 @@ for (const theme of ["light", "dark"] as const) {
     });
   });
 }
+
+// The season's page with its most ridden lifts and pistes and its newest badges
+const mockHighlights = async (page: Page, wait?: Promise<void>) => {
+  await page.route("**/api/v1/recap?*", (route) => route.fulfill({ json: recap }));
+  await page.route("**/api/v1/recap", (route) => route.fulfill({ json: allSeasons }));
+  for (const [url, json] of [
+    [MOST, seasonMost],
+    [BADGES_OF, seasonBadges],
+  ] as const) {
+    await page.route(url, async (route) => {
+      await wait;
+      await route.fulfill({ json });
+    });
+  }
+};
+const HIGHLIGHTS = [
+  ["season-highlights", "/app/season?season=2025-2026", /^Badges$/],
+  ["season-all-highlights", "/app/season?season=all", /^Badges\s*6$/],
+] as const;
+
+for (const theme of ["light", "dark"] as const) {
+  test.describe(`${theme}, a season's highlights`, () => {
+    test.use({ theme });
+    for (const [name, path, badges] of HIGHLIGHTS) {
+      test(name, async ({ page, checkScreen }) => {
+        await mockHighlights(page);
+        await page.goto(path);
+        const most = page.getByRole("region", { name: "Most ridden" });
+        await expect(most.getByRole("listitem")).toHaveCount(6);
+        const newest = page.getByRole("region", { name: badges });
+        await expect(newest.getByRole("listitem")).toHaveCount(3);
+        for (const target of await page.locator("#recap-most ~ a, #recap-most ~ ol a, #recap-badges ~ a").all()) {
+          expect((await target.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+        }
+        expect(await overflow(page)).toBeLessThanOrEqual(0);
+        await checkScreen(name);
+        await page.setViewportSize({ width: 320, height: 740 });
+        await page.addStyleTag({ content: "html { font-size: 200% }" });
+        // The sections alone: the months of all seasons are a table of their own
+        for (const found of await page.locator("section:has(#recap-most) *, section:has(#recap-badges) *").all()) {
+          expect(await found.evaluate((at) => at.getBoundingClientRect().right <= innerWidth && at.scrollWidth - at.clientWidth <= 1 || getComputedStyle(at).position === "absolute" || getComputedStyle(at).display === "inline")).toBe(true);
+        }
+        if (name === "season-highlights") expect(await overflow(page)).toBeLessThanOrEqual(0);
+        await checkScreen(`${name}-large-text`);
+      });
+    }
+  });
+}
+
+test("a season: nothing below moves when the most ridden and the badges arrive", async ({ page }) => {
+  for (const [, path] of HIGHLIGHTS) {
+    const answers = gate();
+    await mockHighlights(page, answers.held);
+    await page.goto(path);
+    await expect(page.locator("[data-waiting] li")).toHaveCount(9);
+    const areas = page.getByRole("heading", { level: 2, name: "Areas" });
+    await expect(areas).toBeVisible();
+    const before = (await areas.boundingBox())!.y;
+    answers.release();
+    await expect(page.locator("[data-waiting]")).toHaveCount(0);
+    expect(Math.abs((await areas.boundingBox())!.y - before), path).toBeLessThanOrEqual(1);
+    await page.unrouteAll({ behavior: "wait" });
+  }
+});
 
 const BAR = ["Days", "Areas", "Next", "Passes", "More"];
 const RAIL = ["Days", "Season", "Trips", "Areas", "Next", "Passes", "More"];
