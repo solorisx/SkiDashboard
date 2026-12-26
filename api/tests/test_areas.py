@@ -287,6 +287,113 @@ class SkiDaysInAnArea(AreasTestCase):
         self.assertEqual(self.rows(), 1)
 
 
+class CrossedAreas(AreasTestCase):
+    """Days count for one area but can cross into the next."""
+
+    def setUp(self):
+        super().setUp()
+        self.here, self.there = make_covered_area("Here"), make_covered_area("There")
+        self.own, self.over = make_lift(self.here), make_lift(self.there, kind="t-bar")
+
+    def rows(self, **params):
+        return {area["name"]: (area["lifts"]["ridden"], area["last_visit"]) for area in self.areas(**params)}
+
+    def test_an_area_ridden_from_next_door_is_listed_with_its_last_day_there(self):
+        ride(self.user, self.here, [self.own, self.over], at(2026, 1, 5))
+        ride(self.user, self.here, [self.over], at(2026, 1, 7))
+        ride(self.user, self.here, [self.own], at(2026, 1, 9))
+        ride(self.other, self.here, [self.over], at(2026, 1, 11))
+        self.assertEqual(self.rows(), {"Here": (1, "2026-01-09"), "There": (1, "2026-01-07")})
+        self.assertEqual(self.names(), ["Here", "There"])
+        # Its page agrees on the line, and counts no day of its own
+        found = self.ridden(self.there)
+        self.assertEqual(([line["id"] for line in found["lifts"]], found["days"]), ([self.over.pk], 0))
+
+    def test_a_piste_alone_and_the_totals(self):
+        piste = make_piste(self.there)
+        ride(self.user, self.here, [self.own, piste], at(2026, 1, 5))
+        (row,) = [area for area in self.areas() if area["name"] == "There"]
+        self.assertEqual((row["lifts"]["ridden"], row["pistes"]["ridden"], row["last_visit"]), (0, 1, "2026-01-05"))
+        totals = self.get("/api/v1/areas/totals")
+        self.assertEqual(
+            (totals["lifts"], counts(totals["pistes"])), ({"ridden": 1, "total": 2}, {"ridden": 1, "total": 1})
+        )
+
+    def test_a_shared_line_alone_brings_in_no_area(self):
+        twin = SkiArea.objects.create(osm_id=next(_ids), name="Twin", geom=self.here.geom)
+        ride(self.user, self.here, [self.own, make_piste(self.here)], at(2026, 1, 5))
+        self.assertEqual(self.names(), ["Here"])
+        self.assertEqual(self.ridden(twin)["days"], 0)
+        self.assertEqual(self.get("/api/v1/areas/totals")["lifts"], {"ridden": 1, "total": 1})
+        # Listed for a pass it has no day either: its lines are all those of an area with a day
+        SeasonPass.objects.create(
+            user=self.user, skiarea=twin, price=1, valid_from=date(2020, 1, 1), valid_until=date(2099, 1, 1)
+        )
+        self.assertEqual({a["name"]: a["last_visit"] for a in self.areas()}, {"Here": "2026-01-05", "Twin": None})
+
+    def test_a_piste_that_runs_on_from_a_listed_area_is_shared(self):
+        x, y = _corner(self.here)
+        next_to = SkiArea.objects.create(
+            osm_id=next(_ids), name="Beside", geom=MultiPolygon(Polygon.from_bbox((x + 0.1, y, x + 0.2, y + 0.1)))
+        )
+        ways = [make_piste(self.here), make_piste(next_to)]
+        for way, ends in zip(ways, ((0.098, 0.0999), (0.1001, 0.102))):
+            geom = LineString(*((x + end, y + 0.05) for end in ends), srid=4326)
+            Piste.objects.filter(pk=way.pk).update(name="Long Run", geom=geom)
+        ride(self.user, self.here, ways, at(2026, 1, 5))
+        self.assertEqual(self.names(), ["Here"])
+        self.assertEqual(len(self.ridden(next_to)["pistes"]), 1)
+
+    def test_a_day_of_an_outline_the_app_does_not_cover_explains_no_line(self):
+        outline = SkiArea.objects.create(osm_id=next(_ids), name="Unnamed ski area", geom=self.there.geom)
+        ride(self.user, outline, [self.over], at(2026, 1, 5))
+        self.assertEqual(self.rows(), {"There": (1, "2026-01-05")})
+
+    def test_a_piste_brings_in_an_area_only_over_half_and_the_latest_line_dates_it(self):
+        x, y = _corner(self.there)
+        short, long = make_piste(self.there), make_piste(self.there)
+        for way, start, end in ((short, 0.02, 0.022), (long, 0.022, 0.027)):
+            geom = LineString((x + start, y + 0.05), (x + end, y + 0.05), srid=4326)
+            Piste.objects.filter(pk=way.pk).update(name="Long Run", geom=geom, length=abs(end - start) * 77_000)
+        ride(self.user, self.here, [self.own, short], at(2026, 1, 5))
+        self.assertEqual(self.names(), ["Here"])
+        ride(self.user, self.here, [long], at(2026, 1, 3))
+        self.assertEqual(self.names(), ["Here", "There"])
+        # Two lines there on different days
+        self.assertEqual(self.rows()["There"], (0, "2026-01-05"))
+
+    def test_each_season_by_its_own_rides(self):
+        ride(self.user, self.here, [self.over], at(2025, 1, 5))
+        ride(self.user, self.here, [self.own], at(2026, 1, 5))
+        self.assertEqual(set(self.rows(season="2024-2025")), {"Here", "There"})
+        self.assertEqual(self.rows(season="2025-2026"), {"Here": (1, "2026-01-05")})
+        self.assertEqual(self.rows()["There"], (1, "2025-01-05"))
+
+    def test_a_lift_of_an_excluded_type_brings_in_no_area(self):
+        ride(self.user, self.here, [self.own, self.over], at(2026, 1, 5))
+        self.exclude("t-bar")
+        self.assertEqual(self.names(), ["Here"])
+
+    def test_an_area_the_app_no_longer_covers(self):
+        ride(self.user, self.here, [self.own, self.over], at(2026, 1, 5))
+        SkiArea.objects.filter(pk=self.there.pk).update(name="Unnamed ski area")
+        self.assertEqual(self.names(), ["Here"])
+
+    def test_search_is_unchanged(self):
+        ride(self.user, self.here, [self.own, self.over], at(2026, 1, 5))
+        (row,) = self.areas(q="There")
+        self.assertEqual((row["lifts"]["ridden"], row["last_visit"]), (1, None))
+
+    def test_an_area_on_a_pass_has_the_day_it_was_crossed_into(self):
+        SeasonPass.objects.create(
+            user=self.user, skiarea=self.there, price=1, valid_from=date(2020, 1, 1), valid_until=date(2099, 1, 1)
+        )
+        ride(self.user, self.here, [self.own], at(2026, 1, 5))
+        self.assertEqual(self.rows()["There"], (0, None))
+        ride(self.user, self.here, [self.over], at(2026, 1, 3))
+        self.assertEqual(self.rows()["There"], (1, "2026-01-03"))
+
+
 class Areas(AreasTestCase):
     def test_visited_and_passes(self):
         visited = make_covered_area("Visited", country="CH")

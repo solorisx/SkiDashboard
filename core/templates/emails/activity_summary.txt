@@ -1,7 +1,7 @@
 {% autoescape off %}Slopelog
 
 {{ headline }}
-{% if date_line %}{{ date_line }}
+{% if date_line or device %}{{ date_line }}{% if date_line and device %} · {% endif %}{{ device }}
 {% endif %}{% if names %}
 NEW TO YOU
 {% for name in names %}

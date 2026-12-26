@@ -5483,7 +5483,7 @@
   "paths": {
     "/api/v1/areas": {
       "get": {
-        "description": "Without ``q``: the areas visited in the period or on a pass. With ``q``: covered areas by name.\n\n``pistes`` counts whole pistes: in the total with at least one counted way, ridden once more than half of the\nlength of its counted ways was. Its ``share`` is the ridden percentage of the length of all those ways.",
+        "description": "Without ``q``: the areas visited or crossed into in the period, or on a pass (``_listed``). With ``q``: covered\nareas by name, ``last_visit`` by assigned days only.\n\n``pistes`` counts whole pistes: in the total with at least one counted way, ridden once more than half of the\nlength of its counted ways was. Its ``share`` is the ridden percentage of the length of all those ways.",
         "operationId": "areas",
         "parameters": [
           {

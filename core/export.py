@@ -14,6 +14,7 @@ from xml.sax.saxutils import escape
 from allauth.socialaccount.models import SocialAccount
 from django.db.models import Prefetch
 
+from activities.devices import shown_device
 from activities.models import (
     Activity,
     ActivityBadge,
@@ -43,8 +44,8 @@ README = """Your Slopelog data
 
 slopelog.json  Your account, profile, activities (with laps and lift and piste rides), trips, season passes,
                ticket prices, ignored imports and a list of your uploaded files.
-tracks/        One GPX 1.1 file per activity with a GPS track, named after the activity id in slopelog.json.
-               The tracks hold positions only, without point times.
+tracks/        One GPX 1.1 file per activity with a GPS track, named after the activity id in slopelog.json,
+               with the recording device where it is known. The tracks hold positions only, without point times.
 
 Times are UTC (ISO 8601). Durations are in seconds, distances and altitudes in metres. Speeds are as recorded.
 """
@@ -167,12 +168,15 @@ def _activities(user):
 
 def _gpx(activity):
     name = escape(XML_INVALID.sub("", activity.name))
+    device = escape(XML_INVALID.sub("", shown_device(activity.device_name) or ""))
+    # GPX 1.1 wants it after the name
+    source = f"<src>{device}</src>" if device else ""
     # GeoDjango stores (x, y) = (longitude, latitude)
     points = "".join(f'<trkpt lat="{point[1]:.7f}" lon="{point[0]:.7f}"/>' for point in activity.geom.coords)
     return (
         '<?xml version="1.0" encoding="UTF-8"?>\n'
         '<gpx xmlns="http://www.topografix.com/GPX/1/1" version="1.1" creator="Slopelog">'
-        f"<trk><name>{name}</name><trkseg>{points}</trkseg></trk></gpx>\n"
+        f"<trk><name>{name}</name>{source}<trkseg>{points}</trkseg></trk></gpx>\n"
     )
 
 

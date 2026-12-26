@@ -6551,6 +6551,125 @@ for (const { name, path, mock, filled, empty, stroked, mark } of FORCED) {
   });
 }
 
+// A grade is its colour, and the season chart is read against its key: both stay with forced colours (styles.css)
+const GRADE_SIGNS = ["green", "blue", "red", "black"];
+const KEPT = [
+  { name: "day-signs", path: "/app/days/1", mock: (page: Page) => mockDay(page, busy(40)), grades: GRADE_SIGNS },
+  { name: "area-dots", path: "/app/areas/1", mock: mockNext, grades: GRADE_SIGNS },
+  {
+    name: "season-line",
+    path: "/app/",
+    mock: (page: Page) => page.route(SEASON, (route) => route.fulfill({ json: SEASONS.ahead[0] })),
+    grades: [],
+  },
+];
+
+for (const scheme of ["light", "dark"] as const) {
+  for (const { name, path, mock, grades } of KEPT) {
+    test(`forced-${name}, ${scheme} palette: the colour or its stand-in is there`, async ({ page }, info) => {
+      await page.emulateMedia({ forcedColors: "active", colorScheme: scheme });
+      await page.setViewportSize({ width: page.viewportSize()!.width, height: 1400 });
+      await mock(page);
+      await page.goto(path);
+      await expect(page.locator(grades.length ? `main .bg-sign-${grades[0]}` : 'path[data-line="now"]').first()).toBeVisible();
+      await page.screenshot({ path: `e2e-results/forced/${name}-${info.project.name}-${scheme}.png`, animations: "disabled" });
+      const colour = (value: string) =>
+        page.evaluate((wanted) => {
+          const probe = document.body.appendChild(document.createElement("i"));
+          probe.style.cssText = `forced-color-adjust: none; color: ${wanted}`;
+          const found = getComputedStyle(probe).color;
+          probe.remove();
+          return found;
+        }, value);
+      for (const grade of grades) {
+        await expect.soft(page.locator(`main .bg-sign-${grade}`).first(), grade).toHaveCSS("background-color", await colour(`var(--sl-sign-${grade})`));
+        await expect.soft(page.locator(`main .bg-sign-${grade}`).first(), grade).toHaveCSS("forced-color-adjust", "none");
+      }
+      if (!grades.length) {
+        const [now, before] = [await colour("Highlight"), await colour("CanvasText")];
+        await expect.soft(page.locator('path[data-line="now"]')).toHaveCSS("stroke", now);
+        await expect.soft(page.locator('path[data-line="before"]')).toHaveCSS("stroke", before);
+        await expect.soft(page.locator("main .bg-link")).toHaveCSS("background-color", now);
+        await expect.soft(page.locator("main .bg-text-muted")).toHaveCSS("background-color", before);
+      }
+    });
+  }
+}
+
+// The signs of the map's buttons are pictures, which the dark theme inverts: with forced colours they come in the
+// palette's colour already. Measured in what is painted
+for (const theme of ["light", "dark"] as const) {
+  test.describe(`${theme}, map buttons with forced colours`, () => {
+    test.use({ theme });
+    for (const scheme of ["light", "dark"] as const) {
+      test(`their signs can be seen, ${scheme} palette`, async ({ page }, info) => {
+        await page.emulateMedia({ forcedColors: "active", colorScheme: scheme });
+        await mockNext(page);
+        await page.goto("/app/areas/1");
+        await expect(page.locator("[data-ready]")).toBeVisible();
+        const zoom = [page.locator(".maplibregl-ctrl-zoom-in"), page.locator(".maplibregl-ctrl-zoom-out")];
+        for (const button of zoom) await expect(button).toBeVisible();
+        await page.screenshot({ path: `e2e-results/forced/map-${theme}-${scheme}-${info.project.name}.png`, animations: "disabled" });
+        const credits = page.locator(".maplibregl-ctrl-attrib-button");
+        for (const button of [...zoom, ...((await credits.isVisible()) ? [credits] : [])]) {
+          // The middle of the button, without its border and focus ring
+          const { x, y, width, height } = (await button.boundingBox())!;
+          const side = Math.min(width, height) * 0.6;
+          const picture = await page.screenshot({ clip: { x: x + (width - side) / 2, y: y + (height - side) / 2, width: side, height: side } });
+          const share = await page.evaluate(async (png) => {
+            const bytes = Uint8Array.from(atob(png), (character) => character.charCodeAt(0));
+            const image = await createImageBitmap(new Blob([bytes], { type: "image/png" }));
+            const context = new OffscreenCanvas(image.width, image.height).getContext("2d")!;
+            context.drawImage(image, 0, 0);
+            const { data } = context.getImageData(0, 0, image.width, image.height);
+            const light = Array.from({ length: data.length / 4 }, (_, i) => (data[4 * i]! + data[4 * i + 1]! + data[4 * i + 2]!) / 3);
+            // The corner is ground: the sign is what stands out from it
+            return light.filter((value) => Math.abs(value - light[0]!) > 100).length / light.length;
+          }, picture.toString("base64"));
+          expect.soft(share, (await button.getAttribute("class"))!).toBeGreaterThan(0.03);
+        }
+      });
+
+      test(`the keyboard's focus can be seen on them, ${scheme} palette`, async ({ page }) => {
+        await page.emulateMedia({ forcedColors: "active", colorScheme: scheme });
+        await mockNext(page);
+        await page.goto("/app/areas/1");
+        await expect(page.locator("[data-ready]")).toBeVisible();
+        const zoom = [page.locator(".maplibregl-ctrl-zoom-in"), page.locator(".maplibregl-ctrl-zoom-out")];
+        for (const button of zoom) await expect(button).toBeVisible();
+        const credits = page.locator(".maplibregl-ctrl-attrib-button");
+        // So that a focus given by the test counts as one from the keyboard
+        await page.keyboard.press("Tab");
+        for (const button of [...zoom, ...((await credits.isVisible()) ? [credits] : [])]) {
+          const { x, y, width, height } = (await button.boundingBox())!;
+          const clip = { x: x - 4, y: y - 4, width: width + 8, height: height + 8 };
+          await page.locator(":focus").blur();
+          const without = await page.screenshot({ clip });
+          await button.focus();
+          await expect(button).toBeFocused();
+          const changed = await page.evaluate(async (pictures) => {
+            const [before, after] = await Promise.all(
+              pictures.map(async (png) => {
+                const bytes = Uint8Array.from(atob(png), (character) => character.charCodeAt(0));
+                const image = await createImageBitmap(new Blob([bytes], { type: "image/png" }));
+                const context = new OffscreenCanvas(image.width, image.height).getContext("2d")!;
+                context.drawImage(image, 0, 0);
+                return context.getImageData(0, 0, image.width, image.height).data;
+              }),
+            );
+            let count = 0;
+            for (let i = 0; i < before!.length; i += 4) {
+              if ([0, 1, 2].some((channel) => Math.abs(before![i + channel]! - after![i + channel]!) > 100)) count++;
+            }
+            return count / (before!.length / 4);
+          }, [without.toString("base64"), (await page.screenshot({ clip })).toString("base64")]);
+          expect.soft(changed, (await button.getAttribute("class"))!).toBeGreaterThan(0.05);
+        }
+      });
+    }
+  });
+}
+
 // The browser of the tests is in Zurich, as the demo account is: here the two differ, or the setting was never set
 const syncedAt = { last_synced: "2026-03-20T11:50:00Z" };
 for (const [device, setting, told] of [

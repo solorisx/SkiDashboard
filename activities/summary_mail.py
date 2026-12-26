@@ -7,6 +7,7 @@ from django.urls import reverse
 from django.utils.formats import date_format
 
 from activities import days
+from activities.devices import shown_device
 from activities.utils.seasons import local_date
 from core.new_client import client_enabled_for, day_path
 from core.templatetags.sl_format import num
@@ -93,6 +94,8 @@ def _context(activity):
         "headline": headline,
         # The headline names the area, and the date of a day without rides or area: neither is said twice
         "date_line": "" if date in headline else date,
+        # Data from a device names it, directly under the heading
+        "device": shown_device(activity.device_name) or "",
         "names": names[:MAX_NAMES],
         "more_names": max(len(names) - MAX_NAMES, 0),
         "figures": " · ".join(filter(None, figures)),

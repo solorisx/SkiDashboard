@@ -34,6 +34,7 @@
 @media (forced-colors: active) {
   .bg-ridden,
   .bg-new,
+  .bg-link,
   [class~="aria-pressed:bg-btn-primary-bg"][aria-pressed="true"],
   progress {
     forced-color-adjust: none;
@@ -48,11 +49,22 @@
     border: 1px solid Highlight;
     background: repeating-linear-gradient(135deg, Highlight 0 3px, Canvas 3px 5px);
   }
-  /* The price on the bar of a pass, the key of a map */
-  .bg-text-primary {
+  /* The price on the bar of a pass, the key of a map, last season's key */
+  .bg-text-primary,
+  .bg-text-muted {
     forced-color-adjust: none;
     background: CanvasText;
     box-shadow: 0 0 0 2px Canvas;
+  }
+  /* A grade is its colour */
+  [class*="bg-sign-"] {
+    forced-color-adjust: none;
+  }
+  path[data-line="now"] {
+    stroke: Highlight;
+  }
+  path[data-line="before"] {
+    stroke: CanvasText;
   }
   /* The ring of a badge not yet earned */
   circle.stroke-border {
@@ -64,6 +76,25 @@
   }
   [data-ring] path.stroke-text-secondary {
     stroke: CanvasText;
+  }
+  /* The map's buttons have pictures for signs, which the dark theme inverts. maplibre draws the zoom signs for the
+     palette, not the one of the credits: that one stays dark, on white */
+  .maplibregl-ctrl-icon,
+  .maplibregl-ctrl-attrib-button {
+    filter: none !important;
+  }
+  .maplibregl-ctrl-attrib-button {
+    forced-color-adjust: none;
+    background-color: var(--sl-on-primary) !important;
+  }
+  /* maplibre draws their focus as a shadow. The credits' ring lies outside their white disc */
+  .maplibregl-ctrl button:focus-visible,
+  .maplibregl-ctrl summary:focus-visible {
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
+  }
+  .maplibregl-ctrl summary:focus-visible {
+    outline-offset: 1px;
   }
   progress {
     border: 1px solid CanvasText;
