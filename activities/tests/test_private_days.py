@@ -248,12 +248,14 @@ class ImportTests(StravaApiMixin, TestCase):
         self.streams.assert_not_called()
 
     def test_one_left_out_counts_as_done_and_is_logged_without_its_id(self):
+        # Long, so that it isn't part of the user's own number, which the line does name
+        strava_id = self.load.return_value.id = 98765432101
         sync_status.listed(self.user.id, 1, {})
         with self.assertLogs("activities", "INFO") as logs:
-            sync_strava_activity_task(self.user.id, 42, track=True)
+            sync_strava_activity_task(self.user.id, strava_id, track=True)
         self.assertEqual(sync_status.get(self.user.id)["ok"], 1)
         self.assertTrue(any("was not imported: switched off" in line for line in logs.output))
-        self.assertNotIn("42", "".join(line for line in logs.output if "switched off" in line))
+        self.assertNotIn(str(strava_id), "".join(line for line in logs.output if "switched off" in line))
 
     def test_switched_on_they_come(self):
         switch(self.user, True)
