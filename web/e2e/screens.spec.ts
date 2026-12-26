@@ -5830,3 +5830,99 @@ test("the comparison by keyboard: the way in, the season and what was counted", 
   await page.goBack();
   await expect(page).toHaveURL(/\/app\/passes$/);
 });
+
+// Lists that use the width: two columns from 1100 px, where a page has two things
+const wideDays = {
+  items: Array.from({ length: 24 }, (_, i) => ({
+    ...deviceRows.items[0]!,
+    id: i + 1,
+    date: new Date(Date.UTC(2026, 2, 14 - i * 3)).toISOString().slice(0, 10),
+    area: { id: (i % 4) + 1, name: ["Musterberg", "Beispielalp", "Sampletal", "Probehorn"][i % 4]! },
+    device: null,
+    lift_rides: 9 + (i % 6),
+    new: i % 3 === 0 ? { lifts: 2, pistes: 3 } : { lifts: 0, pistes: 0 },
+  })),
+  count: 24,
+};
+const DAY_LIST = /\/api\/v1\/days(\?.*)?$/;
+const WIDE_PAGES = [
+  {
+    name: "days",
+    path: "/app/",
+    first: "#season-title",
+    second: "main h2 >> text=Season 2025/26",
+    mock: async (page: Page) => {
+      await page.route(DAY_LIST, (route) => route.fulfill({ json: wideDays }));
+      await page.route(SEASON, (route) => route.fulfill({ json: seasonAnswer(every(160, 4, 22), every(165, 7, 18)) }));
+    },
+  },
+  {
+    name: "areas",
+    path: "/app/areas",
+    first: "[data-totals]",
+    second: "main h2:text-is('Visited')",
+    mock: async (page: Page) => {
+      await page.route("**/api/v1/areas*", (route) => route.fulfill({ json: manyAreas }));
+      await page.route(TOTALS, (route) => route.fulfill({ json: passTotals }));
+    },
+  },
+  {
+    name: "most-ridden",
+    path: "/app/areas/most-ridden",
+    first: "main h2 >> text=Lifts",
+    second: "main h2 >> text=Pistes",
+    mock: (page: Page) => page.route(MOST, (route) => route.fulfill({ json: longMost })),
+  },
+  { name: "badges", path: "/app/areas/badges", first: "#near", second: "#earned", mock: (page: Page) => mockBadges(page) },
+  { name: "trip", path: "/app/trips/1", first: "main h1", second: "main h2 >> text=Days", mock: (page: Page) => mockTrips(page) },
+];
+
+/** Whether the second thing stands right of the first and not below it. */
+const sideBySide = async (page: Page, first: string, second: string) => {
+  const [a, b] = [(await page.locator(first).boundingBox())!, (await page.locator(second).boundingBox())!];
+  return b.x >= a.x + a.width && b.y < a.y + 200;
+};
+
+for (const theme of ["light", "dark"] as const) {
+  test.describe(`${theme}, two columns`, () => {
+    test.use({ theme });
+    for (const { name, path, first, second, mock } of WIDE_PAGES) {
+      test(`${name}: two columns on the computer, one with twice the text size`, async ({ page, checkScreen }, info) => {
+        test.skip(info.project.name !== "desktop", "sets its own window sizes");
+        await mock(page);
+        await page.setViewportSize({ width: 1440, height: 900 });
+        await page.goto(path);
+        await expect(page.locator(second)).toBeVisible();
+        await expect(page.locator(first)).toBeVisible();
+        expect(await sideBySide(page, first, second)).toBe(true);
+        if (name === "days") await expect(page.locator("main li")).toHaveCount(wideDays.count);
+        if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/${name}-${theme}.png` });
+        await checkScreen(`two-columns-${name}`);
+        for (const width of [1280, 1100]) {
+          await page.setViewportSize({ width, height: 800 });
+          expect(await sideBySide(page, first, second)).toBe(true);
+          expect(await overflow(page)).toBeLessThanOrEqual(0);
+          if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/${name}-${width}-${theme}.png` });
+        }
+        // Below 1100 px as before: one column of 42 rem
+        await page.setViewportSize({ width: 1099, height: 800 });
+        expect((await page.locator("main").boundingBox())!.width).toBe(672);
+        expect(await sideBySide(page, first, second)).toBe(false);
+        await page.setViewportSize({ width: 1280, height: 800 });
+        await page.addStyleTag({ content: "html { font-size: 200% }" });
+        expect(await sideBySide(page, first, second)).toBe(false);
+        expect(await overflow(page)).toBeLessThanOrEqual(0);
+      });
+    }
+  });
+}
+
+test("days without a season card are one column of the usual width", async ({ page }, info) => {
+  test.skip(info.project.name !== "desktop", "sets its own window size");
+  await page.route(DAY_LIST, (route) => route.fulfill({ json: wideDays }));
+  await page.route(SEASON, (route) => route.fulfill({ json: seasonAnswer([], null) }));
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto("/app/");
+  await expect(page.getByRole("heading", { level: 2 }).first()).toBeVisible();
+  await expect.poll(async () => (await page.locator("main").boundingBox())!.width).toBe(672);
+});

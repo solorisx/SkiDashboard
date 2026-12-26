@@ -296,7 +296,7 @@ export function Totals({
         <>
           {/* The cards name themselves: on a phone the room goes to the list */}
           <h2 className="pt-5 pb-2 font-semibold text-text-secondary max-sm:sr-only">{t("passes.title")}</h2>
-          <ul aria-busy={busy || undefined} className={`grid gap-2 max-sm:pt-3 ${passes.length > 1 ? "sm:grid-cols-2" : ""}`}>
+          <ul aria-busy={busy || undefined} className={`grid gap-2 max-sm:pt-3 ${passes.length > 1 ? "sm:grid-cols-2 @min-[56rem]:grid-cols-1" : ""}`}>
             {passes.map((pass, i) => (
               // Names can repeat: a network and a single area may be called the same
               <li key={`${i}-${pass.name}`}>

@@ -4,7 +4,7 @@ import { Link, useLocation, useNavigate } from "react-router";
 
 import { type DayRow, daysQuery, seasonQuery } from "../api/days";
 import { meQuery } from "../api/me";
-import { action, Failed, Heading, Loading, Page, secondary } from "../app/ui";
+import { action, columns, Failed, Heading, Loading, Page, secondary } from "../app/ui";
 import { OnDemand } from "../app/onDemand";
 import { formatDate, formatNumber } from "../format";
 import { InstallCard } from "../install/prompt";
@@ -199,8 +199,10 @@ export function DaysPage() {
       </>
     );
   }
+  // Without a season card there is one thing on the page: the days
+  const card = !season.data || season.data.now.days > 0 || !!season.data.before;
   return (
-    <Page>
+    <Page wide={card}>
       <Deleted className="pb-2" />
       {/* The button goes below the title where there is no room beside it */}
       <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 pb-3">
@@ -212,9 +214,15 @@ export function DaysPage() {
         </Link>
       </div>
       {readAgain && <ReadAgain />}
-      <SeasonCard query={season} />
-      <InstallCard />
-      <DayList query={query} linked />
+      <div className={card ? columns.narrow : undefined}>
+        <div>
+          <SeasonCard query={season} />
+          <InstallCard />
+        </div>
+        <div>
+          <DayList query={query} linked />
+        </div>
+      </div>
     </Page>
   );
 }
