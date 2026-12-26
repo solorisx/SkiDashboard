@@ -5,6 +5,7 @@ import { Link } from "react-router";
 import { meQuery } from "../api/me";
 import { type Money, passesQuery, type SeasonPass, type TicketDays, ticketDaysQuery } from "../api/passes";
 import { TICKET } from "../app/Nav";
+import { Lead } from "../app/look";
 import { action, Failed, Heading, link, Loading, Page } from "../app/ui";
 import { formatDate, formatNumber } from "../format";
 import { t, tn } from "../messages/passes";
@@ -367,22 +368,27 @@ export function PassesPage() {
     : !passes.isError;
   return (
     <Page>
-      <Heading title={t("passes.title")} className="text-base font-semibold text-text-muted">
-        {t("passes.title")}
-      </Heading>
-      {(lead || loading) && (
-        <p data-lead className={`box-content min-h-[1lh] py-1 ${lead ? "" : "max-sm:min-h-[2lh]"} text-[length:max(1rem,min(1.75rem,9vw))] leading-tight font-extrabold tracking-tight text-balance wrap-break-word hyphens-auto`}>
-          {lead?.text}
-        </p>
-      )}
-      {!lead?.withoutPass && <p className="text-sm text-text-muted">{t("passes.intro")}</p>}
-      {passes.data && me ? (
-        <Passes passes={passes.data} now={now} current={me.current_season} short={lead?.withoutPass === true} />
-      ) : passes.isError ? (
-        <Failed error={passes.error} retry={() => void passes.refetch()} />
-      ) : (
-        <Loading />
-      )}
+      <Lead>
+        <Heading title={t("passes.title")} className="text-base font-semibold text-text-muted">
+          {t("passes.title")}
+        </Heading>
+        {(lead || loading) && (
+          <p data-lead className={`box-content min-h-[1lh] py-1 ${lead ? "" : "max-sm:min-h-[2lh]"} text-[length:max(1rem,min(1.75rem,9vw))] leading-tight font-extrabold tracking-tight text-balance wrap-break-word hyphens-auto`}>
+            {lead?.text}
+          </p>
+        )}
+        {!lead?.withoutPass && <p className="text-sm text-text-muted">{t("passes.intro")}</p>}
+      </Lead>
+      {/* The first card stands on the band's edge; what is only words starts below it */}
+      <div className={passes.data && me ? "max-sm:-mt-8" : "max-sm:pt-5"}>
+        {passes.data && me ? (
+          <Passes passes={passes.data} now={now} current={me.current_season} short={lead?.withoutPass === true} />
+        ) : passes.isError ? (
+          <Failed error={passes.error} retry={() => void passes.refetch()} />
+        ) : (
+          <Loading />
+        )}
+      </div>
     </Page>
   );
 }

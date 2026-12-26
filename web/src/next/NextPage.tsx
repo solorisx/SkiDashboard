@@ -4,6 +4,7 @@ import { Link, useLocation, useSearchParams } from "react-router";
 
 import { allNextQuery, allRiddenQuery, areaMapQuery, type Next, seasonNextQuery, seasonRiddenQuery } from "../api/areas";
 import { meQuery } from "../api/me";
+import { Lead } from "../app/look";
 import { SIGNPOST } from "../app/Nav";
 import { action, Failed, Heading, link, Loading, Page } from "../app/ui";
 import { joinLines, type Line, middle } from "../areas/pistes";
@@ -377,16 +378,18 @@ export function NextPage() {
   const first = data && rank(data.areas, order)[0];
   return (
     <Page>
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <Heading title={t("next.title")} className="text-2xl font-bold">
-          {t("next.title")}
-        </Heading>
-        <DayField date={date} choose={(value) => choose("date", value)} />
-      </div>
+      <Lead>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <Heading title={t("next.title")} className="text-2xl font-bold">
+            {t("next.title")}
+          </Heading>
+          <DayField date={date} choose={(value) => choose("date", value)} />
+        </div>
+      </Lead>
       {/* With large text the buttons go on two rows */}
       {/* There while loading; gone once it is known that no area has anything left */}
       {(!data || rank(data.areas, "most").length > 0) && (
-        <fieldset className="mt-3 min-w-0">
+        <fieldset className="min-w-0 sm:mt-3">
           <legend className="sr-only">{t("next.order")}</legend>
           <div className="flex flex-wrap rounded-lg bg-bg-card ring-1 ring-border-strong">
             {ORDERS.filter((value) => value !== "never" || never).map((value) => (
