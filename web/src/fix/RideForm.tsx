@@ -93,12 +93,7 @@ export function RideForm({
         </p>
         {shown && cancelButton}
       </div>
-      {shown ? (
-        renderPicker(asked, () => {
-          setAsked(true);
-          setPicking(false);
-        })
-      ) : (
+      {!shown && (
         <div className="flex flex-wrap items-center justify-between gap-x-4 rounded-lg border border-border bg-bg-card px-3 py-2">
           {chosen}
           <button
@@ -116,9 +111,15 @@ export function RideForm({
         </div>
       )}
       {!shown && children}
-      <p role="alert" id={errorId} className={`text-sm font-semibold ${error ? "pt-2" : ""}`} style={{ color: "var(--sl-danger-text)" }}>
+      {/* One element in both states, so it is announced once. While picking it stands above the list: below, a long list hides it */}
+      <p role="alert" id={errorId} className={`text-sm font-semibold ${error ? (shown ? "pb-2" : "pt-2") : ""}`} style={{ color: "var(--sl-danger-text)" }}>
         {error?.text}
       </p>
+      {shown &&
+        renderPicker(asked, () => {
+          setAsked(true);
+          setPicking(false);
+        })}
       {!shown && (
         <div className="flex flex-wrap items-center gap-2 pt-3">
           <button type="submit" aria-disabled={busy || undefined} className={`${action} scroll-mb-28 ${dimmed}`}>
