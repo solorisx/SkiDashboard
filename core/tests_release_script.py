@@ -267,7 +267,7 @@ class InputTests(ReleaseTestCase):
 class CheckTests(ReleaseTestCase):
     def test_release(self):
         self.assertEqual(self.step("check"), 0)
-        title = "1.1.0: 2 commits, 1 migration, parser changed"
+        title = f"1.1.0 ({self.tip[:7]}): 2 commits, 1 migration, parser changed"
         self.assertEqual(self.output, {"mode": "release", "base": self.live, "title": title})
         self.assertEqual(self.log, "")
         self.assertEqual(self.api.asked, [self.tip])
@@ -277,7 +277,7 @@ class CheckTests(ReleaseTestCase):
 
     def test_an_older_commit_of_main(self):
         self.assertEqual(self.step("check", RELEASE_SHA=self.first), 0)
-        self.assertEqual(self.output["title"], "1.1.0: 1 commit, 1 migration")
+        self.assertEqual(self.output["title"], f"1.1.0 ({self.first[:7]}): 1 commit, 1 migration")
 
     def test_texts_are_escaped_in_the_summary(self):
         self.step("check")
@@ -295,8 +295,9 @@ class CheckTests(ReleaseTestCase):
         for number in range(51):
             git(folder, "commit", "-q", "--allow-empty", "-m", f"Change {number}")
         git(folder, "push", "-q", "origin", "main")
-        self.step("check", RELEASE_SHA=git(folder, "rev-parse", "HEAD"))
-        self.assertEqual(self.output["title"], "1.1.0: 53 commits, 1 migration, parser changed")
+        sha = git(folder, "rev-parse", "HEAD")
+        self.step("check", RELEASE_SHA=sha)
+        self.assertEqual(self.output["title"], f"1.1.0 ({sha[:7]}): 53 commits, 1 migration, parser changed")
         self.assertEqual(self.summary.count("- Change "), 50)
         self.assertIn("- Change 1\n- and 3 more\n", self.summary)
 
@@ -360,7 +361,7 @@ class CheckTests(ReleaseTestCase):
 
     def test_an_earlier_release_run_that_failed(self):
         self.api.runs = [run_of(1), run_of(2, path=".github/workflows/release.yml", conclusion="failure")]
-        self.assertRefused("Repeat that run")
+        self.assertRefused("release run 2 on the commit failed or was rejected. Take a newer commit")
 
     def test_all_pages_are_read(self):
         self.api.runs = [run_of(number) for number in range(200, 0, -1)] + [run_of(0, conclusion="failure")]

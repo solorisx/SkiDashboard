@@ -35,5 +35,5 @@ Work order (phase numbers are names, not the order):
 
 - **ADR before code** for anything that changes the schema, a public API or the infrastructure. ADRs live in `docs/adr/`.
 - **One issue → one branch → one PR.** Small enough for one agent session.
-- `main` must stay promotable: any commit on it may be fast-forwarded to `production`. Large changes go in behind a setting flag that is off until they're finished, and migrations are expand/contract (ADR-0005). `production` changes only when the owner fast-forwards it.
+- `main` must stay promotable: any commit on it may be fast-forwarded to `production`. Large changes go in behind a setting flag that is off until they're finished, and migrations are expand/contract (ADR-0005). `production` changes only by a release that the owner approves (ADR-0018).
 - Every PR states which issue it closes (`Closes solorisx/slopelog-planning#N`) and passes CI.

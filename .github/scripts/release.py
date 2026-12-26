@@ -6,8 +6,9 @@
     release.py publish    adds the GitHub release to the tag
 
 Inputs come from the environment only. The texts of people (release text, commit titles) go to Git by stdin, to the
-API as JSON and to the summary escaped: never to a shell, the log or an output. The log is public, and so are the
-messages below: they name no such text, and what Git or SSH print is not passed on.
+API as JSON and to the summary escaped: never to a shell or an output, and this script prints none of them. The log
+is public, though, and the runner prints the `env` of each step there: the inputs, the release text included, are
+public as soon as the run starts, also if it is refused. What Git or SSH print is not passed on.
 """
 
 import json
@@ -28,13 +29,18 @@ RELEASE_WORKFLOW = ".github/workflows/release.yml"
 REQUIRED_CHECKS = ("Lint & format", "Dependency audit", "Tests", "Secret scan", "Client")
 HARMLESS = ("success", "skipped", "neutral", "cancelled")
 
-# The parser and the modules it calculates rides with: a change needs a look at the baseline (docs/agents.md)
+# The parser and the modules that decide with it what a day's result is: a change needs a look at the baseline (docs/agents.md)
 PARSER_FILES = (
     "activities/activity_parser.py",
+    "activities/ingest/files.py",
+    "activities/ingest/fit.py",
+    "activities/ingest/track.py",
     "activities/utils/data_processing.py",
     "activities/utils/track_stats.py",
     "osm/geodesy.py",
     "osm/history.py",
+    "osm/models.py",  # which types of lift count
+    "osm/same_areas.py",
     "osm/topology.py",
 )
 
@@ -185,8 +191,8 @@ def check_runs(sha):
             continue
         if run["path"] == RELEASE_WORKFLOW and run["status"] == "completed":
             raise Stop(
-                f"The release run {run['id']} on the commit failed. Repeat that run (all jobs) instead of a new one. "
-                "If its release is not wanted any more, repeat it and cancel it."
+                f"The release run {run['id']} on the commit failed or was rejected. Take a newer commit of main. Or, to "
+                "free this one: repeat that run (all jobs), cancel it once it waits, then start the new one."
             )
         raise Stop(f"The run {run['id']} on the commit failed or has not finished.")
 
@@ -256,7 +262,7 @@ def check():
     added = git("diff", "-z", "--name-only", "--no-renames", "--diff-filter=A", base, sha, "--", "*/migrations/*.py")
     migrations = [path for path in added.split("\0") if path and not path.endswith("/__init__.py")]
     parser = bool(git("diff", "--name-only", "--no-renames", base, sha, "--", *PARSER_FILES))
-    title = f"{version}: {counted(len(titles), 'commit')}, {counted(len(migrations), 'migration')}"
+    title = f"{version} ({sha[:7]}): {counted(len(titles), 'commit')}, {counted(len(migrations), 'migration')}"
     title += ", parser changed" if parser else ""
     append("GITHUB_OUTPUT", f"title={title}\n")
 
@@ -290,7 +296,8 @@ def recheck():
 
 
 def push():
-    # Taken out of the environment first, so that no program started below inherits it
+    # Taken out of the environment first, so that no program started below inherits it. The agent started before this
+    # script and has the key in its own environment until it ends with this step
     key = os.environ.pop("RELEASE_KEY", "").replace("\r\n", "\n").strip()
     if not key:
         raise Stop("The secret RELEASE_KEY is empty or not set. Nothing was pushed.")
