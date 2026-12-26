@@ -194,8 +194,8 @@ def _detail_fields(bulk: BulkDetails) -> dict:
 def _update_busy_note(user: User, filename: str, sha256: str, bulk: BulkDetails, status: str) -> None:
     """Remember a Strava id that was answered with ``BUSY``, so that deleting the day still blocks it.
 
-    The note is a failed row without data. Any other answer for the same file and id
-    removes it. Call under the user row lock.
+    The note is a failed row without data. Any other answer for the same file and id removes it. Call under the user
+    row lock.
     """
     rows = UploadedFile.objects.filter(user=user, sha256=sha256, strava_id=bulk.strava_id)
     if status != BUSY:
