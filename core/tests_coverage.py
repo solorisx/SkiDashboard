@@ -262,7 +262,8 @@ class LandingNumberTests(CoverageTestCase):
 
     def test_count_and_list_share_one_cache(self):
         self.get()
-        with self.assertNumQueries(0):
+        # The one query is the landing page's, for the link to the pass calculator
+        with self.assertNumQueries(1):
             self.get()
             self.client.get(reverse("coverage"))
 
@@ -348,6 +349,8 @@ class NothingToRideTests(CoverageTestCase):
         make_lift(308, 7.0, 46.0)
         with self.assertNumQueries(0):
             self.assertEqual(listed(), [("Verbier", 2)])
+        # Its one query is for the link to the pass calculator
+        with self.assertNumQueries(1):
             self.client.get(reverse("landing"))
         topology.bump()
         self.assertEqual(listed(), [("Verbier", 3)])

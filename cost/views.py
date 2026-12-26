@@ -30,16 +30,16 @@ CALCULATOR_RATE = {"calculator": "10/m/ip"}
 def season_pass_calculator(request):
     """Public: what the areas and days in the address would cost with each listed pass. Stores nothing."""
     query = request.GET
-    refused, wanted, unknown = None, {}, 0
+    refused, wanted, own, unknown = None, {}, {}, 0
     try:
         if "in" in query:
             # limit_get: without it allauth does not count a GET
             if not ratelimit.consume(request, app="cost", action="calculator", config=CALCULATOR_RATE, limit_get=True):
                 return render(request, "429.html", status=429)
-            wanted = calculator.from_address(query)
+            wanted, own = calculator.from_address(query)
         elif "area" in query or "days" in query:
-            wanted = calculator.from_form(query)
-            return redirect(f"{reverse('season_pass_calculator')}?{calculator.address(wanted)}#result")
+            wanted, own = calculator.from_form(query)
+            return redirect(f"{reverse('season_pass_calculator')}?{calculator.address(wanted, own)}#result")
     except calculator.Refused as error:
         refused = str(error)
 
@@ -51,17 +51,21 @@ def season_pass_calculator(request):
         unknown = len(wanted) - len(known)
         wanted = known
         if known:
-            result = calculator.compare(listed, known, today)
+            result = calculator.compare(listed, known, own, today)
     if refused:
         entries = calculator.as_typed(query)
+        # A price that was typed stays in its field
+        fields = {area: price[1] for area, _days, price in entries if price}
     else:
-        entries = sorted(wanted.items(), key=lambda item: listed.areas[item[0]])
+        entries = [(area, days, own.get(area)) for area, days in wanted.items()]
+        entries.sort(key=lambda entry: listed.areas[entry[0]])
+        fields = result["fields"] if result else {}
 
     context = {
         "listed": listed,
         "season": calculator.season_label(listed.year) if listed.year is not None else None,
         "areas": listed.areas.items(),
-        "rows": calculator.form_rows([(area, days) for area, days in entries if area or days]),
+        "rows": calculator.form_rows([entry for entry in entries if entry[0] or entry[1]], listed.areas, fields),
         "max_days": calculator.AREA_DAYS,
         "passes": listed.passes(today),
         "as_of": listed.as_of(),

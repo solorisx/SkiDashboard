@@ -4,8 +4,10 @@ import re
 from datetime import date, datetime, timezone as dt_timezone
 from decimal import Decimal
 from itertools import combinations
+from pathlib import Path
 from unittest import mock
 
+from django.conf import settings
 from django.contrib.auth.models import User
 from django.core.cache import cache
 from django.db import connection
@@ -108,10 +110,21 @@ class PageTests(CalculatorTestCase):
         self.assertIsNotNone(response.context["result"])
         self.assertNotContains(response, "Create account")
 
-    def test_no_script_is_needed(self):
+    def test_only_copying_needs_the_script(self):
         response = self.get(f"in={self.marmot.pk}:5")
-        self.assertNotContains(response, "<script src")
+        script = '<script src="/static/js/calculator.js" defer></script>'
+        self.assertContains(response, script, html=True)
+        self.assertContains(response, "<script src", count=1)
+        # Shown by the script alone
+        self.assertContains(response, '<div class="copy" hidden>')
+        self.assertContains(response, 'role="status" data-copied="Copied"')
         self.assertContains(response, 'method="get"')
+        self.assertNotRegex(response.content.decode(), r"\son[a-z]+=")
+        self.assertNotContains(self.get(), "<script src")
+
+    def test_the_script_shows_the_button_only_with_a_clipboard(self):
+        script = (Path(settings.BASE_DIR) / "static/js/calculator.js").read_text()
+        self.assertLess(script.index("!navigator.clipboard"), script.index("box.hidden = false"))
 
     def test_only_get_and_head(self):
         self.assertEqual(self.client.post(reverse("season_pass_calculator")).status_code, 405)
@@ -149,8 +162,8 @@ class FormTests(CalculatorTestCase):
     def test_the_form_keeps_what_was_chosen_with_one_empty_row(self):
         response = self.get(f"in={self.marmot.pk}:5&in={self.larch.pk}:2")
         self.assertEqual(
-            response.context["rows"],
-            [{"area": self.larch.pk, "days": 2}, {"area": self.marmot.pk, "days": 5}, {"area": None, "days": ""}],
+            [(row["area"], row["days"]) for row in response.context["rows"]],
+            [(self.larch.pk, 2), (self.marmot.pk, 5), (None, "")],
         )
 
     def test_no_more_than_8_rows(self):
@@ -196,7 +209,7 @@ class FormTests(CalculatorTestCase):
         a, b = self.marmot.pk, self.larch.pk
         for query in (f"in={a}:100&in={b}:51", f"area={a}&days=100&area={b}&days=51"):
             rows = self.get(query, status=400).context["rows"]
-            self.assertEqual(rows[:2], [{"area": a, "days": "100"}, {"area": b, "days": "51"}])
+            self.assertEqual([(row["area"], row["days"]) for row in rows[:2]], [(a, "100"), (b, "51")])
 
     def test_the_limits_themselves_are_taken(self):
         self.get(f"in={self.marmot.pk}:100&in={self.larch.pk}:50")
@@ -439,6 +452,199 @@ class AmountTests(CalculatorTestCase):
         self.assertEqual(self.result((self.marmot, 5))["as_of"], "15 Jan 2027")
         self.assertEqual(self.result((self.larch, 5))["as_of"], "2 Jan 2027")
         self.assertContains(self.get(), "as of 20 Jan 2027")
+
+
+class OwnPriceTests(CalculatorTestCase):
+    """The larch has no listed day-ticket price."""
+
+    def setUp(self):
+        super().setUp()
+        TicketPrice.objects.filter(skiarea=self.larch).delete()
+
+    def days(self, price=""):
+        price = f":{price}" if price else ""
+        return f"in={self.marmot.pk}:2&in={self.larch.pk}:10{price}"
+
+    def test_with_the_price_filled_in_the_cheapest_is_named(self):
+        response = self.get(self.days())
+        result = response.context["result"]
+        self.assertEqual(result["head"]["title"], "A day-ticket price is missing")
+        self.assertContains(response, f'name="own-{self.larch.pk}-CHF"')
+        self.assertNotContains(response, f'name="own-{self.marmot.pk}-')
+        self.assertContains(response, "Your day-ticket price at Larch Ridge in CHF")
+        self.assertContains(response, f'href="#own-{self.larch.pk}"')
+        self.assertNotContains(response, "your price")
+
+        response = self.get(self.days("85-CHF"))
+        result = response.context["result"]
+        self.assertEqual(result["head"]["title"], "Two Peaks Card would be cheapest")
+        self.assertIsNone(result["head"]["enter"])
+        self.assertContains(response, "your price")
+        self.assertContains(response, "With your price for: Larch Ridge")
+        self.assertContains(response, 'value="85"')
+        tickets = {ticket["name"]: ticket for ticket in result["tickets"]}
+        self.assertEqual((tickets["Larch Ridge"]["own"], tickets["Larch Ridge"]["price"]), ("CHF\xa085", None))
+        self.assertIsNone(tickets["Marmot Alp"]["own"])
+        # Exact: 2 days at 70 and 10 at 85
+        self.assertEqual(self.rows(result)["Two Peaks Card"]["saves"], "Saves day tickets for CHF\xa0990")
+
+    def test_the_form_puts_the_price_into_the_address(self):
+        a, b = self.marmot.pk, self.larch.pk
+        query = f"area={a}&days=2&area={b}&days=10&own-{b}-CHF=85.50&own-{a}-CHF=&own-999-EUR=5"
+        location = self.get(query, status=302)["Location"]
+        entries = "&".join(f"in={entry}" for entry in sorted([f"{a}:2", f"{b}:10:85.5-CHF"]))
+        self.assertEqual(location, f"{reverse('season_pass_calculator')}?{entries}#result")
+
+    def test_the_copied_address_gives_the_same_result_to_another_visitor(self):
+        query = f"area={self.larch.pk}&days=12&own-{self.larch.pk}-CHF=85"
+        location = self.get(query, status=302)["Location"]
+        first = self.client.get(location).context["result"]
+        self.assertEqual(first["head"]["title"], "Two Peaks Card would be cheapest")
+        other = self.client_class()
+        other.force_login(User.objects.create_user("other", "other@example.com", "pw"))
+        self.assertEqual(other.get(location).context["result"], first)
+
+    def test_a_listed_price_goes_before_the_own_one(self):
+        make_ticket(self.larch, 60)
+        response = self.get(self.days("5-CHF"))
+        result = response.context["result"]
+        tickets = {ticket["name"]: ticket for ticket in result["tickets"]}
+        self.assertEqual((tickets["Larch Ridge"]["own"], tickets["Larch Ridge"]["price"]), (None, "CHF\xa060"))
+        self.assertEqual(self.rows(result)["Day tickets only"]["cost"], "CHF\xa0740")
+        self.assertNotContains(response, "your price")
+        self.assertNotContains(response, f'name="own-{self.larch.pk}-')
+
+    def test_a_listed_price_for_some_days_leaves_the_rest_to_the_own_one(self):
+        make_ticket(self.larch, 60, valid_from=date(2028, 1, 31), valid_until=date(2028, 2, 2))
+        result = self.get(self.days("85-CHF")).context["result"]
+        ticket = next(ticket for ticket in result["tickets"] if ticket["name"] == "Larch Ridge")
+        self.assertEqual((ticket["price"], ticket["own"], ticket["season"]), ("CHF\xa060", "CHF\xa085", None))
+        # 2 at 70, 1 at 60, 9 at 85
+        self.assertEqual(self.rows(result)["Day tickets only"]["cost"], "CHF\xa0965")
+
+    def test_a_euro_area_is_asked_in_euro(self):
+        SkiArea.objects.filter(pk=self.larch.pk).update(country="AT")
+        self.assertContains(self.get(self.days()), f'name="own-{self.larch.pk}-EUR"')
+        # Without a rate the price can't be counted, which is said
+        response = self.get(self.days("60-EUR"))
+        self.assertEqual(response.context["result"]["head"]["title"], "A day-ticket price is missing")
+        self.assertContains(response, "there is no exchange rate for EUR")
+        ComparisonRate.objects.create(currency="EUR", valid_from=date(2027, 1, 1), chf=Decimal("0.9"))
+        result = self.get(self.days("60-EUR")).context["result"]
+        self.assertNotEqual(result["head"]["title"], "A day-ticket price is missing")
+        ticket = next(ticket for ticket in result["tickets"] if ticket["name"] == "Larch Ridge")
+        self.assertEqual(ticket["own"], "EUR\xa060")
+        self.assertEqual([rate["currency"] for rate in result["rates"]], ["EUR"])
+
+    def test_bounds(self):
+        for price in ("0-CHF", "0.5-EUR", "999.99-CHF", "12.34-CHF"):
+            with self.subTest(price):
+                cache.clear()
+                self.get(self.days(price))
+        a = self.larch.pk
+        bad = [
+            "1000-CHF",
+            "999.999-CHF",
+            "1.234-CHF",
+            "-1-CHF",
+            "1e2-CHF",
+            "85",
+            "85-",
+            "85-USD",
+            "85-chf",
+            "85,5-CHF",
+            "NaN-CHF",
+            "Infinity-CHF",
+            "-CHF",
+            "",
+            "85-CHF:1",
+            "9" * 5000 + "-CHF",
+            "%D9%A5-CHF",
+            "<script>alert(1)</script>-CHF",
+            "85-<script>alert(1)</script>",
+        ]
+        queries = [self.days() + f"&in={a}:1:{price}" for price in bad]
+        queries += [
+            f"in={a}:1:5-CHF&in={a}:1:6-CHF",
+            f"area={a}&days=1&own-{a}-CHF=1000",
+            f"area={a}&days=1&own-{a}-CHF=-1",
+            f"area={a}&days=1&own-{a}-USD=5",
+            f"area={a}&days=1&own-<script>alert(1)</script>-CHF=5",
+            f"area={a}&days=1&own-{a}-CHF=<script>alert(1)</script>",
+            f"area={a}&days=1&own-{a}-CHF=5&own-{a}-EUR=5",
+            f"area={a}&days=1&" + "&".join([f"own-{a}-CHF=5"] * 17),
+        ]
+        for query in queries:
+            with self.subTest(query[-60:]):
+                cache.clear()
+                response = self.get(query, status=400)
+                self.assertIsNone(response.context["result"])
+                self.assertContains(response, 'role="alert"', status_code=400)
+                self.assertNotContains(response, "<script>alert", status_code=400)
+                self.assertNotContains(response, "alert(1)", status_code=400)
+
+    def test_a_typed_price_stays_in_a_refused_form(self):
+        a = self.larch.pk
+        for query in (f"in={a}:101:85-CHF", f"area={a}&days=101&own-{a}-CHF=85"):
+            self.assertContains(self.get(query, status=400), f'name="own-{a}-CHF"', status_code=400)
+        response = self.get(f"area={a}&days=101&own-{a}-CHF=1000", status=400)
+        self.assertNotContains(response, 'value="1000"', status_code=400)
+
+    def test_nothing_is_written_to_the_price_tables(self):
+        def prices():
+            return [list(model.objects.order_by("pk").values()) for model in (TicketPrice, PassOffer, ComparisonRate)]
+
+        before = prices()
+        self.client.force_login(User.objects.create_user("skier", "skier@example.com", "pw"))
+        with CaptureQueriesContext(connection) as context:
+            self.get(f"area={self.larch.pk}&days=10&own-{self.larch.pk}-CHF=85", status=302)
+            self.get(self.days("85-CHF"))
+        written = [query["sql"] for query in context.captured_queries if re.match(r"(INSERT|UPDATE)", query["sql"])]
+        self.assertEqual([sql for sql in written if "cost_" in sql.split("(")[0].split(" SET ")[0]], [])
+        self.assertEqual(prices(), before)
+
+
+class SignUpTests(CalculatorTestCase):
+    OWN = "Compare with your own ski days"
+
+    def test_signed_out(self):
+        response = self.get()
+        self.assertContains(response, "Did your pass pay off?")
+        self.assertContains(response, f'href="{reverse("account_signup")}"')
+        self.assertNotContains(response, self.OWN)
+
+    def test_signed_in_with_and_without_the_new_client(self):
+        user = User.objects.create_user("skier", "skier@example.com", "pw")
+        self.client.force_login(user)
+        with self.settings(NEW_CLIENT_ENABLED=True, NEW_CLIENT_USER_IDS=frozenset({user.pk})):
+            response = self.get()
+            self.assertContains(response, f'<a class="button" href="/app/passes/next">{self.OWN}</a>', html=True)
+            self.assertNotContains(response, "Create account")
+        with self.settings(NEW_CLIENT_ENABLED=False):
+            response = self.get()
+            self.assertNotContains(response, self.OWN)
+            self.assertNotContains(response, "Create account")
+
+
+class LandingLinkTests(CalculatorTestCase):
+    def linked(self):
+        response = self.client.get(reverse("landing"))
+        link = f'<a class="covered" href="{reverse("season_pass_calculator")}">Compare season passes</a>'
+        return link in response.content.decode()
+
+    def test_with_two_offers_of_the_season(self):
+        self.assertTrue(self.linked())
+
+    def test_not_with_one_or_none(self):
+        self.two_offer.delete()
+        self.assertFalse(self.linked())
+        PassOffer.objects.all().delete()
+        self.assertFalse(self.linked())
+
+    def test_offers_of_an_earlier_season_do_not_count(self):
+        self.two_offer.delete()
+        make_offer(self.two, 500, valid_from=date(2026, 11, 1), valid_until=date(2027, 4, 30))
+        self.assertFalse(self.linked())
 
 
 class LimitTests(CalculatorTestCase):
