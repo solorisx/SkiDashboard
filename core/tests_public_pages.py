@@ -417,9 +417,35 @@ class ListTests(PublicPagesTestCase):
 
     def test_areas_of_the_calculator(self):
         make_offer(self.evolene, 500)
-        for language in ("de", "fr"):
+        for language in KNOWN:
             names = [name for _id, name in self.get(language, "season_pass_calculator").context["areas"]]
             self.assertLess(names.index("Évolène"), names.index("Larch Ridge"))
+
+    def test_areas_and_passes_by_name_in_every_language(self):
+        oetz = make_area(40, "Ötzhang", geom=square(40, 46.0))
+        zinne = make_area(41, "Zinnenberg", geom=square(41, 46.0))
+        for number in (40, 41):
+            make_lift(number, number, 46.0)
+        make_network("Écrins Card", oetz, zinne)
+        make_network("Fox Card", oetz, zinne)
+        for language in KNOWN:
+            with self.subTest(language):
+                lists = [self.get(language, "coverage").context["countries"]]
+                passes = self.get(language, "coverage_passes").context["passes"]
+                self.assertEqual([one["name"] for one in passes], ["Écrins Card", "Fox Card", "Two Peaks Card"])
+                lists += [one["countries"] for one in passes]
+                swiss = [
+                    [area["name"] for area in areas]
+                    for one in lists
+                    for name, areas in one
+                    if name[:3] in ("Swi", "Sch", "Sui")
+                ]
+                self.assertEqual(
+                    swiss,
+                    [["Évolène", "Marmot Alp", "Ötzhang", "Zinnenberg"]]
+                    + [["Ötzhang", "Zinnenberg"]] * 2
+                    + [["Évolène", "Gebiet 30", "Marmot Alp"]],
+                )
 
     def test_the_number_on_the_front_page(self):
         with mock.patch("core.views._covered_areas", return_value=[{}] * 1234):
@@ -430,10 +456,14 @@ class ListTests(PublicPagesTestCase):
 class NameTests(SimpleTestCase):
     def test_by_name(self):
         names = ["Zermatt", "Évolène", "Ötztal", "Olten", "Oz", "evian"]
-        with translation.override("de"):
-            self.assertEqual(sorted(names, key=by_name), ["evian", "Évolène", "Olten", "Ötztal", "Oz", "Zermatt"])
-        with translation.override("en-us"):
-            self.assertEqual(sorted(names, key=by_name), sorted(names))
+        for language in ("en-us", "de", "fr"):
+            with translation.override(language):
+                self.assertEqual(sorted(names, key=by_name), ["evian", "Évolène", "Olten", "Ötztal", "Oz", "Zermatt"])
+        names = ["Zell", "Øvre", "Oz", "Łomnica", "Lyss", "Loma", "Ærø", "Affe"]
+        ordered = ["Ærø", "Affe", "Loma", "Łomnica", "Lyss", "Øvre", "Oz", "Zell"]
+        self.assertEqual(sorted(names, key=by_name), ordered)
+        # The order doesn't depend on the one before
+        self.assertEqual(sorted(["Évian", "Evian"], key=by_name), sorted(["Evian", "Évian"], key=by_name))
 
     def test_country_names(self):
         for language, name in (("en", "Austria"), ("de", "Österreich"), ("fr", "Autriche")):

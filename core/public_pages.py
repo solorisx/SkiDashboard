@@ -21,11 +21,16 @@ def public_path(request, name, language=None):
     return reverse(name if language == "en" else f"{language}:{name}")
 
 
+# Letters with nothing to take off, so ``normalize`` leaves them as they are and they would come after Z
+ONE_LETTER = str.maketrans({"ø": "o", "Ø": "O", "æ": "ae", "Æ": "Ae", "œ": "oe", "Œ": "Oe", "ł": "l", "Ł": "L"})
+
+
 def by_name(name):
-    """Sorts names as people do: "Österreich" among O. English keeps the order it had."""
-    if (get_language() or "en").startswith("en"):
-        return name
-    letters = unicodedata.normalize("NFKD", name)
+    """Sorts names as people do, the same in every language: "Évolène" among E, "Ötztal" among O, small like capital.
+
+    Names that differ only in that come in a fixed order, by the name itself.
+    """
+    letters = unicodedata.normalize("NFKD", name.translate(ONE_LETTER))
     return "".join(letter for letter in letters if not unicodedata.combining(letter)).casefold(), name
 
 

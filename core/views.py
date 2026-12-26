@@ -154,7 +154,7 @@ def coverage(request):
 
 
 def _by_country(ski_areas):
-    """``[(country, areas)]`` of dicts with a ``country`` code; the areas keep their order within a country.
+    """``[(country, areas)]`` of dicts with a ``country`` code; both by name.
 
     Each with its "14 lifts" as ``lifts``, made once per number: a tag for each of thousands of rows is slow.
     """
@@ -168,7 +168,7 @@ def _by_country(ski_areas):
         return names[area["country"]]
 
     # Areas without a country go last, under "Other"
-    ordered = sorted(ski_areas, key=lambda area: (not name_of(area), by_name(name_of(area))))
+    ordered = sorted(ski_areas, key=lambda area: (not name_of(area), by_name(name_of(area)), by_name(area["name"])))
     return [(name or _("Other"), list(areas)) for name, areas in groupby(ordered, key=name_of)]
 
 
@@ -200,7 +200,7 @@ def _passes(season_start, season_end):
             }
     return [
         {"name": name, "area_count": len(areas), "countries": _by_country(areas.values())}
-        for name, areas in passes.items()
+        for name, areas in sorted(passes.items(), key=lambda item: by_name(item[0]))
     ]
 
 
