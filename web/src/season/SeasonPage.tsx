@@ -9,6 +9,7 @@ import { SeasonSelect } from "../areas/SeasonSelect";
 import { newText } from "../days/newText";
 import { formatDate, formatDateRange, formatNumber } from "../format";
 import type { components } from "../generated/api";
+import { NewChip } from "../lines/NewChip";
 import { t, tn } from "../messages/season";
 import { AllSeasons, AreaRow } from "./AllSeasons";
 import { BestDays } from "./BestDays";
@@ -39,7 +40,7 @@ function SeasonArea({ area, search }: { area: Area; search: string }) {
         <span className="block text-sm">
           {area.first_time && <b className="font-semibold">{t("recap.firstTime")}</b>}
           {area.first_time && isNew && " · "}
-          {isNew && <span className="font-semibold text-link">{isNew}</span>}
+          {isNew && <NewChip>{isNew}</NewChip>}
         </span>
       )}
     </AreaRow>

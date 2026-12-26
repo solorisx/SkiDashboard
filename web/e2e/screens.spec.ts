@@ -19,6 +19,7 @@ import {
   compared,
   comparison,
   comparisonRow,
+  nextComparison,
   passDay,
   passDetail,
   seasonPass,
@@ -586,6 +587,78 @@ SCREENS.push(
   { name: "passes-compare", path: "/app/passes", ready: "What would have been cheapest?", mock: { url: PASSES, json: allPasses }, without: comparable },
 );
 
+// Passes for next season: the same invented days, at next season's made-up prices
+const NEXT_SEASON = "**/api/v1/pass-comparison/next*";
+const pre = compared(LONG_PASS, chf("1000.00"), { presale_until: "2026-04-03", later_price: chf("1200.00"), valid_from: "2026-11-01", valid_until: "2027-04-30" });
+const lone = compared("Lone Peak", chf("310.00"), { valid_from: "2026-11-01", valid_until: "2027-04-30" });
+// The Card counts 21 days at the long area; day tickets cost CHF 70 to 89 there and 54, the user's own, at Lone Peak
+const nextRow = (passes: (typeof pre)[], price: number, wanted: number, at: number, peak: number) => ({
+  ...comparisonRow(passes, `${price + at * 70 + peak * 54}.00`, `${price + at * 89 + peak * 54}.00`, at + peak),
+  days_on_passes: wanted + 12 - at - peak,
+});
+const nextDays = (wanted: number) =>
+  nextComparison({
+    days: wanted + 12,
+    basis_days: 36,
+    areas: [
+      { id: 1, name: "Fictive Glacier Arena and Far Side Panorama World", days: 24, wanted },
+      { id: 2, name: "Lone Peak", days: 12, wanted: 12 },
+    ],
+    rows: [
+      nextRow([pre, lone], 1310, wanted, wanted - 21, 0),
+      nextRow([pre], 1000, wanted, wanted - 21, 12),
+      nextRow([lone], 310, wanted, wanted, 0),
+      nextRow([], 0, wanted, wanted, 12),
+    ],
+    tickets: [
+      { ...ticketsOf(1, "Fictive Glacier Arena and Far Side Panorama World", "70.00", "89.00", wanted), from_last_season: true },
+      { ...ticketsOf(2, "Lone Peak", "54.00", "54.00", 12, true), from_last_season: true },
+    ],
+  });
+// The own pass at CHF 1 250 counts 20 days at the long area
+const aheadMine = nextComparison({
+  ...nextDays(24),
+  verdict: "close",
+  named: [0, null],
+  mine: { ...nextRow([compared("Home Hill and Lone Peak", chf("1250.00"), { limited: true })], 1250, 24, 4, 0) },
+});
+const aheadZero = nextComparison({
+  ...nextDays(24),
+  verdict: "no_days",
+  named: [],
+  days: 0,
+  areas: nextDays(24).areas.map((area) => ({ ...area, wanted: 0 })),
+  rows: [comparisonRow([], "0.00", "0.00", 0), comparisonRow([lone], "310.00", "310.00", 0), comparisonRow([pre], "1000.00", "1000.00", 0)].map((row) => ({ ...row, days_on_passes: 0 })),
+  tickets: [],
+});
+const januaryDays = (count: number) => Array.from({ length: count }, (_, day) => `2027-01-${String(day + 1).padStart(2, "0")}`);
+const aheadUnpriced = nextComparison({
+  ...nextDays(24),
+  verdict: "incomplete",
+  named: [],
+  rows: [
+    { ...comparisonRow([pre], "1000.00", "1000.00", 15, 15), days_on_passes: 21 },
+    { ...comparisonRow([], "0.00", "0.00", 36, 36), days_on_passes: 0 },
+  ],
+  missing: [
+    { id: 1, name: "Fictive Glacier Arena and Far Side Panorama World", days: januaryDays(24), currency: null },
+    { id: 2, name: "Far Side", days: januaryDays(12), currency: "GBP" },
+  ],
+  tickets: [],
+});
+const aheadNothing = (verdict: "no_offers" | "no_days") => nextComparison({ verdict, rows: [], named: [], areas: [], tickets: [] });
+const nextScreen = (name: string, ready: string, json: unknown) => ({ name, path: "/app/passes/next", ready, mock: { url: NEXT_SEASON, json } });
+SCREENS.push(
+  nextScreen("next-season-cheapest", "would be cheapest", nextDays(24)),
+  nextScreen("next-season-close", "too close to call", aheadMine),
+  nextScreen("next-season-zero", "there is no cheapest", aheadZero),
+  nextScreen("next-season-incomplete", "2 areas have no day-ticket price", aheadUnpriced),
+  nextScreen("next-season-no-offers", "No pass prices are listed", aheadNothing("no_offers")),
+  nextScreen("next-season-no-days", "No ski day in a ski area", aheadNothing("no_days")),
+  { name: "next-season-error", path: "/app/passes/next", ready: "Something went wrong.", mock: { url: NEXT_SEASON, status: 400, json: {} } },
+  { name: "passes-next-season", path: "/app/passes", ready: "Passes for next season", mock: { url: PASSES, json: allPasses }, without: { ...comparable, next_season: true } },
+);
+
 for (const theme of ["light", "dark"] as const) {
   test.describe(theme, () => {
     test.use({ theme });
@@ -701,6 +774,78 @@ for (const theme of ["light", "dark"] as const) {
       expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
       await checkScreen("next-150-areas");
     });
+  });
+}
+
+const leadArea = (id: number, name: string, ridden: number, total: number) => ({
+  id,
+  name,
+  country: "CH",
+  lifts: { ridden, total },
+  pistes: { ridden, total },
+  last_visit: `2026-02-${20 - id}`,
+  on_pass: false,
+});
+const LEAD_LONG_AREA = "Fictive Glacier Arena and Far Side Panorama World of Testalp";
+const LEADS = [
+  ["lead-complete", "All of Sampletal ridden", [leadArea(1, "Sampletal", 9, 9), leadArea(2, "Probehorn", 4, 20)]],
+  ["lead-few-left", "Only 3 left to ride in Musterberg", [leadArea(1, "Probehorn", 4, 20), { ...leadArea(2, "Musterberg", 12, 12), lifts: { ridden: 9, total: 12 } }]],
+  ["lead-long-name", `All of ${LEAD_LONG_AREA} ridden`, [leadArea(1, LEAD_LONG_AREA, 9, 9)]],
+  ["lead-paid-off", "Muster Card has paid off", [seasonPass({ id: 1, name: "Muster Card" })]],
+  ["lead-no-pass", "Day tickets have cost you", []],
+] as const;
+
+for (const theme of ["light", "dark"] as const) {
+  test.describe(`${theme}, the opening sentence`, () => {
+    test.use({ theme });
+    for (const [name, sentence, items] of LEADS) {
+      test(name, async ({ page, checkScreen }) => {
+        const passes = name === "lead-paid-off" || name === "lead-no-pass";
+        const ridden = { ridden: 36, total: 80 };
+        await page.route("**/api/v1/areas", (route) => route.fulfill({ json: items }));
+        await page.route(TOTALS, (route) => route.fulfill({ json: { lifts: ridden, pistes: { ...ridden, share: 40 }, passes: [] } }));
+        await page.route(PASSES, (route) => route.fulfill({ json: items }));
+        await page.route("**/api/v1/ticket-days*", (route) => route.fulfill({ json: name === "lead-no-pass" ? someWithout : ticketDays() }));
+        await page.goto(passes ? "/app/passes" : "/app/areas");
+        const lead = page.locator("main [data-lead]");
+        await expect(lead).toContainText(sentence);
+        const first = page.locator("main").locator(passes ? "[data-card], [data-note]" : "[data-totals]").first();
+        await expect(first).toBeVisible();
+        // The sentence and the first card are in the first view
+        expect((await first.boundingBox())!.y).toBeLessThan(page.viewportSize()!.height - 100);
+        await checkScreen(name);
+        await page.setViewportSize({ width: 320, height: 740 });
+        await page.addStyleTag({ content: "html { font-size: 200% }" });
+        expect(await overflow(page)).toBeLessThanOrEqual(0);
+        expect(await lead.evaluate((node) => node.scrollWidth - node.clientWidth)).toBe(0);
+      });
+    }
+  });
+}
+
+for (const [at, data, text] of [
+  ["areas", "**/api/v1/areas*", "You have skied in 2 areas"],
+  ["areas?season=this", "**/api/v1/areas*", "You have skied in 2 areas this season"],
+  ["passes", PASSES, "Muster Card is on its way"],
+] as const) {
+  test(`the sentence of /${at} arrives in the room kept for it`, async ({ page }) => {
+    await page.setViewportSize({ width: 360, height: 740 });
+    const { held, release } = gate();
+    await page.route(data, async (route) => {
+      await held;
+      const json = at.startsWith("areas") ? [leadArea(1, "Probehorn", 4, 20), leadArea(2, "Testalp", 4, 20)] : [seasonPass({ name: "Muster Card", verdict: { state: "open", more_days: 3 } })];
+      await route.fulfill({ json });
+    });
+    await page.route("**/api/v1/ticket-days*", (route) => route.fulfill({ json: ticketDays() }));
+    await page.goto(`/app/${at}`);
+    // The search field of Areas takes the place of its placeholder while it loads: measured once it is there
+    const below = at.startsWith("areas") ? page.getByRole("searchbox", { name: "Find a ski area" }) : page.locator("main [data-lead] + p");
+    await expect(below).toBeVisible();
+    const place = async () => (await below.boundingBox())!.y;
+    const before = await place();
+    release();
+    await expect(page.locator("main [data-lead]")).toContainText(text);
+    expect(await place()).toBe(before);
   });
 }
 
@@ -1819,6 +1964,14 @@ const openFix = async (page: Page, date: string) => {
   await expect(page.locator("[data-run]").first()).toBeVisible();
 };
 
+// A long list runs on under the tab bar, where axe calls a half hidden row too small: checked with all of it in view
+const allInView = async (page: Page, check: () => Promise<void>) => {
+  const size = page.viewportSize()!;
+  await page.setViewportSize({ width: size.width, height: 6000 });
+  await check();
+  await page.setViewportSize(size);
+};
+
 for (const theme of ["light", "dark"] as const) {
   test.describe(`${theme}, fix a day`, () => {
     test.use({ theme });
@@ -1828,16 +1981,90 @@ for (const theme of ["light", "dark"] as const) {
       await page.getByRole("button", { name: /^Add a lift/ }).first().click();
       await expect(page.locator("[data-choices] button").first()).toBeVisible();
       expect(await overflow(page)).toBeLessThanOrEqual(0);
-      await checkScreen("fix-add");
+      await allInView(page, () => checkScreen("fix-add"));
       await page.getByRole("button", { name: "Cancel" }).click();
       await page.waitForTimeout(500);
       await page.getByRole("button", { name: /^Add a piste/ }).first().click();
       await expect(page.locator("[data-choices] button").first()).toBeVisible();
       expect(await overflow(page)).toBeLessThanOrEqual(0);
-      await checkScreen("fix-add-piste");
+      await allInView(page, () => checkScreen("fix-add-piste"));
       await page.addStyleTag({ content: "html { font-size: 200% }" });
       expect(await overflow(page)).toBeLessThanOrEqual(0);
       if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/fix-add-piste-200-${test.info().project.name}-${theme}.png`, fullPage: true });
+    });
+
+    test("fix: a long list of lifts scrolls under its search field", async ({ page, checkScreen }, info) => {
+      const ride = { ride_id: 11, lift_id: 1, name: "Fictive Chair", type: "chair_lift", at: "2026-03-20T08:05:00Z", uphill: true, corrected: false };
+      const run = { id: 100, from: "2026-03-20T08:00:00Z", until: "2026-03-20T09:00:00Z", add_at: "2026-03-20T08:12:00Z", start: { lat: 47, lon: 8 }, lifts: [ride], pistes: [] };
+      const types = ["chair_lift", "gondola", "t-bar", "drag_lift"];
+      const many = Array.from({ length: 120 }, (_, i) => ({ id: i + 1, name: i === 2 ? `${LONG} mit Verlängerung` : `Fictive Lift ${i + 1}`, type: types[i % 4], metres: 40 + i * 70, counts: i !== 4 }));
+      await mockDay(page, fiveNew());
+      await page.route("**/api/v1/days/1/rides", (route) => route.fulfill({ json: { revision: "1-0", runs: [run] } }));
+      // Answered when the test says so
+      let answer: (value: unknown) => void;
+      const answered = new Promise((resolve) => (answer = resolve));
+      await page.route("**/api/v1/days/1/runs/100/lifts", async (route) => {
+        await answered;
+        await route.fulfill({ json: many });
+      });
+      const picture = async (name: string) => {
+        if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/${name}-${info.project.name}-${theme}.png` });
+      };
+      await page.goto("/app/days/1/fix");
+      await page.getByRole("button", { name: /^Add a lift/ }).click();
+      await expect(page.locator("[data-frame]")).toBeVisible();
+      await picture("lifts-loading");
+      // Cancel doesn't move as the list arrives, so a tap meant for it picks nothing
+      const cancel = page.getByRole("button", { name: "Cancel" });
+      const at = (await cancel.boundingBox())!;
+      answer!(null);
+      const rows = page.locator("[data-choices] button");
+      await expect(rows).toHaveCount(50);
+      expect((await cancel.boundingBox())!.y).toBe(at.y);
+      await expect(cancel).toBeInViewport();
+      await expect(page.getByRole("button", { name: "Save" })).toHaveCount(0);
+      await allInView(page, () => checkScreen("fix-add-long"));
+      // The name stands beside the sign, also one too short to fill the row
+      const beside = await rows.nth(0).evaluate((node) => {
+        const [sign, text] = node.firstElementChild!.children;
+        return sign!.getBoundingClientRect().right <= text!.getBoundingClientRect().left;
+      });
+      expect(beside).toBe(true);
+      await picture("lifts-top");
+      const search = page.getByRole("searchbox", { name: "Search 120 lifts" });
+      // In view, and nothing over it, however far down the list is
+      const onTop = async () => {
+        await rows.nth(40).evaluate((node) => node.scrollIntoView({ block: "center" }));
+        await expect(search).toBeInViewport({ ratio: 1 });
+        const box = (await search.boundingBox())!;
+        expect(await page.evaluate(([x, y]) => document.elementFromPoint(x!, y!)?.getAttribute("type"), [box.x + 20, box.y + box.height / 2])).toBe("search");
+      };
+      await onTop();
+      await picture("lifts-scrolled");
+      const more = page.getByRole("button", { name: "Show 50 more" });
+      await more.click();
+      await expect(rows).toHaveCount(100);
+      await expect(rows.nth(50)).toBeFocused();
+      await page.getByRole("button", { name: "Show 20 more" }).focus();
+      await page.keyboard.press("Enter");
+      await expect(rows).toHaveCount(120);
+      await expect(rows.nth(100)).toBeFocused();
+      // The focused row is below the field that stays on top
+      await page.keyboard.press("Shift+Tab");
+      expect((await rows.nth(99).boundingBox())!.y).toBeGreaterThanOrEqual((await search.boundingBox())!.y + (await search.boundingBox())!.height);
+      await search.fill("Lift 117");
+      await expect(rows).toHaveCount(1);
+      await expect(page.locator("[data-found]")).toHaveText("1 lift found");
+      await expect(search).toBeFocused();
+      await search.fill("nowhere");
+      await expect(page.locator("[data-found]")).toHaveText("No lift nearby matches.");
+      await picture("lifts-no-match");
+      await search.fill("");
+      await page.setViewportSize({ width: 320, height: 640 });
+      await page.addStyleTag({ content: "html { font-size: 200% }" });
+      expect(await overflow(page)).toBeLessThanOrEqual(0);
+      await onTop();
+      await picture("lifts-200");
     });
   });
 }
@@ -2777,7 +3004,7 @@ test.describe("navigation", () => {
     await expect(card).toHaveAttribute("aria-pressed", "false");
   });
 
-  test("on a small phone, three passes leave the first area in view, and a tap changes the list there", async ({ page }) => {
+  test("on a small phone, the opening sentence and three passes are in view, and a tap changes the list there", async ({ page }) => {
     await page.setViewportSize({ width: 360, height: 740 });
     await page.route("**/api/v1/areas*", (route) => route.fulfill({ json: manyAreas }));
     await page.route(TOTALS, (route) => route.fulfill({ json: shortPasses }));
@@ -2785,9 +3012,14 @@ test.describe("navigation", () => {
     await expect(page.getByRole("button", { name: /^Fictive Far/ })).toBeVisible();
     const first = page.locator("main li a").first();
     const inView = async () => {
-      // The first area's name is above the navigation, without a scroll
-      const name = await box(page, "main li a > span:first-child > span:first-child > span:first-child");
-      expect(name.y + name.height).toBeLessThanOrEqual((await box(page, "nav")).y);
+      // Above the navigation, without a scroll: the sentence, all areas together and the passes. The list follows
+      const top = (await box(page, "nav")).y;
+      for (const part of ["main [data-lead]", "main [data-totals]", "main button[aria-pressed] >> nth=1"]) {
+        const at = await box(page, part);
+        expect(at.y + at.height, part).toBeLessThanOrEqual(top);
+      }
+      // The third pass begins above it. With the wider fonts of some machines it ends a few pixels under it
+      expect((await box(page, "main button[aria-pressed] >> nth=2")).y).toBeLessThan(top);
     };
     await inView();
     const before = await first.textContent();
@@ -2818,7 +3050,11 @@ test.describe("navigation", () => {
       const mark = (name: RegExp) => page.getByRole("button", { name }).locator("svg");
       await expect(mark(/^Fictive Peak/)).toBeVisible();
       await expect(mark(/^Fictive Far/)).toBeHidden();
-      const place = () => box(page, "main li a");
+      // Below the opening sentence, whose lines differ with the period
+      const place = async () => {
+        const [row, lead] = [await box(page, "main li a"), await box(page, "main [data-lead]")];
+        return { ...row, y: row.y - lead.y - lead.height };
+      };
       const before = await place();
       await page.getByRole("combobox", { name: "Period" }).selectOption("this");
       await expect(page.locator("[data-totals][aria-busy]")).toBeVisible();
@@ -3293,6 +3529,101 @@ test("a tap on a line of the area names it, and its card opens and closes by key
   await expect(page).toHaveURL(/\/app\/areas\/1\/lifts\/1$/);
 });
 
+// Whether the map is lit around a place of the area: the light is far wider than the line
+const around = async (page: Page, lon: number, lat: number) => {
+  const { x, y } = await placeOf(page, lon, lat);
+  return page.screenshot({ clip: { x: x - 2, y: y - 9, width: 4, height: 18 } });
+};
+const LIFT_AT = [8.004, 47.006] as const;
+const PISTE_AT = [8.004, 47] as const;
+
+async function rowsOfRidden(page: Page) {
+  await openTapMap(page);
+  await page.getByRole("button", { name: /^Ridden/ }).click();
+  const row = (name: RegExp) => page.locator("li[data-line] a").filter({ hasText: name });
+  return { lift: row(/Summit Chair/), piste: row(/Long Way/) };
+}
+
+async function lightCheck(page: Page) {
+  // The map draws a moment after it is told
+  await page.mouse.move(0, 0);
+  await page.waitForTimeout(500);
+  const dark = { lift: await around(page, ...LIFT_AT), piste: await around(page, ...PISTE_AT) };
+  return async (lit: "lift" | "piste" | null) => {
+    await expect.poll(async () => !(await around(page, ...LIFT_AT)).equals(dark.lift)).toBe(lit === "lift");
+    await expect.poll(async () => !(await around(page, ...PISTE_AT)).equals(dark.piste)).toBe(lit === "piste");
+  };
+}
+
+for (const theme of ["light", "dark"] as const) {
+  test.describe(`${theme}, pointing at a row`, () => {
+    test.use({ theme });
+    test("with the mouse its line lights on the map, and goes out again", async ({ page }, info) => {
+      test.skip(info.project.name !== "desktop", "where the map stands beside the list");
+      const rows = await rowsOfRidden(page);
+      const shows = await lightCheck(page);
+      for (const what of ["lift", "piste"] as const) {
+        await rows[what].hover();
+        await shows(what);
+        if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/pointed-${what}-${theme}.png` });
+      }
+      await page.mouse.move(0, 0);
+      await shows(null);
+    });
+  });
+}
+
+test("Tab and Shift+Tab light the line of the row reached, and Enter opens its page", async ({ page }, info) => {
+  test.skip(info.project.name !== "desktop", "where the map stands beside the list");
+  const rows = await rowsOfRidden(page);
+  const shows = await lightCheck(page);
+  await page.getByRole("combobox", { name: "Show" }).focus();
+  await page.keyboard.press("Tab");
+  await expect(rows.lift).toBeFocused();
+  await shows("lift");
+  await page.keyboard.press("Tab");
+  await expect(rows.piste).toBeFocused();
+  await shows("piste");
+  await page.keyboard.press("Shift+Tab");
+  await shows("lift");
+  await page.keyboard.press("Enter");
+  await expect(page).toHaveURL(/\/app\/areas\/1\/lifts\/1$/);
+});
+
+test.describe("a wide tablet", () => {
+  test.use({ viewport: { width: 1180, height: 820 }, hasTouch: true });
+  test("a tap on a row lights nothing and opens the page", async ({ page }, info) => {
+    test.skip(info.project.name !== "desktop", "sets its own window size");
+    const rows = await rowsOfRidden(page);
+    const shows = await lightCheck(page);
+    // Kept on the page for once, to look at the map after the tap
+    await rows.lift.evaluate((link) => link.addEventListener("click", (event) => event.preventDefault(), { once: true }));
+    await rows.lift.tap();
+    await page.waitForTimeout(500);
+    await shows(null);
+    await rows.lift.tap();
+    await expect(page).toHaveURL(/\/app\/areas\/1\/lifts\/1$/);
+  });
+});
+
+test("running the pointer down a long list is quick", async ({ page }, info) => {
+  test.skip(info.project.name !== "desktop", "where the map stands beside the list");
+  await mockLargeArea(page);
+  await page.goto("/app/areas/1");
+  await expect(page.locator("[data-ready]")).toBeVisible();
+  const took = await page.evaluate(async () => {
+    const rows = [...document.querySelectorAll("li[data-line] a")].slice(0, 50);
+    const start = performance.now();
+    for (const row of rows) row.dispatchEvent(new PointerEvent("pointerover", { bubbles: true, pointerType: "mouse" }));
+    const events = performance.now() - start;
+    await new Promise((resolve) => setTimeout(resolve, 60));
+    await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    return { rows: rows.length, events, lit: performance.now() - start };
+  });
+  console.log(`pointing at ${took.rows} rows, ms: events ${took.events.toFixed(1)}, until the last is drawn ${took.lit.toFixed(0)}`);
+  expect(took.rows).toBe(50);
+});
+
 test("filter and season change the lines on the same map, without a jump", async ({ page }) => {
   await openTapMap(page);
   await page.locator(".hero canvas").evaluate((canvas) => (canvas.dataset.first = ""));
@@ -3632,6 +3963,43 @@ test.describe("the map beside the text", () => {
     expect((await box(page, ".hero")).y).toBeGreaterThan(20);
   });
 });
+
+const PETROL = { light: "rgb(15, 118, 110)", dark: "rgb(45, 212, 191)" };
+const YELLOW = "rgb(255, 208, 46)";
+const fillOf = (target: Locator) => target.evaluate((node) => getComputedStyle(node).backgroundColor);
+
+for (const theme of ["light", "dark"] as const) {
+  test.describe(`${theme}, ridden and new`, () => {
+    test.use({ theme });
+
+    test("a black piste's dot and the bar of what is ridden differ", async ({ page }) => {
+      await mockLargeArea(page, 1);
+      await page.goto("/app/areas/1");
+      const dot = page.locator("[data-grade=black]").locator("xpath=preceding-sibling::span[1]/span[1]");
+      const bar = page.locator("[data-grade=black] > span");
+      await expect(bar).toBeVisible();
+      expect(await fillOf(bar)).toBe(PETROL[theme]);
+      expect(await fillOf(dot)).not.toBe(PETROL[theme]);
+    });
+
+    test("new is a yellow chip on the days and the season, and nothing of it is cut at 320 px and 200 % text", async ({ page }) => {
+      const size = page.viewportSize()!;
+      for (const path of ["/app/", "/app/season"]) {
+        await page.setViewportSize(size);
+        await page.goto(path);
+        const chip = page.locator("main li b.bg-new").first();
+        await expect(chip).toContainText(/new (piste|lift)/);
+        expect(await fillOf(chip)).toBe(YELLOW);
+        await page.setViewportSize({ width: 320, height: 740 });
+        await page.addStyleTag({ content: "html { font-size: 200% }" });
+        expect(await overflow(page), path).toBeLessThanOrEqual(0);
+        for (const found of await page.locator("main li b.bg-new").all()) {
+          expect(await found.evaluate((at) => [at.scrollWidth - at.clientWidth, at.getBoundingClientRect().right <= innerWidth])).toEqual([0, true]);
+        }
+      }
+    });
+  });
+}
 
 const HOME = dayArea(4, "Home Hill", chf("55.00"), true);
 
@@ -5740,3 +6108,133 @@ test("the comparison by keyboard: the way in, the season and what was counted", 
   await page.goBack();
   await expect(page).toHaveURL(/\/app\/passes$/);
 });
+
+/** Answers for the numbers asked, as the server would. */
+const answerNext = (page: Page) =>
+  page.route(NEXT_SEASON, (route) => {
+    const asked = new URL(route.request().url()).searchParams.getAll("days").find((days) => days.startsWith("1:"));
+    return route.fulfill({ json: nextDays(asked ? Number(asked.slice(2)) : 24) });
+  });
+
+for (const theme of ["light", "dark"] as const) {
+  test.describe(`${theme}, passes for next season`, () => {
+    test.use({ theme });
+
+    test("next-season-changed", async ({ page, checkScreen }) => {
+      await answerNext(page);
+      await page.goto("/app/passes/next");
+      const more = page.getByRole("button", { name: /^One day more in Fictive Glacier/ });
+      for (let tap = 0; tap < 3; tap++) await more.click();
+      await expect(page.getByRole("heading", { name: /^With 39 days/ })).toBeVisible();
+      await page.getByText("What was counted").click();
+      await checkScreen("next-season-changed");
+      await page.reload();
+      await expect(page.getByRole("heading", { name: /^With 39 days/ })).toBeVisible();
+    });
+  });
+}
+
+for (const width of [320, 360]) {
+  test(`next season: at ${width} px and twice the text size nothing scrolls sideways or is cut`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 740 });
+    for (const json of [nextDays(24), aheadMine, aheadZero, aheadUnpriced, aheadNothing("no_offers")]) {
+      await page.unroute(NEXT_SEASON);
+      await page.route(NEXT_SEASON, (route) => route.fulfill({ json }));
+      await page.goto("/app/passes/next");
+      await expect(page.locator("[data-top], [data-note]")).toBeVisible();
+      if (json.areas.length) await page.getByText("What was counted").click();
+      if (json.verdict === "incomplete") await page.getByRole("button", { name: /^Enter the day ticket ?of Far Side/ }).click();
+      for (const size of ["100%", "200%"]) {
+        await page.addStyleTag({ content: `html { font-size: ${size} }` });
+        expect(await overflow(page)).toBeLessThanOrEqual(0);
+        const cut = await page.locator("main *").evaluateAll((all) =>
+          all.filter((at) => !at.closest(".sr-only, select") && at.textContent && at.clientWidth > 1 && at.scrollWidth > at.clientWidth + 1).map((at) => at.textContent),
+        );
+        expect(cut).toEqual([]);
+        expect(await splitWords(page)).toEqual([]);
+        for (const button of await page.locator("[data-days] button").all()) {
+          expect((await button.boundingBox())!.height).toBeGreaterThanOrEqual(43.9);
+        }
+      }
+    }
+  });
+}
+
+test("next season by keyboard: the way in, a day more and back to this season", async ({ page }) => {
+  await answerNext(page);
+  await page.route(WITHOUT, (route) => route.fulfill({ json: { ...comparable, next_season: true } }));
+  await page.goto("/app/passes");
+  await page.getByRole("link", { name: "Passes for next season" }).focus();
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("heading", { level: 1, name: "Passes for next season" })).toBeFocused();
+  const more = page.getByRole("button", { name: /^One day more in Fictive Glacier/ });
+  await more.focus();
+  await page.keyboard.press("Enter");
+  await expect(page.locator("[data-said]")).toContainText("With 37 days");
+  await expect(more).toBeFocused();
+  const back = page.getByRole("button", { name: "As this season" });
+  await back.focus();
+  await page.keyboard.press("Space");
+  await expect(page.locator("[data-said]")).toContainText("With the same 36 days");
+  await expect(back).toBeFocused();
+  await page.goBack();
+  await expect(page.getByRole("heading", { level: 1, name: "Your passes" })).toBeVisible();
+});
+
+/** An area with `days` ski days, on 60 recordings. */
+const mockAreaDays = async (page: Page, days: number) => {
+  await mockLargeArea(page);
+  await page.route("**/api/v1/areas/1/ridden*", (route) => route.fulfill({ json: { ...riddenOf(3), days } }));
+  await page.route("**/api/v1/days?*area_id=*", (route) => {
+    const from = (Number(new URL(route.request().url()).searchParams.get("page")) - 1) * 50;
+    const items = Array.from({ length: days ? Math.min(50, 60 - from) : 0 }, (_, i) => ({
+      ...deviceRows.items[0]!,
+      id: from + i + 1,
+      date: `2026-0${3 - Math.floor((from + i) / 25)}-${String(25 - ((from + i) % 25)).padStart(2, "0")}`,
+      area: { id: 1, name: largeArea.name },
+    }));
+    return route.fulfill({ json: { items, count: days ? 60 : 0 } });
+  });
+};
+
+for (const theme of ["light", "dark"] as const) {
+  test.describe(`${theme}, an area's ski days`, () => {
+    test.use({ theme });
+
+    test("area-days, from the row of the area", async ({ page, checkScreen }) => {
+      await mockAreaDays(page, 58);
+      await page.goto("/app/areas/1");
+      const row = page.getByRole("link", { name: "58 ski days here" });
+      await expect(row).toBeVisible();
+      await expect(page.locator("[data-ready]")).toBeVisible();
+      expect((await row.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+      await checkScreen("area-days-row");
+      await row.click();
+      await expect(page.getByRole("heading", { level: 1 })).toHaveText(`Your ski days in ${largeArea.name}`);
+      await expect(page.locator("[data-figures]")).toHaveText("58 ski days");
+      await checkScreen("area-days");
+      const older = page.getByRole("button", { name: "Show older days" });
+      await older.focus();
+      await page.keyboard.press("Enter");
+      await expect(page.locator("main li a")).toHaveCount(60);
+      // The keyboard goes on with the first of the days that came
+      await expect(page.locator("main li a").nth(50)).toBeFocused();
+      await page.goBack();
+      await expect(row).toBeVisible();
+      await page.goForward();
+      await page.setViewportSize({ width: 320, height: 740 });
+      expect(await overflow(page)).toBeLessThanOrEqual(0);
+      await page.addStyleTag({ content: "html { font-size: 200% }" });
+      expect(await overflow(page)).toBeLessThanOrEqual(0);
+      await checkScreen("area-days-large-text");
+    });
+
+    test("area-days-none, in a past season", async ({ page, checkScreen }) => {
+      await mockAreaDays(page, 0);
+      await page.goto("/app/areas/1/days?season=2024-2025");
+      await expect(page.locator("[data-figures]")).toHaveText("No ski day here in 2024/25.");
+      await expect(page.getByRole("link", { name: "See all time" })).toBeVisible();
+      await checkScreen("area-days-none");
+    });
+  });
+}

@@ -16,13 +16,13 @@ export function Boxes({ ridden, total, fresh = 0 }: { ridden: number; total: num
         <span
           key={i}
           data-box={i < ridden - fresh ? "ridden" : i < ridden ? "new" : "left"}
-          className={`${box} ${i < ridden - fresh ? "bg-text-primary" : i < ridden ? "bg-new ring-1 ring-text-primary dark:ring-new" : "border border-text-faint"}`}
+          className={`${box} ${i < ridden - fresh ? "bg-ridden" : i < ridden ? "bg-new ring-1 ring-text-primary dark:ring-new" : "border border-text-faint"}`}
         />
       ))}
     </div>
   ) : (
     <div aria-hidden="true" className="flex h-7 overflow-hidden rounded-sm border border-text-faint">
-      <span className="bg-text-primary" style={width(ridden - fresh)} />
+      <span className="bg-ridden" style={width(ridden - fresh)} />
       {fresh > 0 && <span className="min-w-1.5 bg-new" style={width(fresh)} />}
     </div>
   );

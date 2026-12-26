@@ -29,7 +29,7 @@ COLOR_NEW = "#ffd02e"
 COLOR_ON_NEW = "#0f172a"
 COLOR_EMPTY = "#334155"  # the part of a bar that is left
 COLOR_BOX = "#475569"
-COLOR_RIDDEN = COLOR_TEXT  # the bars of the areas: the one place for the colour of "ridden"
+COLOR_RIDDEN = "#2dd4bf"  # the bars of the areas: --sl-ridden
 
 GARMIN_SENTENCE = "Derived in part from Garmin device-sourced data."
 AREAS_SHOWN = 5

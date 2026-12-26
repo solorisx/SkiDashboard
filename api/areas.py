@@ -18,7 +18,7 @@ from pydantic_core import PydanticCustomError
 
 from activities import days
 from activities.models import Activity, LiftRide, PisteRide
-from activities.utils.seasons import local_dates, user_today
+from activities.utils.seasons import count_ski_days, local_dates, user_today
 from core.premium import is_premium_user
 from cost.models import SeasonPass
 from osm import area_map as area_maps
@@ -52,6 +52,7 @@ class RiddenOut(Schema):
     pistes: list[PisteLine]
     piste_share: int | None = None
     excluded_lift_types: list[str]
+    days: int = 0
 
 
 class Completeness(Schema):
@@ -256,6 +257,8 @@ def area_ridden(request, area_id: int, season: str = ""):
     A piste's ``share`` is the percentage of its length that was ridden, rounded down and at least 1; ``started`` is
     the day of the first ride and ``first_ridden`` the day the share passed half, null up to half.
     ``piste_share`` is the same percentage over all counted pistes of the area, null without one.
+
+    ``days``: the ski days (local dates) of the period that are assigned to the area.
     """
     period = _period(request, season)
     if not area_maps.covered().filter(pk=area_id).exists():
@@ -268,6 +271,7 @@ def area_ridden(request, area_id: int, season: str = ""):
         "lifts": _ridden_lifts(request, lifts, period),
         "pistes": pistes,
         "piste_share": share,
+        "days": count_ski_days(_visits(request, period).filter(ski_area_id=area_id)),
         "excluded_lift_types": sorted(excluded - LiftFilterConfig.GLOBAL_EXCLUDED_LIFT_TYPES),
     }
 
