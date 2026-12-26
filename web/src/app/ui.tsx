@@ -60,7 +60,7 @@ export function Heading({ title, className, children }: { title: string; classNa
   }, [title]);
   return (
     // No ring: the heading is not a control
-    <h1 ref={ref} tabIndex={-1} className={`${className} outline-hidden`}>
+    <h1 ref={ref} tabIndex={-1} className={`${className} outline-hidden [&:not(:lang(en))]:hyphens-auto`}>
       {children}
     </h1>
   );

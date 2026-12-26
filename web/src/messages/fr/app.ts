@@ -212,7 +212,7 @@ export const app: Texts<typeof english> = {
   "count.lifts.other": "{count} remontées",
   "stat.title": "La journée en chiffres",
   "stat.descent": "m de descente",
-  "stat.distance": "Distance à ski",
+  "stat.distance": "Distance",
   "stat.longestRun": "Plus longue descente",
   "stat.liftRides": "Trajets en remontée",
   "stat.seasonDay": "Jour de la saison",

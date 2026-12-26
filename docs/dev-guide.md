@@ -108,6 +108,8 @@ cd web && npm ci && npx playwright install --only-shell chromium    # once per P
 DATABASE_NAME=slopelog_e2e npm run e2e
 ```
 
+`npm run e2e` runs one test at a time: the tests share one account, and `web/e2e/languages.spec.ts` (every screen on a phone in German and French) changes its language. With `playwright test` alone, pass `--workers=1`.
+
 The server's clock starts at `E2E_NOW` (`scripts/e2e-fixture.ts`); PostgreSQL keeps the real time, so no screen may depend on SQL `now()`. The CI job `Screens` lists in its summary the screenshots that differ, byte for byte, from those of `main`; changes don't fail it. Look at the images in its artifact (`before/` holds the old ones). Screenshots from another machine differ from CI's.
 
 - Without a build, `/app/` answers 503. Django tests don't need one.
