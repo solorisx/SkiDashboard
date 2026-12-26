@@ -71,7 +71,9 @@ class SwitchTests(FakedStrava, TestCase):
     def test_granted_switches_on_and_imports_with_the_new_token(self):
         self.token()
         self.ask()
-        self.come_back(ALL)
+        # At once, as outside a test's transaction, so that queueing too early shows
+        with mock.patch("activities.first_import.transaction.on_commit", side_effect=lambda queue: queue()):
+            self.come_back(ALL)
         self.assertTrue(self.on())
         self.assertIsNone(self.missing())
         self.delay.assert_called_once_with(self.user.pk, all=True, update=False)
