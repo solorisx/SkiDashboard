@@ -1,23 +1,27 @@
 """The picture of a season to share, drawn with Pillow alone: one canvas, nothing kept between requests.
 
-It holds no map, track, date of a day, record or name of the user, and money only when it is given.
+It holds no map, track, date of a day, record or name of the user, and money only when it is given. Its words are in
+the active language.
 """
 
 import io
 
-from core.templatetags.sl_format import num
+from django.utils.translation import gettext
 
+from core.templatetags.sl_format import amount, num
+
+from .counts import count_text, count_texts
 from .image_basics import (
     COLOR_MUTED,
     COLOR_NEW,
     COLOR_ON_NEW,
     COLOR_RIDDEN,
     COLOR_SECONDARY,
+    COLOR_TEXT,
     LEFT,
     RIGHT,
     WIDTH,
     Picture,
-    count_of,
     cut_to_width,
     draw_brand,
     fitted_font,
@@ -36,29 +40,29 @@ AREAS_SHOWN = 5
 
 def money(value):
     """ "CHF 41.09" or "CHF 1 206", as the app writes an amount of {amount, currency}."""
-    amount = value["amount"]
-    return f"{value['currency']}\u00a0{num(amount, 0 if amount == int(amount) else 2)}"
+    figure = value["amount"]
+    return f"{value['currency']}\u00a0{amount(figure, 0 if figure == int(figure) else 2)}"
 
 
 def _head(picture, label, so_far):
     draw_brand(picture)
-    season = f"Season {label[:4]}/{label[-2:]}"
+    season = gettext("Season %(season)s") % {"season": f"{label[:4]}/{label[-2:]}"}
     font = get_font(58, bold=True)
     picture.text(LEFT, 272, season, font, COLOR_SECONDARY)
     if so_far:
-        picture.text(LEFT + picture.width(season, font) + 24, 272, "so far", get_font(44), COLOR_MUTED)
+        picture.text(LEFT + picture.width(season, font) + 24, 272, gettext("so far"), get_font(44), COLOR_MUTED)
 
 
 def _headline(picture, recap):
     """What was new, on yellow; without anything new the ski days are the large line. Returns where the rest goes."""
-    new = recap["new"]
-    lines = [count_of(new[kind], f"new {word}") for kind, word in (("pistes", "piste"), ("lifts", "lift")) if new[kind]]
-    days = count_of(recap["days"], "ski day")
+    lines = count_texts(recap["new"], new=True)
+    days = count_text("ski days", recap["days"])
     areas = len(recap["areas"])
-    rest = f"in {count_of(areas, 'area')}" if areas else ""
+    rest = count_text("in areas", areas) if areas else ""
     y = 331
+    size = min((fitted_font(picture.draw, line, 104, WIDTH - 52).size for line in lines), default=104)
+    font = get_font(size, bold=True)
     for line in lines:
-        font = fitted_font(picture.draw, line, 104, WIDTH - 52)
         box = (LEFT, y, LEFT + picture.width(line, font) + 52, y + 136)
         picture.draw.rectangle(box, fill=hex_to_rgb(COLOR_NEW))
         picture.text(LEFT + 26, y + 68, line, font, COLOR_ON_NEW)
@@ -68,10 +72,8 @@ def _headline(picture, recap):
         if rest:
             picture.text(LEFT, y + 186, rest, get_font(52))
         return y + (300 if rest else 186)
-    bold, plain = get_font(52, bold=True), get_font(52)
-    picture.text(LEFT, y + 57, days, bold)
-    if rest:
-        picture.text(LEFT + picture.width(days, bold), y + 57, f" {rest}", plain)
+    parts = [(days, True, COLOR_TEXT), (f" {rest}", False, COLOR_TEXT)]
+    picture.fitted(LEFT, y + 57, parts if rest else parts[:1], 52, WIDTH)
     return y + 171
 
 
@@ -83,9 +85,9 @@ def _areas(picture, areas, y):
     most = max(area["days"] for area in areas)
     for area in areas[:AREAS_SHOWN]:
         new = area["new"]["lifts"] + area["new"]["pistes"]
-        runs = [(count_of(area["days"], "day"), figures, COLOR_SECONDARY)]
+        runs = [(count_text("days", area["days"]), figures, COLOR_SECONDARY)]
         if new:
-            runs += [(" · ", figures, COLOR_SECONDARY), (f"{num(new)} new", strong, COLOR_NEW)]
+            runs += [(" · ", figures, COLOR_SECONDARY), (count_text("new", new), strong, COLOR_NEW)]
         start = picture.runs(RIGHT, y, runs)
         name = one_line(area["name"])
         font = font_for(name, name_font)
@@ -95,7 +97,7 @@ def _areas(picture, areas, y):
             picture.draw.rounded_rectangle(box, radius=9, fill=hex_to_rgb(color))
         y += 139
     if len(areas) > AREAS_SHOWN:
-        picture.text(LEFT, y - 22, f"+ {num(len(areas) - AREAS_SHOWN)} more", get_font(36), COLOR_MUTED)
+        picture.text(LEFT, y - 22, count_text("more areas", len(areas) - AREAS_SHOWN), get_font(36), COLOR_MUTED)
 
 
 def season_image(label, recap, *, so_far, from_garmin, cost=None):
@@ -109,14 +111,15 @@ def season_image(label, recap, *, so_far, from_garmin, cost=None):
     _areas(picture, recap["areas"], _headline(picture, recap))
 
     if cost and cost["per_day"]:
-        amount = money(cost["per_day"])
-        line = f"{'At least ' if cost['from_lowest'] else ''}{amount} a ski day"
+        line = gettext("At least %(amount)s a ski day") if cost["from_lowest"] else gettext("%(amount)s a ski day")
+        line %= {"amount": money(cost["per_day"])}
         box = (LEFT, 1636, RIGHT, 1750)
         picture.draw.rounded_rectangle(box, radius=28, outline=hex_to_rgb(COLOR_BOX), width=3)
         picture.text(LEFT + 39, 1693, line, fitted_font(picture.draw, line, 52, WIDTH - 78))
 
     if round(recap["descent"]):
-        picture.text(LEFT, 1810, f"{num(recap['descent'])} m down", get_font(34), COLOR_MUTED)
+        descent = gettext("%(metres)s m down") % {"metres": num(recap["descent"])}
+        picture.text(LEFT, 1810, descent, get_font(34), COLOR_MUTED)
     picture.text(RIGHT, 1810, "slopelog.com", get_font(34, bold=True), anchor="rm")
     if from_garmin:
         picture.text(LEFT, 1862, GARMIN_SENTENCE, get_font(28), COLOR_MUTED)

@@ -1,5 +1,5 @@
-# The texts of the account pages (core/middleware.py, TRANSLATED), the account mails and the error pages. After a
-# change: python3 manage.py compile_texts
+# The texts of the account pages (core/middleware.py, TRANSLATED), the mails, the pictures to share and the
+# error pages. After a change: python3 manage.py compile_texts
 # Tone: du, ss, «» without spaces. Words as in web/src/messages/de/
 msgid ""
 msgstr ""
@@ -677,6 +677,191 @@ msgstr "Du bekommst nach einem Skitag keine E-Mail mehr."
 
 msgid "Email settings"
 msgstr "E-Mail-Einstellungen"
+
+# The mail after a ski day and the two pictures (activities/summary_mail.py, activities/utils/): what both count.
+# Lifts, pistes, runs and ski days are called as in web/src/messages/ (activities/tests/test_app_words.py)
+#, python-format
+msgid "%(count)s piste"
+msgid_plural "%(count)s pistes"
+msgstr[0] "%(count)s Piste"
+msgstr[1] "%(count)s Pisten"
+
+#, python-format
+msgid "%(count)s lift"
+msgid_plural "%(count)s lifts"
+msgstr[0] "%(count)s Bahn"
+msgstr[1] "%(count)s Bahnen"
+
+#, python-format
+msgid "%(count)s new piste"
+msgid_plural "%(count)s new pistes"
+msgstr[0] "%(count)s neue Piste"
+msgstr[1] "%(count)s neue Pisten"
+
+#, python-format
+msgid "%(count)s new lift"
+msgid_plural "%(count)s new lifts"
+msgstr[0] "%(count)s neue Bahn"
+msgstr[1] "%(count)s neue Bahnen"
+
+#, python-format
+msgid "%(count)s run"
+msgid_plural "%(count)s runs"
+msgstr[0] "%(count)s Abfahrt"
+msgstr[1] "%(count)s Abfahrten"
+
+#, python-format
+msgid "%(count)s lift ride"
+msgid_plural "%(count)s lift rides"
+msgstr[0] "%(count)s Fahrt"
+msgstr[1] "%(count)s Fahrten"
+
+#, python-format
+msgid "%(count)s ski day"
+msgid_plural "%(count)s ski days"
+msgstr[0] "%(count)s Skitag"
+msgstr[1] "%(count)s Skitage"
+
+#, python-format
+msgid "%(count)s day"
+msgid_plural "%(count)s days"
+msgstr[0] "%(count)s Tag"
+msgstr[1] "%(count)s Tage"
+
+#, python-format
+msgid "in %(count)s area"
+msgid_plural "in %(count)s areas"
+msgstr[0] "in %(count)s Gebiet"
+msgstr[1] "in %(count)s Gebieten"
+
+# Lifts and pistes counted together
+#, python-format
+msgid "%(count)s new"
+msgid_plural "%(count)s new"
+msgstr[0] "%(count)s neu"
+msgstr[1] "%(count)s neu"
+
+# Areas
+#, python-format
+msgid "+ %(count)s more"
+msgid_plural "+ %(count)s more"
+msgstr[0] "+ %(count)s weiteres"
+msgstr[1] "+ %(count)s weitere"
+
+#, python-format
+msgid "%(metres)s m down"
+msgstr "%(metres)s m abwärts"
+
+msgid "Unnamed lift"
+msgstr "Bahn ohne Namen"
+
+#, python-format
+msgid "Piste %(ref)s"
+msgstr "Piste %(ref)s"
+
+# The mail after a ski day. %(what)s is "3 new pistes, 1 new lift" or "2 runs, 1 lift"; the area comes first, since no
+# word such as "in" fits every name
+#, python-format
+msgid "%(what)s at %(area)s"
+msgstr "%(area)s: %(what)s"
+
+#, python-format
+msgid "First this season: %(what)s"
+msgstr "Erstmals diese Saison: %(what)s"
+
+#, python-format
+msgid "First this season: %(what)s at %(area)s"
+msgstr "%(area)s, erstmals diese Saison: %(what)s"
+
+#, python-format
+msgid "Your ski day at %(area)s"
+msgstr "%(area)s: dein Skitag"
+
+#, python-format
+msgid "Your ski day on %(date)s"
+msgstr "Dein Skitag vom %(date)s"
+
+#, python-format
+msgid "day %(day)s of your season"
+msgstr "Skitag %(day)s deiner Saison"
+
+msgid "New to you"
+msgstr "Neu für dich"
+
+#, python-format
+msgid "and %(more_names)s more"
+msgstr "und %(more_names)s weitere"
+
+msgid "See your day"
+msgstr "Deinen Tag ansehen"
+
+msgid "See your day:"
+msgstr "Deinen Tag ansehen:"
+
+msgid "Where is something new?"
+msgstr "Wo gibt es Neues?"
+
+msgid "You're receiving this email because you opted in to activity summaries."
+msgstr "Du bekommst diese E-Mail, weil du E-Mails nach einem Skitag eingeschaltet hast."
+
+msgid "Manage your email preferences"
+msgstr "E-Mail-Einstellungen ändern"
+
+msgid "Manage your email preferences:"
+msgstr "E-Mail-Einstellungen ändern:"
+
+msgid "Unsubscribe:"
+msgstr "Abbestellen:"
+
+# The picture of a ski day. What stands between <b> and </b> is bold
+msgid "This day is still being analysed"
+msgstr "Dieser Tag wird noch ausgewertet"
+
+msgid "First this season"
+msgstr "Erstmals diese Saison"
+
+msgid "metres down"
+msgstr "Höhenmeter abwärts"
+
+msgid "Distance skied"
+msgstr "Strecke"
+
+msgid "Longest run"
+msgstr "Längste Abfahrt"
+
+msgid "Lift rides"
+msgstr "Fahrten"
+
+msgid "Day of the season"
+msgstr "Skitag der Saison"
+
+#, python-format
+msgid "<b>%(ridden)s of %(count)s lift</b> ridden so far"
+msgid_plural "<b>%(ridden)s of %(count)s lifts</b> ridden so far"
+msgstr[0] "<b>%(ridden)s von %(count)s Bahn</b> bisher gefahren"
+msgstr[1] "<b>%(ridden)s von %(count)s Bahnen</b> bisher gefahren"
+
+msgid "Unnamed piste"
+msgstr "Piste ohne Namen"
+
+msgid "Map data © OpenStreetMap"
+msgstr "Kartendaten © OpenStreetMap"
+
+# The picture of a season. %(amount)s is "CHF 41.09"
+#, python-format
+msgid "Season %(season)s"
+msgstr "Saison %(season)s"
+
+msgid "so far"
+msgstr "bisher"
+
+#, python-format
+msgid "%(amount)s a ski day"
+msgstr "%(amount)s pro Skitag"
+
+#, python-format
+msgid "At least %(amount)s a ski day"
+msgstr "Mindestens %(amount)s pro Skitag"
 
 # Mail: the code that confirms who you are
 msgid "Enter this code in Slopelog to confirm it's you:"

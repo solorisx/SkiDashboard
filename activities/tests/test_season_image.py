@@ -12,13 +12,17 @@ from unittest import mock
 from django.conf import settings
 from django.core.cache import cache
 from django.test import SimpleTestCase, override_settings
+from django.utils import translation
 from PIL import Image, ImageDraw
 
 from activities.utils import image_basics, season_image
 from api.tests.test_areas import make_covered_area, make_lift, make_pass, make_piste
 from api.tests.test_recap import SEASON, RecapTestCase
+from core.languages import KNOWN
+from core.models import UserProfile
 from core.premium import grant_premium
 from core.tests_design_tokens import contrast, lookup, theme_tokens
+from core.tests_languages import live_languages
 from cost.models import SeasonPass, TicketPrice
 from osm.models import Piste
 
@@ -97,6 +101,69 @@ class DrawingTests(SimpleTestCase):
                         image, texts = self.render(figures(areas, *new, days=12345, descent=12_345_678))
                         self.assertEqual(image.size, (1080, 1920))
                         self.assert_apart(texts)
+
+    def test_nothing_overlaps_in_any_language(self):
+        for language in KNOWN:
+            with self.subTest(language=language), translation.override(language):
+                self.test_nothing_overlaps()
+                self.test_nothing_overlaps_without_inter()
+
+    def test_german_and_french(self):
+        def texts(*args, **kwargs):
+            return [text for text, _ in self.render(*args, **kwargs)[1]]
+
+        many = figures([area(f"Area {i}", days=20 - i) for i in range(7)], pistes=3, lifts=1)
+        one = figures([area("A", days=1, lifts=1, pistes=0)], pistes=0, lifts=0, days=1)
+        for language, all_seven, single in (
+            (
+                "de",
+                ["Saison 2025/26", "bisher", "3 neue Pisten", "1 neue Bahn", "45 Skitage", " in 7 Gebieten", "20 Tage"]
+                + ["3 neu", "+ 2 weitere", "Mindestens CHF\u00a041.09 pro Skitag", "219\u202f060 m abwärts"],
+                ["1 Skitag", "in 1 Gebiet", "1 Tag", "1 neu", "CHF\u00a01\u202f206 pro Skitag"],
+            ),
+            (
+                "fr",
+                ["Saison 2025/26", "jusqu’ici", "3 nouvelles pistes", "1 nouvelle remontée", "45 journées de ski"]
+                + [" dans 7 domaines", "20 jours", "3 nouvelles", "+ 2 autres"]
+                # Money has a point in French too
+                + ["Au moins CHF\u00a041.09 par journée de ski", "219\u202f060 m de descente"],
+                ["1 journée de ski", "dans 1 domaine", "1 jour", "1 nouvelle"]
+                + ["CHF\u00a01\u202f206 par journée de ski"],
+            ),
+        ):
+            with self.subTest(language), translation.override(language):
+                found = texts(many)
+                self.assertLessEqual({*all_seven, season_image.GARMIN_SENTENCE}, set(found))
+                self.assertLessEqual(set(single), set(texts(one, cost=per_day("1206.00"))))
+
+    def test_none_is_singular_in_french_only(self):
+        nothing = figures([], pistes=0, lifts=0, days=0)
+        for language, text in (("en", "0 ski days"), ("de", "0 Skitage"), ("fr", "0 journée de ski")):
+            with self.subTest(language), translation.override(language):
+                self.assertIn(text, [text for text, _ in self.render(nothing)[1]])
+
+    def test_the_yellow_lines_are_of_one_size(self):
+        sizes = []
+        real = ImageDraw.ImageDraw.text
+
+        def record(draw, xy, text, *args, **kwargs):
+            if "nouvelle" in text:
+                sizes.append(kwargs["font"].size)
+            return real(draw, xy, text, *args, **kwargs)
+
+        with translation.override("fr"), mock.patch.object(ImageDraw.ImageDraw, "text", record):
+            season_image.season_image(SEASON, figures([]), so_far=False, from_garmin=False)
+        self.assertEqual(len(sizes), 2)
+        self.assertEqual(len(set(sizes)), 1)
+
+    def test_only_names_are_cut(self):
+        areas = [area(LONG, days=1234, lifts=999, pistes=999) for _ in range(12)]
+        for language in KNOWN:
+            with self.subTest(language), translation.override(language):
+                _, texts = self.render(figures(areas, 123456, 98765, days=12345, descent=12_345_678))
+                cut = [text for text, _ in texts if "…" in text]
+                self.assertEqual(len(cut), 5)
+                self.assertTrue(all(LONG.startswith(text[:-1]) for text in cut))
 
     def test_five_areas_and_how_many_more(self):
         areas = [area(f"Area {i}", days=20 - i) for i in range(12)]
@@ -251,6 +318,22 @@ class ViewTests(RecapTestCase):
         self.assertEqual(cost["per_day"], {"amount": "316.67", "currency": "CHF"})
         self.assertIn("CHF\u00a0316.67 a ski day", texts)
         self.assertNotIn("so far", texts)
+
+    def test_in_the_language_of_the_profile(self):
+        self.skiing()
+        profile, _ = UserProfile.objects.get_or_create(user=self.user)
+        for language, live, text in (
+            ("de", "de,fr", "CHF\u00a0316.67 pro Skitag"),
+            ("fr", "de,fr", "CHF\u00a0316.67 par journée de ski"),
+            ("fr", "", "CHF\u00a0316.67 a ski day"),
+        ):
+            UserProfile.objects.filter(pk=profile.pk).update(language=language)
+            with self.subTest(language=language, live=live), live_languages(live):
+                before = translation.get_language()
+                response, texts = self.picture(query="?cost=1")
+                self.assertIn(text, texts)
+                self.assertEqual(translation.get_language(), before)
+                self.assertIn(f"slopelog_season_{SEASON}_summary.png", response["Content-Disposition"])
 
     def test_no_money_without_the_switch(self):
         self.skiing()

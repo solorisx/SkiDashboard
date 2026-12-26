@@ -14,6 +14,7 @@ from django.core.cache import cache
 from django.db import connection
 from django.test import SimpleTestCase, override_settings
 from django.test.utils import CaptureQueriesContext
+from django.utils import translation
 from PIL import Image, ImageChops, ImageDraw
 
 from activities.models import Activity
@@ -24,7 +25,10 @@ from activities.utils.sign_lines import LINES
 from api.tests.support import make_activity, make_area
 from api.tests.test_areas import make_covered_area, make_lift, make_piste, name_apart, ride
 from api.tests.test_days import DaysTestCase, on
+from core.languages import KNOWN
+from core.models import UserProfile
 from core.tests_design_tokens import lookup, theme_tokens
+from core.tests_languages import live_languages
 from osm.models import Aerialway, Piste
 
 SIGNS_TSX = settings.BASE_DIR / "web" / "src" / "lines" / "signs.tsx"
@@ -129,6 +133,13 @@ class DrawingTests(SimpleTestCase):
             for other, box in texts[index + 1 :]:
                 self.assertFalse(overlap((left, top, right, bottom), box), (text, other))
 
+    def test_nothing_overlaps_in_any_language(self):
+        for language in KNOWN:
+            with self.subTest(language=language), translation.override(language):
+                self.test_nothing_overlaps()
+                self.render(make_day(processed=False))
+                self.render(make_day(*[run(lift(i)) for i in range(5)] * 300, season=(123_456, 98_765)))
+
     def test_nothing_overlaps(self):
         point, other = (9.8, 46.8), (9.83, 46.82)
         sizes = ((0, 0), 1), ((0, 1), 17), ((123, 45), 60), ((123_456, 98_765), 172)
@@ -185,6 +196,97 @@ class DrawingTests(SimpleTestCase):
                 *("Distance skied", "45.5 km", "Longest run", "6.2 km", "Lift rides", "3", "Day of the season", "4"),
             ],
         )
+
+    def test_a_full_day_in_german_and_french(self):
+        red = piste(3, name=None, ref="5a", difficulty="intermediate", new=True)
+        day = make_day(
+            run(lift(1, None, new=True), red), run(lift(2), piste(4, name=None)), new=(1, 2), date=date(2025, 12, 24)
+        )
+        found = {}
+        for language in ("de", "fr"):
+            with translation.override(language):
+                found[language] = self.render(day)[1]
+
+        self.assertEqual(
+            found["de"],
+            [
+                *("Slopelog", "Alpenfirst", "24. Dez. 2025 · Garmin fēnix 6X", "1 neue Piste", "2 neue Bahnen"),
+                *("slopelog.com", "Kartendaten © OpenStreetMap"),
+                *("Bahn ohne Namen", "Lift", "Piste 5a", "Piste ohne Namen"),
+                *("11 von 17 Bahnen", " bisher gefahren", "7\u202f075", "Höhenmeter abwärts"),
+                *("Strecke", "45.5 km", "Längste Abfahrt", "6.2 km", "Fahrten", "2", "Skitag der Saison", "4"),
+            ],
+        )
+        self.assertEqual(
+            found["fr"],
+            [
+                *(
+                    "Slopelog",
+                    "Alpenfirst",
+                    "24 déc. 2025 · Garmin fēnix 6X",
+                    "1 nouvelle piste",
+                    "2 nouvelles remontées",
+                ),
+                *("slopelog.com", "Données de la carte © OpenStreetMap"),
+                *("Remontée sans nom", "Lift", "Piste 5a", "Piste sans nom"),
+                *("11 sur 17 remontées", " déjà parcourues", "7\u202f075", "m de descente"),
+                *("Distance à ski", "45,5 km", "Plus longue descente", "6,2 km"),
+                *("Trajets en remontée", "2", "Jour de la saison", "4"),
+            ],
+        )
+
+    def test_what_is_not_new_in_german_and_french(self):
+        rides = [run(lift(1), piste(1)), run(lift(1))]
+        for language, season, runs, still in (
+            (
+                "de",
+                ["Erstmals diese Saison", "3 Pisten, 1 Bahn"],
+                "2 Abfahrten, 1 Bahn",
+                "Dieser Tag wird noch ausgewertet",
+            ),
+            (
+                "fr",
+                ["Première fois cette saison", "3 pistes, 1 remontée"],
+                "2 descentes, 1 remontée",
+                "Cette journée est encore en cours d’analyse",
+            ),
+        ):
+            with self.subTest(language), translation.override(language):
+                self.assertEqual(self.render(make_day(*rides, season=(3, 1)))[1][3:5], season)
+                self.assertIn(runs, self.render(make_day(*rides))[1])
+                self.assertIn(still, self.render(make_day(processed=False))[1])
+
+    def test_zero_kilometres_are_left_out_with_a_decimal_comma_too(self):
+        with translation.override("fr"):
+            _, texts = self.render(make_day(descent=0.4, distance=49.0, longest_run=50.0))
+
+        self.assertNotIn("Distance à ski", texts)
+        self.assertIn("0,1 km", texts)
+
+    def test_the_labels_keep_their_distance_from_the_figures(self):
+        day = make_day(run(lift(1)), descent=123_456.0, distance=999_900.0, longest_run=99_900.0, lift_rides=1_234)
+        for language in KNOWN:
+            for inter in (image_basics.INTER, ("/nonexistent/a.otf", "/nonexistent/b.otf")):
+                with translation.override(language), mock.patch.object(image_basics, "INTER", inter):
+                    _, texts, _ = drawn(lambda: day_image._figures(image_basics.Picture(), day, 0))
+                for (label, before), (_, after) in zip(texts[2::2], texts[3::2]):
+                    with self.subTest(label, language=language, inter=inter[0]):
+                        self.assertGreaterEqual(after[0] - before[2], 18)  # 20, but for how a letter sits
+
+    def test_long_words_get_a_smaller_font_and_are_whole(self):
+        day = make_day(run(lift(1)), descent=123_456.0, distance=999_900.0, lift_rides=1_234)
+        for language in KNOWN:
+            with translation.override(language):
+                usual = self.render(day)[1]
+                for extra in (20, 60):
+                    longer = {"Distance skied": "W" * extra, "metres down": "M" * extra}
+                    with mock.patch.object(
+                        day_image, "gettext", lambda text: longer.get(text, translation.gettext(text))
+                    ):
+                        _, texts = self.render(day)
+                    self.assertLessEqual(set(longer.values()), set(texts))
+                    self.assertEqual(len(texts), len(usual))
+                    self.assertFalse([text for text in texts if "…" in text])
 
     def test_the_large_line(self):
         rides = [run(lift(1), piste(1)), run(lift(1), piste(1)), run(lift(2))]
@@ -560,12 +662,14 @@ class SameAsTheAppTests(SimpleTestCase):
                     self.assertLess(max(off_line(point, ours) for point in line_), 0.2)
 
     def test_labels_of_the_figures(self):
-        texts = (settings.BASE_DIR / "web" / "src" / "messages" / "en" / "app.ts").read_text()
-        labels = dict(re.findall(r'"stat\.(\w+)": "([^"]+)"', texts))
-        _, found, _ = drawn(lambda: day_image._figures(image_basics.Picture(), make_day(run(lift(1))), 0))
+        for language in KNOWN:
+            texts = (settings.BASE_DIR / "web" / "src" / "messages" / language / "app.ts").read_text()
+            labels = dict(re.findall(r'"stat\.(\w+)": "([^"]+)"', texts))
+            with translation.override(language):
+                _, found, _ = drawn(lambda: day_image._figures(image_basics.Picture(), make_day(run(lift(1))), 0))
 
-        for key in ("descent", "distance", "longestRun", "liftRides", "seasonDay"):
-            self.assertIn(labels[key], words(found))
+            for key in ("descent", "distance", "longestRun", "liftRides", "seasonDay"):
+                self.assertIn(labels[key], words(found))
 
     def test_colours(self):
         for ours, token in (
@@ -651,6 +755,26 @@ class ViewTests(DaysTestCase):
         self.assertEqual(response["X-Slopelog-User"], str(self.user.pk))
         self.assertEqual(set(chunks(response.content)), {"IHDR", "IDAT", "IEND"})
         self.assertFalse([text for text in texts if "Private" in text or "08:" in text or "09:" in text])
+
+    def test_in_the_language_of_the_profile(self):
+        activity = self.ride(on(2026, 1, 15), "gondola_and_chair")
+        profile, _ = UserProfile.objects.get_or_create(user=self.user)
+        for language, live, text in (
+            ("de", "de,fr", "3 neue Pisten"),
+            ("fr", "de,fr", "3 nouvelles pistes"),
+            ("fr", "de", "3 new pistes"),
+            ("en", "de,fr", "3 new pistes"),
+        ):
+            UserProfile.objects.filter(pk=profile.pk).update(language=language)
+            with self.subTest(language=language, live=live), live_languages(live):
+                # The browser's doesn't count, and nothing stays active
+                before = translation.get_language()
+                response, texts, _ = drawn(
+                    lambda: self.client.get(f"/activities/{activity.pk}/share-image/", HTTP_ACCEPT_LANGUAGE="fr")
+                )
+                self.assertIn(text, words(texts))
+                self.assertEqual(translation.get_language(), before)
+                self.assertEqual(response["Content-Disposition"], 'attachment; filename="slopelog_2026-01-15.png"')
 
     def test_no_name_in_the_log(self):
         activity = self.ride(on(2026, 1, 15), "gondola_and_chair")
