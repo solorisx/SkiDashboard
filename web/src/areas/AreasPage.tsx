@@ -270,8 +270,8 @@ export function AreasPage() {
           {t("areas.title")}
         </Heading>
         {lead || leadLoading ? (
-          // While loading, the room of the lines most sentences take: two on a phone where they name a season
-          <p data-lead className={`box-content min-h-[1lh] pt-1 sm:pb-3 ${lead || !period ? "" : "max-sm:min-h-[2lh]"} text-[length:max(1rem,min(1.75rem,9vw))] leading-tight font-extrabold tracking-tight text-balance wrap-break-word hyphens-auto`}>
+          // While loading, the room of the lines most sentences take: two on a phone
+          <p data-lead className={`box-content min-h-[1lh] pt-1 sm:pb-3 ${lead ? "" : "max-sm:min-h-[2lh]"} text-[length:max(1rem,min(1.75rem,9vw))] leading-tight font-extrabold tracking-tight text-balance wrap-break-word hyphens-auto`}>
             {lead?.to ? (
               <Link to={lead.to} className="underline decoration-border-strong decoration-2 underline-offset-4 focus-visible:outline-2 focus-visible:outline-link">
                 {lead.text}

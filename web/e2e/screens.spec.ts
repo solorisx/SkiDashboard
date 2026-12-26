@@ -765,8 +765,12 @@ for (const [at, data, text] of [
     });
     await page.route("**/api/v1/ticket-days*", (route) => route.fulfill({ json: ticketDays() }));
     await page.goto(`/app/${at}`);
-    await expect(page.locator("main [data-lead] + *")).toBeVisible();
-    const place = async () => (await box(page, "main [data-lead] + *")).y;
+    // On Areas the sentence ends the dark band, and the search follows the band
+    const next = at.startsWith("areas") ? "main .sl-band + *" : "main [data-lead] + *";
+    // The search field takes the place of its room when its code is there
+    if (at.startsWith("areas")) await expect(page.locator("main input[type=search]")).toBeVisible();
+    await expect(page.locator(next)).toBeVisible();
+    const place = async () => (await box(page, next)).y;
     const before = await place();
     release();
     await expect(page.locator("main [data-lead]")).toContainText(text);
