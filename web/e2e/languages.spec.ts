@@ -318,6 +318,22 @@ for (const language of ["de", "fr"] as const) {
         }
       });
     }
+
+    test(`${language}: the rail's nine places fit a low window, their words uncut`, async ({ page }) => {
+      await page.setViewportSize({ width: 992, height: 600 });
+      // The marked word is bold, so wider: both of those with places of their own
+      for (const path of ["/app/areas/most-ridden", "/app/areas/badges"]) {
+        await page.goto(path);
+        await expect(page.locator("html")).toHaveAttribute("lang", language);
+        const links = page.getByRole("navigation").getByRole("link");
+        await expect(links).toHaveCount(9);
+        for (const link of await links.all()) {
+          await expect(link).toBeInViewport({ ratio: 1 });
+          expect(await link.evaluate((at) => [at.scrollWidth - at.clientWidth, at.scrollHeight - at.clientHeight])).toEqual([0, 0]);
+        }
+        if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/${language}-rail-${path.split("/").at(-1)}.png` });
+      }
+    });
   });
 }
 

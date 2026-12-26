@@ -148,3 +148,66 @@ export const seasonCost = (change: Partial<SeasonCost> = {}): SeasonCost => ({
 
 /** No pass and no day ticket: the page has no card */
 export const noCost = seasonCost({ per_day: null, passes: [], tickets: [], pass_ids: [], ticket_days: 0 });
+
+type MostRidden = components["schemas"]["MostRiddenOut"];
+type Badges = components["schemas"]["BadgesOut"];
+
+const where = { id: 1, name: "Mount Sample" };
+const ridden = (id: number, name: string, count: number) => ({ id, name, area: where, gone: false, count, days: 4 });
+
+/** Made-up lifts and pistes, four of each: the season's page shows three */
+export const mostRidden: MostRidden = {
+  lifts: {
+    items: [ridden(11, "Alpha Gondola", 24), ridden(12, "Beta Chair", 18), ridden(13, "Gamma T-bar", 18), ridden(14, "Delta Lift", 2)].map(
+      (line) => ({ ...line, type: "chair_lift" }),
+    ),
+    unnamed: false,
+  },
+  pistes: {
+    items: (
+      [
+        [ridden(21, "Bravo Red", 19), "intermediate"],
+        [ridden(22, "Charlie Blue", 12), "easy"],
+        [ridden(23, "Echo Black", 7), "advanced"],
+        [ridden(24, "Foxtrot", 1), "intermediate"],
+      ] as const
+    ).map(([line, difficulty]) => ({
+      ...line,
+      ref: null,
+      difficulty,
+      lon: 8,
+      lat: 47,
+    })),
+    unnamed: false,
+  },
+};
+
+type Earned = Badges["earned"][number];
+
+export const earnedBadge = (family: Earned["family"], date: string, change: Partial<Earned> = {}): Earned => ({
+  family,
+  step: family === "lifts" || family === "pistes" ? 50 : null,
+  rarity: "silver",
+  name: "",
+  description: "",
+  day_id: 41,
+  date,
+  area: { id: 1, name: "Mount Sample", country: "CH", has_page: true },
+  network: null,
+  place: null,
+  new_since: 0,
+  ...change,
+});
+
+/** Made-up badges, newest first: one of 2026/27, then four of the season of `recap`, then an older one */
+export const badges: Badges = {
+  earned: [
+    earnedBadge("black", "2026-12-20"),
+    earnedBadge("lifts", "2026-04-12", { rarity: "gold" }),
+    earnedBadge("pistes", "2026-02-14"),
+    earnedBadge("red", "2026-01-10", { rarity: "gold" }),
+    earnedBadge("visit", "2025-11-22", { rarity: "bronze" }),
+    earnedBadge("visit", "2024-12-14", { rarity: "bronze", area: { id: 2, name: "Beispielalp", country: "CH", has_page: true } }),
+  ],
+  next: [],
+};

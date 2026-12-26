@@ -188,8 +188,8 @@ test.each([
   expect(parentOf(path)).toMatchObject({ to, label: t(label) });
 });
 
-test("the season and the list of trips have a link for the bar alone: the rail has a place for each", () => {
-  for (const path of ["/season", "/trips"]) expect(parentOf(path)?.bar).toBe(true);
+test("season, trips, badges and most ridden have a link for the bar alone: the rail has a place for each", () => {
+  for (const path of ["/season", "/trips", "/areas/badges", "/areas/most-ridden"]) expect(parentOf(path)?.bar).toBe(true);
   for (const path of ["/trips/5", "/import", "/settings", "/feedback", "/areas/3"]) expect(parentOf(path)?.bar).toBeFalsy();
 });
 

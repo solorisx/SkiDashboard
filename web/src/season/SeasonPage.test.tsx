@@ -1,11 +1,11 @@
-import { QueryClientProvider } from "@tanstack/react-query";
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { focusManager, QueryClientProvider } from "@tanstack/react-query";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { createMemoryRouter, RouterProvider } from "react-router";
 import { afterEach, expect, test, vi } from "vitest";
 
 import { createQueryClient } from "../app/queryClient";
 import { t } from "../messages/season";
-import { allSeasons, noCost, noRecap, type Recap, recap, recapArea, seasonCost } from "./fixtures";
+import { allSeasons, badges, mostRidden, noCost, noRecap, type Recap, recap, recapArea, seasonCost } from "./fixtures";
 import { SeasonPage } from "./SeasonPage";
 
 const me = { id: 1, display_name: "Lea", theme: "light", time_zone: "Europe/Zurich", current_season: "2026-2027", flags: {} };
@@ -20,8 +20,13 @@ let client = createQueryClient();
 
 const either: Answer = (season) => Response.json(season ? { ...recap, season } : allSeasons);
 
-function show(address = "/season", answer: Answer = either, ridden: () => Response = () => Response.json(totals), cost = noCost) {
+/** What the two sections at the best days are answered with. */
+type Highlights = { most?: () => Response | Promise<Response>; badges?: () => Response | Promise<Response> };
+const planLimit = () => Response.json({ error: { code: "plan_limit", message: "", fields: [] } }, { status: 403 });
+
+function show(address = "/season", answer: Answer = either, ridden: () => Response = () => Response.json(totals), cost = noCost, highlights: Highlights = {}) {
   const asked: string[] = [];
+  const also: string[] = [];
   vi.stubGlobal("fetch", async (request: Request | string) => {
     // The picture, asked for by address (SeasonPicture.tsx)
     if (typeof request === "string") {
@@ -33,6 +38,11 @@ function show(address = "/season", answer: Answer = either, ridden: () => Respon
     if (url.pathname === "/api/v1/seasons") return Response.json({ seasons: SEASONS });
     if (url.pathname === "/api/v1/areas/totals") return ridden();
     if (url.pathname === "/api/v1/areas") return Response.json(areaRows);
+    if (url.pathname === "/api/v1/areas/most-ridden" || url.pathname === "/api/v1/badges") {
+      also.push(url.pathname + url.search);
+      if (url.pathname === "/api/v1/badges") return highlights.badges?.() ?? Response.json(badges);
+      return highlights.most?.() ?? Response.json(mostRidden);
+    }
     // Cost.test.tsx
     if (url.pathname === "/api/v1/recap/cost") return Response.json(cost);
     asked.push(url.pathname + url.search);
@@ -45,7 +55,7 @@ function show(address = "/season", answer: Answer = either, ridden: () => Respon
       <RouterProvider router={router} />
     </QueryClientProvider>,
   );
-  return { asked, router };
+  return { asked, also, router };
 }
 
 const answering = (change: Partial<Recap>): Answer => () => Response.json({ ...recap, ...change });
@@ -264,12 +274,12 @@ test("all time: months in the order of a season, and more than seven scroll insi
   expect(screen.getByRole("region", { name: "Ski days by month" }).tabIndex).toBe(0);
 });
 
-test("all time: the five areas with most days with their lines, then all areas and the most ridden", async () => {
+test("all time: the five areas with most days with their lines, then all areas", async () => {
   show("/season?season=all");
   await vi.waitFor(() => expect(rows()[0]!.textContent).toBe("Fictive Peak19 of 22 lifts · 48 of 61 pistes82 days"));
-  expect(rows().map((item) => item.querySelector("a")?.getAttribute("href"))).toEqual(["/areas/1", "/areas/2", "/areas/3", "/areas/4", "/areas/5", "/areas", "/areas/most-ridden"]);
+  expect(rows().map((item) => item.querySelector("a")?.getAttribute("href"))).toEqual(["/areas/1", "/areas/2", "/areas/3", "/areas/4", "/areas/5", "/areas"]);
   expect(rows()[5]!.textContent).toBe("Your ski areas");
-  expect(rows()[6]!.textContent).toBe("Most ridden lifts and pistes");
+  expect(rows()).toHaveLength(6);
   expect(screen.getByText("Most days")).toBeDefined();
 });
 
@@ -369,4 +379,136 @@ test("only a day with something new has a sign besides its colour, and the legen
   expect(marks().map((mark) => mark.querySelectorAll('[data-sign][aria-hidden="true"]').length)).toEqual([0, 1, 1, 0]);
   expect(["Something new", "Ski day"].map((text) => screen.getByText(text).querySelectorAll("[data-sign]").length)).toEqual([1, 0]);
   expect(screen.getByText("Ski day").querySelector(".bg-ridden")).not.toBeNull();
+});
+
+const section = (name: string | RegExp) => screen.queryByRole("region", { name });
+const items = (name: string | RegExp) => within(section(name)!).getAllByRole("listitem");
+const hrefs = (name: string | RegExp) => within(section(name)!).getAllByRole("link").map((link) => link.getAttribute("href"));
+/** The sections' own requests are answered. */
+const settled = () => vi.waitFor(() => expect(client.isFetching()).toBe(0));
+
+test("a season: the three lifts and pistes ridden most and its newest badges, before the areas", async () => {
+  const { also } = show("/season?season=2025-2026");
+  await screen.findByRole("link", { name: /Alpha Gondola/ });
+  await screen.findByText("Every red piste");
+  expect(also.toSorted()).toEqual(["/api/v1/areas/most-ridden?season=2025-2026", "/api/v1/badges"]);
+  expect(items("Most ridden").map((item) => item.textContent)).toEqual([
+    "1Alpha Gondolachairlift, Mount Sample24 rides4 days",
+    "2Beta Chairchairlift, Mount Sample18 rides4 days",
+    "2Gamma T-barchairlift, Mount Sample18 rides4 days",
+    "1Bravo Redred piste, Mount Sample19 runs4 days",
+    "2Charlie Blueblue piste, Mount Sample12 runs4 days",
+    "3Echo Blackblack piste, Mount Sample7 runs4 days",
+  ]);
+  expect(within(section("Most ridden")!).getAllByRole("heading", { level: 3 }).map((at) => at.textContent)).toEqual(["Lifts", "Pistes"]);
+  expect(hrefs("Most ridden")[0]).toBe("/areas/1/lifts/11?season=2025-2026");
+  expect(hrefs("Most ridden").at(-1)).toBe("/areas/most-ridden?season=2025-2026");
+  // Only those earned from the first to the last ski day, and without a number
+  expect(items("Badges").map((item) => item.textContent)).toEqual([
+    "Half of the liftsMount SampleGold · 12 Apr 2026",
+    "Half of the pistesMount SampleSilver · 14 Feb 2026",
+    "Every red pisteMount SampleGold · 10 Jan 2026",
+  ]);
+  expect(hrefs("Badges")).toEqual(["/areas/badges"]);
+  const order = [main()!.indexOf("Best days"), main()!.indexOf("Most ridden"), main()!.indexOf("Badges"), main()!.lastIndexOf("Areas")];
+  expect(order).toEqual(order.toSorted((a, b) => a - b));
+});
+
+test("this season's links keep it", async () => {
+  show("/season", answering({ first: "2026-12-18", last: "2026-12-20" }));
+  await screen.findByRole("link", { name: /Alpha Gondola/ });
+  await screen.findByText("Every black piste");
+  expect(hrefs("Most ridden").at(-1)).toBe("/areas/most-ridden?season=this");
+  expect(items("Badges")).toHaveLength(1);
+});
+
+test("all seasons: the number of badges, the newest three, and one link to the most ridden", async () => {
+  const unknown = { ...badges.earned[0]!, family: "newer" as never };
+  const { also } = show("/season?season=all", either, undefined, noCost, {
+    badges: () => Response.json({ ...badges, earned: [unknown, ...badges.earned] }),
+  });
+  await screen.findByRole("link", { name: /Alpha Gondola/ });
+  await screen.findByText("Every black piste");
+  expect(also.toSorted()).toEqual(["/api/v1/areas/most-ridden", "/api/v1/badges"]);
+  expect(items("Most ridden")).toHaveLength(6);
+  expect(hrefs("Most ridden").at(-1)).toBe("/areas/most-ridden");
+  expect(screen.getAllByRole("link", { name: t("most.entry") })).toHaveLength(1);
+  // A family the app has no words for is neither shown nor counted
+  expect(section(/^Badges\s*6$/)).not.toBeNull();
+  expect(items(/^Badges\s*6$/).map((item) => item.textContent!.split("·")[1])).toEqual([" 20 Dec 2026", " 12 Apr 2026", " 14 Feb 2026"]);
+});
+
+test("a season without badges or rides has neither section", async () => {
+  const none = { lifts: { items: [], unnamed: true }, pistes: { items: [], unnamed: false } };
+  show("/season?season=2025-2026", either, undefined, noCost, {
+    most: () => Response.json(none),
+    badges: () => Response.json({ earned: [badges.earned[0]], next: [] }),
+  });
+  await screen.findByText("Fictive Peak");
+  await vi.waitFor(() => expect([section("Most ridden"), section("Badges")]).toEqual([null, null]));
+});
+
+test("with lifts alone there is no list of pistes", async () => {
+  show("/season", either, undefined, noCost, { most: () => Response.json({ ...mostRidden, pistes: { items: [], unnamed: false } }) });
+  await screen.findByRole("link", { name: /Alpha Gondola/ });
+  expect(within(section("Most ridden")!).getAllByRole("heading", { level: 3 }).map((at) => at.textContent)).toEqual(["Lifts"]);
+});
+
+test("a season without a ski day asks for neither", async () => {
+  const { also } = show("/season", () => Response.json(noRecap("2026-2027")));
+  await screen.findByText("No ski day in this season.");
+  await settled();
+  expect(also).toEqual([]);
+});
+
+const never = () => new Promise<Response>(() => {});
+
+test("while they load, the page is there with grey rows of three each and the links", async () => {
+  show("/season?season=2025-2026", either, undefined, noCost, { most: never, badges: never });
+  await screen.findByText("Fictive Peak");
+  for (const [name, count] of [["Most ridden", 6], ["Badges", 3]] as const) {
+    expect(section(name)!.querySelectorAll("[data-waiting] li")).toHaveLength(count);
+    expect(within(section(name)!).getByText(t("app.loading"))).toBeDefined();
+    expect(within(section(name)!).getAllByRole("link")).toHaveLength(1);
+  }
+});
+
+test.each([
+  ["a failure", () => Response.json({}, { status: 400 })],
+  ["the plan's limit", planLimit],
+])("after %s each section is its heading and link", async (_, answer) => {
+  for (const address of ["/season?season=2025-2026", "/season?season=all"]) {
+    show(address, either, undefined, noCost, { most: answer, badges: answer });
+    await screen.findByRole("table", {}, { timeout: 100 }).catch(() => screen.findByText("Fictive Peak"));
+    await vi.waitFor(() => expect(document.querySelectorAll("[data-waiting]")).toHaveLength(0));
+    await settled();
+    for (const name of ["Most ridden", "Badges"]) {
+      expect(within(section(name)!).getAllByRole("link")).toHaveLength(1);
+      expect(section(name)!.querySelector("li")).toBeNull();
+    }
+    cleanup();
+  }
+});
+
+test("all seasons without a badge: the heading without a number, and the link", async () => {
+  show("/season?season=all", either, undefined, noCost, { badges: () => Response.json({ earned: [], next: [] }) });
+  await screen.findByRole("link", { name: /Alpha Gondola/ });
+  await settled();
+  expect(section("Badges")!.textContent).toBe("BadgesAll badges");
+});
+
+test("coming back to the window doesn't ask for them again", async () => {
+  const { also } = show("/season?season=2025-2026");
+  await screen.findByRole("link", { name: /Alpha Gondola/ });
+  await settled();
+  try {
+    act(() => {
+      focusManager.setFocused(false);
+      focusManager.setFocused(true);
+    });
+    await settled();
+    expect(also).toHaveLength(2);
+  } finally {
+    focusManager.setFocused(undefined);
+  }
 });

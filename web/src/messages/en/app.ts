@@ -19,6 +19,7 @@ export const app = {
   "nav.areas": "Areas",
   "nav.next": "Next",
   "nav.passes": "Passes",
+  "nav.most": "Most ridden",
   "nav.more": "More",
   "areas.title": "Your ski areas",
   "areas.intro": "How much of each area you have ridden.",

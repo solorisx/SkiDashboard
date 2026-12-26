@@ -8,13 +8,15 @@ import { MorePage } from "./MorePage";
 
 afterEach(cleanup);
 
-test("leads to the screens of this app, the trips and signing out", () => {
+test("leads to badges and most ridden, the screens of this app, the trips and signing out", () => {
   render(
     <MemoryRouter>
       <MorePage />
     </MemoryRouter>,
   );
   expect(screen.getAllByRole("link").map((link) => [link.textContent, link.getAttribute("href")])).toEqual([
+    [t("badges.title"), "/areas/badges"],
+    [t("most.title"), "/areas/most-ridden"],
     [t("more.import"), "/import"],
     [t("more.trips"), "/trips"],
     [t("more.settings"), "/settings"],
@@ -27,14 +29,14 @@ test("leads to the screens of this app, the trips and signing out", () => {
   ]);
 });
 
-test("the row of the trips goes where the rail has them, and only that row", () => {
+test("the rows of badges, most ridden and the trips go where the rail has them, and only those", () => {
   render(
     <MemoryRouter>
       <MorePage />
     </MemoryRouter>,
   );
   const rows = screen.getAllByRole("listitem").filter((item) => item.className.includes("min-[992px]:hidden"));
-  expect(rows.map((item) => item.textContent)).toEqual([t("more.trips")]);
+  expect(rows.map((item) => item.textContent)).toEqual([t("badges.title"), t("most.title"), t("more.trips")]);
 });
 
 test("is named and takes the focus", async () => {

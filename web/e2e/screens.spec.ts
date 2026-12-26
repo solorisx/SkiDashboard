@@ -11,7 +11,15 @@ import {
   stravaSync,
 } from "../src/import/fixtures";
 import { strava as stravaExport } from "../src/import/zipFixture";
-import { allSeasons, noRecap, recap, recapArea, seasonCost } from "../src/season/fixtures";
+import {
+  allSeasons,
+  badges as seasonBadges,
+  mostRidden as seasonMost,
+  noRecap,
+  recap,
+  recapArea,
+  seasonCost,
+} from "../src/season/fixtures";
 
 import {
   area as dayArea,
@@ -3726,7 +3734,7 @@ test.describe("navigation", () => {
   test("every link in More answers 200", async ({ page }) => {
     await page.goto("/app/more");
     const links = page.getByRole("main").getByRole("link");
-    await expect(links).toHaveCount(9);
+    await expect(links).toHaveCount(11);
     for (const href of await links.evaluateAll((all) => all.map((link) => link.getAttribute("href")!))) {
       const response = await page.request.get(href);
       expect(response.status(), href).toBe(200);
@@ -6050,7 +6058,7 @@ for (const theme of ["light", "dark"] as const) {
       await expect(page.getByText("Loading…")).toBeVisible();
       await checkScreen("season-loading");
       release();
-      await expect(page.getByText("Fictive Peak")).toBeVisible();
+      await expect(page.getByRole("link", { name: /^Fictive Peak/ })).toBeVisible();
     });
   });
 }
@@ -6166,7 +6174,8 @@ for (const theme of ["light", "dark"] as const) {
       await page.goto("/app/areas/badges");
       await expect(page.getByRole("region", { name: /^Earned 11/ })).toBeVisible();
       expect(await overflow(page)).toBeLessThanOrEqual(0);
-      for (const target of await page.locator("main a, main button").all()) {
+      // From 992 px the page has no link up
+      for (const target of await page.locator("main a:visible, main button:visible").all()) {
         expect((await target.boundingBox())!.height).toBeGreaterThanOrEqual(44);
       }
       await checkScreen("badges");
@@ -6202,8 +6211,72 @@ for (const theme of ["light", "dark"] as const) {
   });
 }
 
+// The season's page with its most ridden lifts and pistes and its newest badges
+const mockHighlights = async (page: Page, wait?: Promise<void>) => {
+  await page.route("**/api/v1/recap?*", (route) => route.fulfill({ json: recap }));
+  await page.route("**/api/v1/recap", (route) => route.fulfill({ json: allSeasons }));
+  for (const [url, json] of [
+    [MOST, seasonMost],
+    [BADGES_OF, seasonBadges],
+  ] as const) {
+    await page.route(url, async (route) => {
+      await wait;
+      await route.fulfill({ json });
+    });
+  }
+};
+const HIGHLIGHTS = [
+  ["season-highlights", "/app/season?season=2025-2026", /^Badges$/],
+  ["season-all-highlights", "/app/season?season=all", /^Badges\s*6$/],
+] as const;
+
+for (const theme of ["light", "dark"] as const) {
+  test.describe(`${theme}, a season's highlights`, () => {
+    test.use({ theme });
+    for (const [name, path, badges] of HIGHLIGHTS) {
+      test(name, async ({ page, checkScreen }) => {
+        await mockHighlights(page);
+        await page.goto(path);
+        const most = page.getByRole("region", { name: "Most ridden" });
+        await expect(most.getByRole("listitem")).toHaveCount(6);
+        const newest = page.getByRole("region", { name: badges });
+        await expect(newest.getByRole("listitem")).toHaveCount(3);
+        for (const target of await page.locator("#recap-most ~ a, #recap-most ~ ol a, #recap-badges ~ a").all()) {
+          expect((await target.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+        }
+        expect(await overflow(page)).toBeLessThanOrEqual(0);
+        await checkScreen(name);
+        await page.setViewportSize({ width: 320, height: 740 });
+        await page.addStyleTag({ content: "html { font-size: 200% }" });
+        // The sections alone: the months of all seasons scroll inside a box of their own
+        for (const found of await page.locator("section:has(#recap-most) *, section:has(#recap-badges) *").all()) {
+          expect(await found.evaluate((at) => at.getBoundingClientRect().right <= innerWidth && at.scrollWidth - at.clientWidth <= 1 || getComputedStyle(at).position === "absolute" || getComputedStyle(at).display === "inline")).toBe(true);
+        }
+        expect(await overflow(page)).toBeLessThanOrEqual(0);
+        await checkScreen(`${name}-large-text`);
+      });
+    }
+  });
+}
+
+test("a season: nothing below moves when the most ridden and the badges arrive", async ({ page }) => {
+  for (const [, path] of HIGHLIGHTS) {
+    const answers = gate();
+    await mockHighlights(page, answers.held);
+    await page.goto(path);
+    await expect(page.locator("[data-waiting] li")).toHaveCount(9);
+    const areas = page.getByRole("heading", { level: 2, name: "Areas" });
+    await expect(areas).toBeVisible();
+    const before = (await areas.boundingBox())!.y;
+    answers.release();
+    await expect(page.locator("[data-waiting]")).toHaveCount(0);
+    expect(Math.abs((await areas.boundingBox())!.y - before), path).toBeLessThanOrEqual(1);
+    await page.unrouteAll({ behavior: "wait" });
+  }
+});
+
 const BAR = ["Days", "Areas", "Next", "Passes", "More"];
-const RAIL = ["Days", "Season", "Trips", "Areas", "Next", "Passes", "More"];
+const RAIL = ["Days", "Season", "Trips", "Areas", "Badges", "Most ridden", "Next", "Passes", "More"];
 const marked = (page: Page) => nav(page).locator("[aria-current=page]");
 
 test.describe("the rail's own places", () => {
@@ -6213,7 +6286,7 @@ test.describe("the rail's own places", () => {
   for (const theme of ["light", "dark"] as const) {
     test.describe(theme, () => {
       test.use({ theme });
-      test("at 992 x 600 seven places fit, and one of them is marked on every path", async ({ page, checkScreen }) => {
+      test("at 992 x 600 nine places fit, and one of them is marked on every path", async ({ page, checkScreen }) => {
         await page.setViewportSize({ width: 992, height: 600 });
         for (const [path, place] of [
           ["/app/", "Days"],
@@ -6222,6 +6295,8 @@ test.describe("the rail's own places", () => {
           ["/app/trips", "Trips"],
           ["/app/trips/999999", "Trips"],
           ["/app/areas", "Areas"],
+          ["/app/areas/badges", "Badges"],
+          ["/app/areas/most-ridden", "Most ridden"],
           ["/app/next", "Next"],
           ["/app/passes", "Passes"],
           ["/app/more", "More"],
@@ -6254,10 +6329,12 @@ test.describe("the rail's own places", () => {
   });
 
   test("the pages with a place of their own have no link up, and a resize brings both back without a reload", async ({ page }) => {
-    const rows = page.getByRole("main").getByRole("link", { name: "Trips", exact: true });
+    const rows = ["Badges", "Most ridden", "Trips"].map((name) => page.getByRole("main").getByRole("link", { name, exact: true }));
     for (const [path, up, place, bar] of [
       ["/app/season", "Your ski days", "Season", "Days"],
       ["/app/trips", "More", "Trips", "More"],
+      ["/app/areas/badges", "Your ski areas", "Badges", "Areas"],
+      ["/app/areas/most-ridden", "Your ski areas", "Most ridden", "Areas"],
     ] as const) {
       await page.setViewportSize({ width: 992, height: 600 });
       await page.goto(path);
@@ -6275,12 +6352,12 @@ test.describe("the rail's own places", () => {
       await expect(marked(page)).toHaveText([place]);
       await expect(page.locator("body[data-same]")).toHaveCount(1);
     }
-    // The row of More, out of reach where the rail has the place
+    // The rows of More, out of reach where the rail has the place
     await page.goto("/app/more");
     await expect(page.getByRole("link", { name: "Settings" })).toBeVisible();
-    await expect(rows).toHaveCount(0);
+    for (const row of rows) await expect(row).toHaveCount(0);
     await page.setViewportSize({ width: 991, height: 600 });
-    await expect(rows).toBeVisible();
+    for (const row of rows) await expect(row).toBeVisible();
   });
 
   test("a trip keeps its link to the trips", async ({ page }) => {

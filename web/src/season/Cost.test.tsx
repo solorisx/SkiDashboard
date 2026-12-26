@@ -8,7 +8,7 @@ import { createQueryClient } from "../app/queryClient";
 import { t } from "../messages";
 import { chf, seasonPass } from "../passes/fixtures";
 import { Cost } from "./Cost";
-import { noCost, noRecap, recap, type SeasonCost, seasonCost } from "./fixtures";
+import { badges, mostRidden, noCost, noRecap, recap, type SeasonCost, seasonCost } from "./fixtures";
 import { SeasonPage } from "./SeasonPage";
 
 const me = { id: 1, display_name: "Lea", theme: "light", time_zone: "Europe/Zurich", current_season: "2026-2027", flags: {} };
@@ -27,6 +27,8 @@ function show({ cost = () => Response.json(seasonCost()), passes = [seasonPass()
     if (url.pathname === "/api/v1/recap/cost") return cost();
     if (url.pathname === "/api/v1/passes") return typeof passes === "function" ? passes() : Response.json(passes);
     if (url.pathname === "/api/v1/recap") return page ? page() : Response.json(recap);
+    if (url.pathname === "/api/v1/badges") return Response.json(badges);
+    if (url.pathname === "/api/v1/areas/most-ridden") return Response.json(mostRidden);
     return Response.json({ lifts: { ridden: 0, total: 0 }, pistes: { ridden: 0, total: 0 }, passes: [] });
   });
   client = createQueryClient();
