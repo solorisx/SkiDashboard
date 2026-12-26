@@ -59,6 +59,29 @@ test("ends with the mark and the name, the picture silent", () => {
   expect([...end.querySelectorAll("img")].map((mark) => mark.getAttribute("alt"))).toEqual(["", ""]);
 });
 
+test("names the commit of the page below the links", () => {
+  const tag = document.head.appendChild(Object.assign(document.createElement("meta"), { name: "app-commit" }));
+  tag.content = "d0d24d30";
+  render(
+    <MemoryRouter>
+      <MorePage />
+    </MemoryRouter>,
+  );
+  const version = screen.getByText(t("more.version", { commit: "d0d24d30" }));
+  expect(version.textContent).toBe("Version d0d24d30");
+  expect(screen.getByRole("link", { name: t("more.terms") }).parentElement!.nextElementSibling).toBe(version);
+  tag.remove();
+});
+
+test("says nothing of a version if the page names no commit", () => {
+  render(
+    <MemoryRouter>
+      <MorePage />
+    </MemoryRouter>,
+  );
+  expect(screen.queryByText(/Version/)).toBeNull();
+});
+
 test("has the part that signs out without a signal before the tap; without it nothing breaks", async () => {
   const load = vi.spyOn(wipe, "signedOut").mockRejectedValue(new Error("not stored"));
   render(

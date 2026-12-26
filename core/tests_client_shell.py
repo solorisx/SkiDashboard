@@ -74,6 +74,21 @@ class ClientShellTests(TestCase):
         UserProfile.objects.create(user=self.user, dark_mode=True)
         self.assertContains(self.client.get("/app/"), '<meta name="theme-color" content="#0f172a" />')
 
+    def test_the_page_names_the_first_8_characters_of_the_commit(self):
+        self.client.force_login(self.user)
+        with mock.patch.dict(os.environ, {"RAILWAY_GIT_COMMIT_SHA": "d0d24d30" + "a1" * 16}):
+            head = self.client.get("/app/").content.decode().split("</head>")[0]
+        self.assertIn('<meta name="app-commit" content="d0d24d30" />', head)
+
+    def test_no_commit_tag_without_a_hexadecimal_commit(self):
+        self.client.force_login(self.user)
+        for commit in (None, "", "main", 'd0d24d30"><script>', "d0d24d30\n"):
+            with self.subTest(commit), mock.patch.dict(os.environ):
+                os.environ.pop("RAILWAY_GIT_COMMIT_SHA", None)
+                if commit is not None:
+                    os.environ["RAILWAY_GIT_COMMIT_SHA"] = commit
+                self.assertNotContains(self.client.get("/app/"), "app-commit")
+
     def test_the_worker_carries_the_same_page(self):
         body = self.client.get("/app/sw.js").content.decode()
         self.assertIn("manifest.webmanifest", body)
