@@ -4,7 +4,9 @@
 {% block title %}{% trans "Download my data" %} - Slopelog{% endblock %}
 {% block heading %}{% trans "Download my data" %}{% endblock %}
 {% block card %}
-  <p>{% trans "A ZIP file with your account, profile, ski days, trips, season passes, ticket prices and a GPX file for each GPS track." %}</p>
+  <p>{% trans "A ZIP file with your account, Strava profile, ski days, trips, season passes, ticket prices and a GPX file for each GPS track." %}</p>
+  <p>{% trans "Not in it: your original uploads and some recording details, such as the time and height of each point of a track." %}</p>
+  <p>{% trans "Before the download, you confirm with your password or a code by email." %}</p>
   {% if error %}<p class="errors summary" role="alert">{{ error }}</p>{% endif %}
   {{ block.super }}
 {% endblock %}

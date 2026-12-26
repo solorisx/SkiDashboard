@@ -5,7 +5,7 @@
 {% block heading %}{% trans "Confirm your email address first" %}{% endblock %}
 
 {% block card %}
-  <p>{% trans "Nothing was changed. Before you change how you sign in, open the link in the confirmation email we sent you." %}</p>
+  <p>{% trans "Nothing was changed or downloaded. We first need to check that it's you: open the link in the confirmation email we sent you, then try again." %}</p>
   <a class="button" href="{% url 'account_email' %}">{% trans "Your email addresses" %}</a>
   {% cancel_path as came_from %}
   <a class="more" href="{{ came_from }}">{% trans "Back to Slopelog" %}</a>
