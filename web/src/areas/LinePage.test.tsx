@@ -131,6 +131,7 @@ test("a ridden lift: sign, name, type, area, first day, rides and days, and the 
   // The days keep their device
   expect(screen.getAllByText("Suunto")).toHaveLength(14);
   expect(document.querySelector("[data-box]")?.getAttribute("data-box")).toBe("ridden");
+  expect(document.querySelector("[data-box]")?.classList.contains("bg-ridden")).toBe(true);
   expect(document.title).toBe("Chair 10 – Slopelog");
   expect(screen.getByText(t("day.osm"))).toBeDefined();
   expect(asked).toEqual(["days?page=1&page_size=50&lift_id=1"]);
@@ -177,6 +178,7 @@ test("a piste up to half ridden says how much, with its days and a box filled th
   expect(dayLinks()).toHaveLength(2);
   const box = document.querySelector<HTMLElement>("[data-box]")!;
   expect(box.getAttribute("data-box")).toBe("part");
+  expect(box.querySelector("span")!.classList.contains("bg-ridden")).toBe(true);
   expect((box.firstElementChild as HTMLElement).style.height).toBe("30%");
 });
 

@@ -777,6 +777,76 @@ for (const theme of ["light", "dark"] as const) {
   });
 }
 
+const leadArea = (id: number, name: string, ridden: number, total: number) => ({
+  id,
+  name,
+  country: "CH",
+  lifts: { ridden, total },
+  pistes: { ridden, total },
+  last_visit: `2026-02-${20 - id}`,
+  on_pass: false,
+});
+const LEAD_LONG_AREA = "Fictive Glacier Arena and Far Side Panorama World of Testalp";
+const LEADS = [
+  ["lead-complete", "All of Sampletal ridden", [leadArea(1, "Sampletal", 9, 9), leadArea(2, "Probehorn", 4, 20)]],
+  ["lead-few-left", "Only 3 left to ride in Musterberg", [leadArea(1, "Probehorn", 4, 20), { ...leadArea(2, "Musterberg", 12, 12), lifts: { ridden: 9, total: 12 } }]],
+  ["lead-long-name", `All of ${LEAD_LONG_AREA} ridden`, [leadArea(1, LEAD_LONG_AREA, 9, 9)]],
+  ["lead-paid-off", "Muster Card has paid off", [seasonPass({ id: 1, name: "Muster Card" })]],
+  ["lead-no-pass", "Day tickets have cost you", []],
+] as const;
+
+for (const theme of ["light", "dark"] as const) {
+  test.describe(`${theme}, the opening sentence`, () => {
+    test.use({ theme });
+    for (const [name, sentence, items] of LEADS) {
+      test(name, async ({ page, checkScreen }) => {
+        const passes = name === "lead-paid-off" || name === "lead-no-pass";
+        const ridden = { ridden: 36, total: 80 };
+        await page.route("**/api/v1/areas", (route) => route.fulfill({ json: items }));
+        await page.route(TOTALS, (route) => route.fulfill({ json: { lifts: ridden, pistes: { ...ridden, share: 40 }, passes: [] } }));
+        await page.route(PASSES, (route) => route.fulfill({ json: items }));
+        await page.route("**/api/v1/ticket-days*", (route) => route.fulfill({ json: name === "lead-no-pass" ? someWithout : ticketDays() }));
+        await page.goto(passes ? "/app/passes" : "/app/areas");
+        const lead = page.locator("main [data-lead]");
+        await expect(lead).toContainText(sentence);
+        const first = page.locator("main").locator(passes ? "[data-card], [data-note]" : "[data-totals]").first();
+        await expect(first).toBeVisible();
+        // The sentence and the first card are in the first view
+        expect((await first.boundingBox())!.y).toBeLessThan(page.viewportSize()!.height - 100);
+        await checkScreen(name);
+        await page.setViewportSize({ width: 320, height: 740 });
+        await page.addStyleTag({ content: "html { font-size: 200% }" });
+        expect(await overflow(page)).toBeLessThanOrEqual(0);
+        expect(await lead.evaluate((node) => node.scrollWidth - node.clientWidth)).toBe(0);
+      });
+    }
+  });
+}
+
+for (const [at, data, text] of [
+  ["areas", "**/api/v1/areas*", "You have skied in 2 areas"],
+  ["areas?season=this", "**/api/v1/areas*", "You have skied in 2 areas this season"],
+  ["passes", PASSES, "Muster Card is on its way"],
+] as const) {
+  test(`the sentence of /${at} arrives in the room kept for it`, async ({ page }) => {
+    await page.setViewportSize({ width: 360, height: 740 });
+    const { held, release } = gate();
+    await page.route(data, async (route) => {
+      await held;
+      const json = at.startsWith("areas") ? [leadArea(1, "Probehorn", 4, 20), leadArea(2, "Testalp", 4, 20)] : [seasonPass({ name: "Muster Card", verdict: { state: "open", more_days: 3 } })];
+      await route.fulfill({ json });
+    });
+    await page.route("**/api/v1/ticket-days*", (route) => route.fulfill({ json: ticketDays() }));
+    await page.goto(`/app/${at}`);
+    await expect(page.locator("main [data-lead] + *")).toBeVisible();
+    const place = async () => (await box(page, "main [data-lead] + *")).y;
+    const before = await place();
+    release();
+    await expect(page.locator("main [data-lead]")).toContainText(text);
+    expect(await place()).toBe(before);
+  });
+}
+
 for (const theme of ["light", "dark"] as const) {
   test.describe(`${theme}, passes`, () => {
     test.use({ theme });
@@ -2932,7 +3002,7 @@ test.describe("navigation", () => {
     await expect(card).toHaveAttribute("aria-pressed", "false");
   });
 
-  test("on a small phone, three passes leave the first area in view, and a tap changes the list there", async ({ page }) => {
+  test("on a small phone, the opening sentence and three passes are in view, and a tap changes the list there", async ({ page }) => {
     await page.setViewportSize({ width: 360, height: 740 });
     await page.route("**/api/v1/areas*", (route) => route.fulfill({ json: manyAreas }));
     await page.route(TOTALS, (route) => route.fulfill({ json: shortPasses }));
@@ -2940,9 +3010,12 @@ test.describe("navigation", () => {
     await expect(page.getByRole("button", { name: /^Fictive Far/ })).toBeVisible();
     const first = page.locator("main li a").first();
     const inView = async () => {
-      // The first area's name is above the navigation, without a scroll
-      const name = await box(page, "main li a > span:first-child > span:first-child > span:first-child");
-      expect(name.y + name.height).toBeLessThanOrEqual((await box(page, "nav")).y);
+      // Above the navigation, without a scroll: the sentence, all areas together and the passes. The list follows
+      const top = (await box(page, "nav")).y;
+      for (const part of ["main [data-lead]", "main [data-totals]", "main button[aria-pressed] >> nth=2"]) {
+        const at = await box(page, part);
+        expect(at.y + at.height, part).toBeLessThanOrEqual(top);
+      }
     };
     await inView();
     const before = await first.textContent();
@@ -2973,7 +3046,11 @@ test.describe("navigation", () => {
       const mark = (name: RegExp) => page.getByRole("button", { name }).locator("svg");
       await expect(mark(/^Fictive Peak/)).toBeVisible();
       await expect(mark(/^Fictive Far/)).toBeHidden();
-      const place = () => box(page, "main li a");
+      // Below the opening sentence, whose lines differ with the period
+      const place = async () => {
+        const [row, lead] = [await box(page, "main li a"), await box(page, "main [data-lead]")];
+        return { ...row, y: row.y - lead.y - lead.height };
+      };
       const before = await place();
       await page.getByRole("combobox", { name: "Period" }).selectOption("this");
       await expect(page.locator("[data-totals][aria-busy]")).toBeVisible();
@@ -3882,6 +3959,43 @@ test.describe("the map beside the text", () => {
     expect((await box(page, ".hero")).y).toBeGreaterThan(20);
   });
 });
+
+const PETROL = { light: "rgb(15, 118, 110)", dark: "rgb(45, 212, 191)" };
+const YELLOW = "rgb(255, 208, 46)";
+const fillOf = (target: Locator) => target.evaluate((node) => getComputedStyle(node).backgroundColor);
+
+for (const theme of ["light", "dark"] as const) {
+  test.describe(`${theme}, ridden and new`, () => {
+    test.use({ theme });
+
+    test("a black piste's dot and the bar of what is ridden differ", async ({ page }) => {
+      await mockLargeArea(page, 1);
+      await page.goto("/app/areas/1");
+      const dot = page.locator("[data-grade=black]").locator("xpath=preceding-sibling::span[1]/span[1]");
+      const bar = page.locator("[data-grade=black] > span");
+      await expect(bar).toBeVisible();
+      expect(await fillOf(bar)).toBe(PETROL[theme]);
+      expect(await fillOf(dot)).not.toBe(PETROL[theme]);
+    });
+
+    test("new is a yellow chip on the days and the season, and nothing of it is cut at 320 px and 200 % text", async ({ page }) => {
+      const size = page.viewportSize()!;
+      for (const path of ["/app/", "/app/season"]) {
+        await page.setViewportSize(size);
+        await page.goto(path);
+        const chip = page.locator("main li b.bg-new").first();
+        await expect(chip).toContainText(/new (piste|lift)/);
+        expect(await fillOf(chip)).toBe(YELLOW);
+        await page.setViewportSize({ width: 320, height: 740 });
+        await page.addStyleTag({ content: "html { font-size: 200% }" });
+        expect(await overflow(page), path).toBeLessThanOrEqual(0);
+        for (const found of await page.locator("main li b.bg-new").all()) {
+          expect(await found.evaluate((at) => [at.scrollWidth - at.clientWidth, at.getBoundingClientRect().right <= innerWidth])).toEqual([0, true]);
+        }
+      }
+    });
+  });
+}
 
 const HOME = dayArea(4, "Home Hill", chf("55.00"), true);
 

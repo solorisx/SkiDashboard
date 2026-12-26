@@ -9,6 +9,7 @@ import { OnDemand } from "../app/onDemand";
 import { formatDate, formatNumber } from "../format";
 import { InstallCard } from "../install/prompt";
 import { t, tn } from "../messages";
+import { NewChip } from "../lines/NewChip";
 import { newText } from "./newText";
 import { SeasonCard } from "./SeasonCard";
 
@@ -34,7 +35,7 @@ export function Row({ day, byDate = false }: { day: DayRow; byDate?: boolean }) 
           </span>
           {day.device && <span className="block truncate text-sm text-text-muted @max-[14rem]:whitespace-normal">{day.device}</span>}
         </span>
-        <span className={`shrink-0 text-right text-sm @max-[14rem]:text-left ${isNew ? "font-semibold text-link" : "text-text-muted"}`}>
+        <span className="shrink-0 text-right text-sm text-text-muted @max-[14rem]:text-left">
           {!day.processed ? (
             t("days.processing")
           ) : isNew ? (
@@ -52,13 +53,14 @@ export function Row({ day, byDate = false }: { day: DayRow; byDate?: boolean }) 
   );
 }
 
+/** A chip for the new pistes and one for the new lifts. */
 function NewLines({ day }: { day: DayRow }) {
-  return (
-    <>
-      <span className="block @max-[14rem]:mr-2 @max-[14rem]:inline-block">{newText({ pistes: day.new.pistes, lifts: 0 })}</span>
-      <span className="block @max-[14rem]:inline-block">{newText({ pistes: 0, lifts: day.new.lifts })}</span>
-    </>
-  );
+  const lines = [newText({ pistes: day.new.pistes, lifts: 0 }), newText({ pistes: 0, lifts: day.new.lifts })];
+  return lines.filter(Boolean).map((line) => (
+    <span key={line} className="block py-px @max-[14rem]:mr-2 @max-[14rem]:inline-block">
+      <NewChip>{line}</NewChip>
+    </span>
+  ));
 }
 
 export const useDayList = (options: typeof daysQuery, enabled = true) => useInfiniteQuery({ ...options, enabled });

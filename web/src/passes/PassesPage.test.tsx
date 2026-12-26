@@ -79,6 +79,9 @@ test.each([
   // The DOM keeps fewer digits of a percentage
   expect(parseFloat(document.querySelector<HTMLElement>("[data-fill]")!.style.width)).toBeCloseTo(fill, 3);
   expect(parseFloat(document.querySelector<HTMLElement>("[data-mark]")!.style.left)).toBeCloseTo(mark, 3);
+  // The tickets are what is ridden; the price is a dark mark, not the blue of what can be tapped
+  expect(document.querySelector("[data-fill]")!.classList.contains("bg-ridden")).toBe(true);
+  expect(document.querySelector("[data-mark]")!.classList.contains("bg-text-primary")).toBe(true);
 });
 
 test("with tickets missing: at the latest, and the sums are lower bounds", async () => {
@@ -334,4 +337,29 @@ test("days without a pass with a range: at least, though no price is missing", a
   without = () => Response.json(ticketDays({ days: [ranged], totals: [chf("65.00")] }));
   await shown(seasonPass());
   await vi.waitFor(() => expect(main()).toContain("Without a pass this season: 1 day, at least CHF 65"));
+});
+
+test("opens with one sentence, before the cards, those in use first and a pass without a day quieter", async () => {
+  await shown(seasonPass({ id: 2, name: "Spare Card", verdict: { state: "no_days", days: 0 } }), seasonPass({ name: "Muster Card" }));
+  expect(texts("[data-lead]")).toEqual(["Muster Card has paid off"]);
+  expect(texts("[data-card] h2")).toEqual(["Muster Card", "Spare Card"]);
+  const [used, spare] = [...document.querySelectorAll("[data-verdict]")];
+  expect([used!.className.includes("font-extrabold"), spare!.className.includes("font-extrabold")]).toEqual([true, false]);
+});
+
+test("without a pass the sentence says the cost, and the card only the days", async () => {
+  without = () => Response.json(ticketDays({ days: [ticketDay()], totals: [chf("67.00")] }));
+  show(() => Response.json([]));
+  await vi.waitFor(() => expect(texts("[data-lead]")).toEqual(["Day tickets have cost you CHF 67 this season"]));
+  await vi.waitFor(() => expect(main()).toContain("Without a pass this season: 1 day"));
+  expect(main().match(/CHF 67/g)).toHaveLength(1);
+  expect(main()).not.toContain("Compared with one full-day ticket");
+});
+
+test("without a pass and without the days there is no sentence", async () => {
+  without = () => new Response(null, { status: 400 });
+  await shown();
+  await vi.waitFor(() => expect(main()).toContain(t("passes.withoutFailed")));
+  expect(document.querySelector("[data-lead]")).toBeNull();
+  expect(main()).toContain("Compared with one full-day ticket per ski day.");
 });

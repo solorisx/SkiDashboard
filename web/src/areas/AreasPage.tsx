@@ -8,6 +8,7 @@ import { meQuery } from "../api/me";
 import { Failed, Heading, link, Loading, Page } from "../app/ui";
 import { formatDate } from "../format";
 import { t, tn } from "../messages";
+import { areaLead } from "./lead";
 import { MovedNote } from "./MovedNote";
 import { isPast, labelOf, type Period, periodOf, searchOf, short, when } from "./period";
 import { SeasonSelect } from "./SeasonSelect";
@@ -249,6 +250,10 @@ export function AreasPage() {
   const onPass = new Set(passes.filter((found) => found.name === chosenPass).flatMap((found) => found.area_ids));
   const shown = chosenPass === null ? areas : areas?.filter((area) => onPass.has(area.id));
 
+  // Of all areas of the period, whichever pass is chosen
+  const lead = areas ? areaLead(areas, shownPeriod) : null;
+  const leadLoading = !areas && !chosen.isError;
+
   let count = "";
   // With a pass chosen, only its totals say which areas to count
   if (!q && ready && shown && wanted === choiceKey(period, pass) && (pass === null || (chosenTotals.isFetched && !pending))) {
@@ -259,10 +264,23 @@ export function AreasPage() {
   }
   return (
     <Page>
-      <Heading title={t("areas.title")} className="text-2xl font-bold">
+      <Heading title={t("areas.title")} className="text-base font-semibold text-text-muted">
         {t("areas.title")}
       </Heading>
-      <p className="pt-1 pb-3 text-sm text-text-muted">{t("areas.intro")}</p>
+      {lead || leadLoading ? (
+        // While loading, the room of the lines most sentences take: two on a phone where they name a season
+        <p data-lead className={`box-content min-h-[1lh] pt-1 pb-3 ${lead || !period ? "" : "max-sm:min-h-[2lh]"} text-[length:max(1rem,min(1.75rem,9vw))] leading-tight font-extrabold tracking-tight text-balance wrap-break-word hyphens-auto`}>
+          {lead?.to ? (
+            <Link to={lead.to} className="underline decoration-border-strong decoration-2 underline-offset-4 focus-visible:outline-2 focus-visible:outline-link">
+              {lead.text}
+            </Link>
+          ) : (
+            lead?.text
+          )}
+        </p>
+      ) : (
+        <p className="pt-1 pb-3 text-sm text-text-muted">{t("areas.intro")}</p>
+      )}
       {moved && <MovedNote />}
       {searchModule.data ? (
         <searchModule.data.default

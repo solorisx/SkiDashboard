@@ -179,6 +179,10 @@ test("says what was new on each day", async () => {
   const fresh = await rowOf("Area 1");
   expect(within(fresh).getByText("3 new pistes")).toBeDefined();
   expect(within(fresh).getByText("1 new lift")).toBeDefined();
+  // A yellow chip for each, in the one link of the row; what isn't new has none
+  expect([...fresh.querySelectorAll(".bg-new")].map((chip) => chip.textContent)).toEqual(["3 new pistes", "1 new lift"]);
+  expect(fresh.querySelectorAll("a, button")).toHaveLength(0);
+  expect((await rowOf("Area 2")).querySelector(".bg-new")).toBeNull();
   expect(within(await rowOf("Area 2")).getByText("4 lift rides")).toBeDefined();
   expect((await rowOf(t("day.uncoveredShort"))).textContent).toBe(`${t("day.uncoveredShort")}10 Jan 2026`);
   // Figures of a day that is still being analysed are not final

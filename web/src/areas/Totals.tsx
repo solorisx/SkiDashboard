@@ -38,7 +38,7 @@ const barRoom = <span className="mt-2 block h-2.5 rounded-full bg-border" />;
 
 const track = "mt-2 block h-2.5 overflow-hidden rounded-full border border-text-faint";
 const filled = (percent: number) =>
-  percent > 0 && <span className="block h-full min-w-1.5 bg-text-primary" style={{ width: `${percent}%` }} />;
+  percent > 0 && <span className="block h-full min-w-1.5 bg-ridden" style={{ width: `${percent}%` }} />;
 
 /** Filled is ridden, empty is left. The sentence above says the same. */
 export function Bar({ of }: { of: Figures }) {
@@ -52,7 +52,7 @@ export function Bar({ of }: { of: Figures }) {
 export function AllRidden({ of }: { of: Figures }) {
   if (!total(of) || ridden(of) !== total(of)) return null;
   return (
-    <span className="shrink-0 rounded-sm bg-text-primary px-1.5 py-1 text-xs leading-none font-bold text-bg-card">{t("areas.allRidden")}</span>
+    <span className="shrink-0 rounded-sm bg-ridden px-1.5 py-1 text-xs leading-none font-bold text-on-ridden">{t("areas.allRidden")}</span>
   );
 }
 

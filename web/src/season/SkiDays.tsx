@@ -63,7 +63,7 @@ export function SkiDays({ dates }: { dates: SkiDate[] | null | undefined }) {
           <ul aria-label={longMonth.format(new Date(`${month}-01`))} className="flex min-w-0 flex-1 flex-wrap gap-1.5">
             {days.map((day) => (
               <li key={day.date}>
-                <Link to={`/days/${day.day_id}`} style={{ width: size, height: size }} aria-label={fullName(day)} className={`${mark} ${day.new ? "bg-new text-on-new" : "bg-text-primary text-bg-card"}`}>
+                <Link to={`/days/${day.day_id}`} style={{ width: size, height: size }} aria-label={fullName(day)} className={`${mark} ${day.new ? "bg-new text-on-new" : "bg-ridden text-on-ridden"}`}>
                   {Number(day.date.slice(8))}
                   {day.new > 0 && <Sign style={{ position: "absolute", bottom: "4px" }} />}
                 </Link>
@@ -74,7 +74,7 @@ export function SkiDays({ dates }: { dates: SkiDate[] | null | undefined }) {
       ))}
       <p className="flex flex-wrap gap-x-5 gap-y-1 pt-3 text-xs text-text-muted">
         <Legend color="bg-new" sign text={t("recap.legendNew")} />
-        <Legend color="bg-text-primary" text={t("recap.legendDay")} />
+        <Legend color="bg-ridden" text={t("recap.legendDay")} />
       </p>
     </section>
   );

@@ -36,6 +36,7 @@ FILL_PAIRS = [
     ("--sl-on-primary", "--sl-sign-red"),
     ("--sl-on-primary", "--sl-sign-black"),
     ("--sl-on-new", "--sl-new"),
+    ("--sl-on-ridden", "--sl-ridden"),
 ]
 PAIRS = [(t, s) for t in TEXT_TOKENS for s in SURFACES] + FILL_PAIRS
 
@@ -114,6 +115,12 @@ class ContrastTests(SimpleTestCase):
                 if ratio < MIN_RATIO:
                     failures.append("%s: %s on %s = %.2f" % (theme, fg, bg, ratio))
         self.assertEqual(failures, [])
+
+    def test_ridden_fill_is_visible_on_page_and_card(self):
+        for theme, tokens in theme_tokens().items():
+            for surface in ("--sl-bg-page", "--sl-bg-card"):
+                with self.subTest(theme=theme, surface=surface):
+                    self.assertGreaterEqual(contrast(lookup("--sl-ridden", tokens), lookup(surface, tokens)), 3)
 
     def test_first_and_fourth_chart_colours_are_visible_on_cards(self):
         themes = theme_tokens()

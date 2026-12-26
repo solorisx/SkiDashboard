@@ -114,7 +114,7 @@ function Seasons({ seasons }: { seasons: Season[] }) {
                   <td key={at} className="p-px sm:p-0.5">
                     {count ? (
                       // Six days and more stand out
-                      <span className={`flex h-9 items-center justify-center rounded-md px-1 font-bold tabular-nums ${wide ? "min-w-10" : "min-w-6"} ${count > 5 ? "bg-text-primary text-bg-card" : "bg-border-strong text-text-primary"}`}>
+                      <span className={`flex h-9 items-center justify-center rounded-md px-1 font-bold tabular-nums ${wide ? "min-w-10" : "min-w-6"} ${count > 5 ? "bg-ridden text-on-ridden" : "bg-border-strong text-text-primary"}`}>
                         {count}
                       </span>
                     ) : (
@@ -160,7 +160,7 @@ export function AllSeasons({ recap, children }: { recap: Recap; children: ReactN
     <>
       {ridden && (
         <p className="pt-5 text-2xl leading-relaxed font-bold text-balance">
-          <mark className="box-decoration-clone bg-new px-1.5 py-0.5 text-on-new">{ridden}</mark>
+          {ridden}
         </p>
       )}
       <p className={`text-lg leading-snug text-text-secondary ${ridden ? "pt-2" : "pt-5"}`}>{summary(recap)}</p>

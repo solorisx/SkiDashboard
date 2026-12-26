@@ -68,7 +68,7 @@ export function Medal({ family, rarity, share }: { family?: string | null | unde
         <g transform="rotate(-90 22 22)" className="fill-none" strokeWidth="4">
           <circle cx="22" cy="22" r="19" className="stroke-border" />
           {share > 0 && (
-            <circle cx="22" cy="22" r="19" className="stroke-text-primary" pathLength="100" strokeDasharray={`${arc(share)} 100`} />
+            <circle cx="22" cy="22" r="19" className="stroke-ridden" pathLength="100" strokeDasharray={`${arc(share)} 100`} />
           )}
         </g>
         <Sign {...(sign ?? { path: MOUNTAIN })} x={22} y={22} scale={0.95} stroke="stroke-text-secondary" />
