@@ -220,6 +220,8 @@ const longMost = {
       difficulty: ["easy", "intermediate", "advanced", "novice", null][i % 5],
       lon: 8,
       lat: 47,
+      // Four figures of kilometres, two with the same words, and a short one last
+      metres: i === 0 ? 1_234_500 : i < 3 ? 38_620 - i : i === 9 ? 130 : (12 - i) * 3_100,
     })),
     unnamed: true,
   },

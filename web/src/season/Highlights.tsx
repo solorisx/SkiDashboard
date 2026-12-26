@@ -11,7 +11,7 @@ import { badgesQuery } from "../api/badges";
 import { link } from "../app/ui";
 import { type Period, searchOf } from "../areas/period";
 import { badgeRow, KNOWN, Row as BadgeRow } from "../days/Medals";
-import { Row, type Line } from "../lines/RiddenRow";
+import { placeOf, Row, type Line } from "../lines/RiddenRow";
 import { t } from "../messages/badges";
 
 /** So many of each are shown. */
@@ -92,13 +92,13 @@ const waitingLines = (
   </ul>
 );
 
-/** The first of a list by their places: equal counts share one. */
+/** The first of a list by their places: equal figures share one. */
 function Lines({ lines, period }: { lines: Line[]; period: Period }) {
   return (
     <ol className={card}>
       {lines.slice(0, FIRST).map((line) => (
         <li key={line.id} className="border-t border-border first:rounded-t-xl first:border-0 last:rounded-b-xl">
-          <Row line={line} place={lines.findIndex((other) => other.count === line.count) + 1} period={period} />
+          <Row line={line} place={placeOf(lines, line)} period={period} />
         </li>
       ))}
     </ol>

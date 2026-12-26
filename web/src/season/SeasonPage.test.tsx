@@ -396,9 +396,9 @@ test("a season: the three lifts and pistes ridden most and its newest badges, be
     "1Alpha Gondolachairlift, Mount Sample24 rides4 days",
     "2Beta Chairchairlift, Mount Sample18 rides4 days",
     "2Gamma T-barchairlift, Mount Sample18 rides4 days",
-    "1Bravo Redred piste, Mount Sample19 runs4 days",
-    "2Charlie Blueblue piste, Mount Sample12 runs4 days",
-    "3Echo Blackblack piste, Mount Sample7 runs4 days",
+    "1Bravo Redred piste, Mount Sample38.6 km, 19 runs",
+    "2Charlie Blueblue piste, Mount Sample14.2 km, 12 runs",
+    "3Echo Blackblack piste, Mount Sample9.1 km, 12 runs",
   ]);
   expect(within(section("Most ridden")!).getAllByRole("heading", { level: 3 }).map((at) => at.textContent)).toEqual(["Lifts", "Pistes"]);
   expect(hrefs("Most ridden")[0]).toBe("/areas/1/lifts/11?season=2025-2026");

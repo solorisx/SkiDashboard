@@ -12,6 +12,8 @@ const german = vi.hoisted(() => ({
   "most.ridesOn.other": "Fahrten {onDays}",
   "most.runsOn.one": "Abfahrt {onDays}",
   "most.runsOn.other": "Abfahrten {onDays}",
+  "most.runs.one": "Abfahrt",
+  "most.runs.other": "Abfahrten",
   "onDays.one": "an {count} Tag",
   "onDays.other": "an {count} Tagen",
   "line.days.one": "{count} Tag",
@@ -39,7 +41,8 @@ const line = (id: number, count: number, change: object) => ({
   ...change,
 });
 const lift = (id: number, count: number) => line(id, count, { type: "chair_lift" });
-const piste = (id: number, count: number, difficulty: string) => line(id, count, { difficulty, ref: null, lon: 8, lat: 47 });
+const piste = (id: number, count: number, difficulty: string) =>
+  line(id, count, { metres: count * 1000, difficulty, ref: null, lon: 8, lat: 47 });
 
 async function show(lifts: object[], pistes: object[]) {
   vi.stubGlobal("fetch", async (request: Request) => {
@@ -88,8 +91,9 @@ test("each grade is a sentence of its own", async () => {
   expect(rows[1]).toContain("Blaue Piste, ");
   expect(rows[2]).toContain("Schwarze Piste, ");
   expect(rows[3]).toContain("Freeride-Piste, ");
-  // A row below the first says its days alone
-  expect(rows[1]).toContain("3 Tage");
+  // A row below the first says its distance and runs alone
+  expect(rows[1]).toContain("3.0 km, 3 Abfahrten");
+  expect(rows[1]).not.toContain("Tage");
 });
 
 test("green, where the colours are those of North America", async () => {

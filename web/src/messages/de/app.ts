@@ -72,7 +72,7 @@ export const app: Texts<typeof english> = {
   "search.count.other": "{count} Gebiete gefunden",
   "list.and": "{first} und {second}",
   "most.title": "Meistgefahren",
-  "most.intro": "Deine Bahnen und Pisten aus allen Skigebieten.",
+  "most.intro": "Deine Bahnen nach Fahrten, deine Pisten nach Strecke, aus allen Skigebieten.",
   "badges.title": "Abzeichen",
   "most.entry": "Meistgefahren: Bahnen und Pisten",
   "most.entryShort": "Meistgefahren",

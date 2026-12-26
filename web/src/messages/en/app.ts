@@ -71,7 +71,7 @@ export const app = {
   "search.count.other": "{count} areas found",
   "list.and": "{first} and {second}",
   "most.title": "Most ridden",
-  "most.intro": "Your lifts and pistes, over all ski areas.",
+  "most.intro": "Your lifts by rides and your pistes by distance, over all ski areas.",
   "badges.title": "Badges",
   "most.entry": "Most ridden lifts and pistes",
   "most.entryShort": "Most ridden",
