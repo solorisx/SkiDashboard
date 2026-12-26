@@ -200,19 +200,20 @@ class FileTests(BulkRequestTestCase):
 
         self.assertEqual([a.json()["status"] for a in answers], ["duplicate", "deleted", "busy", "rejected"])
         self.assertEqual([a.status_code for a in answers], [200] * 4)
-        self.assertFalse(any("stop" in a.json() for a in answers))
         # ``busy`` leaves a note without data for the id it could not store
         self.assertEqual(
             list(UploadedFile.objects.values_list("strava_id", "status").order_by("strava_id")),
             [(1, "pending"), (3, "failed")],
         )
 
-    def test_full_storage_says_stop(self):
-        with patch.object(uploads, "USER_STORAGE_CAP_BYTES", 1):
-            response = self.send()
+    def test_no_storage_limit(self):
+        make_upload(self.user)
+        UploadedFile.objects.update(compressed_bytes=300 * 1024 * 1024)  # no such data is stored
 
-        self.assertEqual(response.json(), {"status": "rejected", "message": uploads.MSG_STORAGE_FULL, "stop": True})
-        self.assertFalse(UploadedFile.objects.exists())
+        response = self.send()
+
+        self.assertEqual(response.json(), {"status": "queued", "message": uploads.MSG_QUEUED})
+        self.assertEqual(UploadedFile.objects.count(), 2)
 
     def test_bad_fields_store_nothing(self):
         cases = [

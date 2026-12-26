@@ -10,7 +10,7 @@
  *
  * `onChange` gets a snapshot after every step:
  *   state: 'idle' | 'checking' | 'sending' | 'waiting' | 'paused' | 'needs-file' | 'stopped' | 'done'
- *   reason (stopped): 'user' | 'sign-in' | 'reload' | 'switched-off' | 'daily-limit' | 'storage-full'
+ *   reason (stopped): 'user' | 'sign-in' | 'reload' | 'switched-off' | 'daily-limit'
  *   message: text for the reason; waitUntil: clock time in ms while waiting
  *   total, done, queued, duplicate, deleted, rejected, notSent
  *   failures: [{ name, result: 'rejected' | 'notSent', code, message }]
@@ -41,7 +41,6 @@ const MESSAGES = {
   reload: 'Please reload the page.',
   'switched-off': 'The import is switched off.',
   'daily-limit': 'Choose the same file again tomorrow; days already sent are skipped.',
-  'storage-full': 'Your upload storage is full.',
 };
 
 const STOP_STATUS = { 403: 'reload', 404: 'switched-off' };
@@ -390,7 +389,6 @@ export function createUploadQueue({
         record(item, 'notSent', answer.failed);
       } else if (answer.data.status !== 'busy') {
         record(item, answer.data.status, { message: answer.data.message });
-        if (answer.data.stop) halt('storage-full', answer.data.message || MESSAGES['storage-full']);
       } else if (item.busy < TIMING.busyRetries) {
         item.busy += 1;
         item.notBefore = clock.now() + TIMING.busyDelay;

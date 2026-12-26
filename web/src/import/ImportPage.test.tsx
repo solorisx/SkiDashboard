@@ -309,7 +309,6 @@ test("what the server knows is shown after a reload, without a result card", asy
     importRow({ id: 2, name: "track.gpx", state: "failed", reason: "no_track", sent_at: sent_at(2) }),
     importRow({ id: 3, name: "height.gpx", state: "failed", reason: "no_elevation", sent_at: sent_at(3) }),
     importRow({ id: 4, name: "large.gpx", state: "failed", reason: "too_large", sent_at: sent_at(4) }),
-    importRow({ id: 5, name: "full.gpx", state: "failed", reason: "storage_full", sent_at: sent_at(5) }),
     importRow({ id: 6, name: "lost.gpx", state: "failed", reason: "failed", sent_at: sent_at(6) }),
     importRow({ id: 7, name: "done.gpx", state: "done", day: day(7), sent_at: sent_at(7) }),
     importRow({ id: 8, name: "twice.gpx", state: "attached", day: day(8), sent_at: sent_at(8) }),
@@ -317,19 +316,18 @@ test("what the server knows is shown after a reload, without a result card", asy
     importRow({ id: 10, name: "new.gpx", sent_at: sent_at(9) }),
   ];
   show();
-  await until(() => expect(rows()).toHaveLength(10));
+  await until(() => expect(rows()).toHaveLength(9));
   const texts = Object.fromEntries(rows().map((row) => [row.split(".gpx")[0], row]));
   expect(texts.format).toContain("Not a GPX or FIT file.");
   expect(texts.track).toContain("No GPS track with times in it. Export the original file.");
   expect(texts.height).toContain("No altitude in it. Export the original file.");
   expect(texts.large).toContain("Too large for one day.");
-  expect(texts.full).toContain("Your storage is full. Delete old days.");
   expect(texts.lost).toContain("Something went wrong on our side. Choose the file again.");
   expect(texts.done).toContain("Fictive Peak · 20 Mar 2026");
   expect(texts.twice).toContain("You already have this day");
   expect(texts.slow).toContain("Takes longer than usual. You can leave; the day still arrives.");
   expect(texts.new).toContain("Being analysed…");
-  for (const name of ["format", "track", "height", "large", "full", "lost"]) expect(button(`Remove ${name}.gpx`)).toBeDefined();
+  for (const name of ["format", "track", "height", "large", "lost"]) expect(button(`Remove ${name}.gpx`)).toBeDefined();
   for (const name of ["slow", "new"]) expect(button(`Don't import ${name}.gpx`)).toBeDefined();
   expect(screen.queryByRole("button", { name: "Remove done.gpx" })).toBeNull();
   expect(document.querySelector("[data-result]")).toBeNull();
@@ -337,7 +335,7 @@ test("what the server knows is shown after a reload, without a result card", asy
   // The first list is not news
   expect(news()).toBe("");
   fireEvent.click(button("Don't import slow.gpx"));
-  await until(() => expect(rows()).toHaveLength(9));
+  await until(() => expect(rows()).toHaveLength(8));
   expect(removed).toEqual([9]);
   expect(document.activeElement).toBe(screen.getByRole("heading", { name: t("import.files") }));
 });
@@ -362,7 +360,7 @@ test("a file removed elsewhere leaves the list", async () => {
 });
 
 test.each([
-  ["rejected", () => json(sent({ result: "rejected", reason: "storage_full", id: null })), "Your storage is full. Delete old days.", "Remove"],
+  ["rejected", () => json(sent({ result: "rejected", reason: "no_track", id: null })), "No GPS track with times in it.", "Remove"],
   ["413", () => new Response("Too large", { status: 413 }), "Too large for one day.", "Remove"],
   ["wrong_type", () => error(422, "wrong_type"), "Not a GPX or FIT file.", "Remove"],
   ["500", () => error(500, "server_error"), "Something went wrong on our side.", "Try again"],

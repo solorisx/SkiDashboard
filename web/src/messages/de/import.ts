@@ -25,7 +25,6 @@ export const imports: Texts<typeof english> = {
   "import.noTrack": "Ohne GPS-Spur mit Zeiten. Exportiere die Originaldatei.",
   "import.noElevation": "Ohne Höhenangaben. Exportiere die Originaldatei.",
   "import.tooLarge": "Zu gross für einen Tag.",
-  "import.storageFull": "Dein Speicher ist voll. Lösche alte Tage.",
   "import.deleted": "Du hast diesen Tag gelöscht, deshalb wird er nicht wieder importiert.",
   "import.offline": "Nicht gesendet.",
   "import.failed": "Bei uns ist etwas schiefgelaufen.",
@@ -197,13 +196,11 @@ export const imports: Texts<typeof english> = {
   "bulk.stopped.switched-off": "Der Import ist ausgeschaltet.",
   "bulk.stopped.daily-limit":
     "Das Limit für Uploads pro Tag ist erreicht. Wähle die gleiche Datei morgen nochmals; schon gesendete Tage werden übersprungen.",
-  "bulk.stopped.storage-full": "Dein Speicher für Uploads ist voll.",
   "bulk.counts":
     "Gesendet: {queued}. Schon da: {duplicate}. Früher gelöscht: {deleted}. Senden fehlgeschlagen: {rejected}. Nicht gesendet: {unsent}.",
   "bulk.processed": "Gesendete Dateien werden eine nach der anderen verarbeitet.",
   "bulk.canLeave": "Du kannst diese Seite verlassen.",
   "bulk.chooseAfter": "Wähle danach die Dateien nochmals.",
-  "bulk.makeRoom": "Um Platz zu schaffen, lösche Tage, die du nicht mehr brauchst. Wähle dann die Dateien nochmals.",
   "bulk.failure": "{name}: {reason}",
   "bulk.failed.busy": "Die Datei wurde gerade verarbeitet. Versuch es später nochmals.",
   "bulk.failed.noAnswer": "Keine Antwort vom Server.",

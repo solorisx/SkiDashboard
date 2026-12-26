@@ -330,10 +330,7 @@ function showResult(snapshot) {
   );
   const processed = queued ? 'Sent files are processed one by one. ' : '';
   const next = reason === 'sign-in' || reason === 'reload' ? 'Then choose the files again.' : 'You can leave this page.';
-  let note = reason === 'sign-in' || reason === 'reload' ? `${next} ${processed}`.trim() : `${processed}${next}`;
-  if (reason === 'storage-full') {
-    note = `${processed}To make room, delete days you no longer need, then choose the files again.`;
-  }
+  const note = reason === 'sign-in' || reason === 'reload' ? `${next} ${processed}`.trim() : `${processed}${next}`;
   text('result-note', note);
   show('again', unsent > 0 && (state === 'done' || reason === 'user'));
   show('result', true);

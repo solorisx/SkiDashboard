@@ -172,7 +172,7 @@ export function translator(owner: number) {
       new Response(JSON.stringify(value), { status: response.status, headers: retry ? { "Retry-After": retry } : {} });
     if (!response.ok) return answer({ message: data?.error?.message });
     if (url === KNOWN || !data) return answer(data);
-    return answer({ status: data.result, message: data.reason ?? "", stop: data.reason === "storage_full" });
+    return answer({ status: data.result, message: data.reason ?? "" });
   };
 }
 

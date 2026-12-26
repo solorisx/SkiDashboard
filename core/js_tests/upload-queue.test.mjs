@@ -254,14 +254,6 @@ test('each status is counted, with the reason of a rejection', async () => {
   ]);
 });
 
-test('a full storage stops', async () => {
-  const env = setup(files(3), { respond: () => answer('rejected', { stop: true, message: 'Full.' }) });
-  const end = await env.run();
-  assert.deepEqual([end.state, end.reason, end.message], ['stopped', 'storage-full', 'Full.']);
-  assert.equal(env.fileRequests().length, 1);
-  assertCounts(end, { rejected: 1 });
-});
-
 test('busy files come again at the end, three times, 30 seconds apart', async () => {
   const env = setup(files(3), { respond: ({ name }) => answer(name === '3.gpx' ? 'busy' : 'queued') });
   const end = await env.run();
