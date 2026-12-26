@@ -829,6 +829,10 @@ msgid "Day of the season"
 msgstr "Jour de la saison"
 
 #, python-format
+msgid "%(today)s on this day"
+msgstr "%(today)s ce jour-là"
+
+#, python-format
 msgid "<b>%(ridden)s of %(count)s lift</b> ridden so far"
 msgid_plural "<b>%(ridden)s of %(count)s lifts</b> ridden so far"
 msgstr[0] "<b>%(ridden)s sur %(count)s remontée</b> déjà parcourue"
