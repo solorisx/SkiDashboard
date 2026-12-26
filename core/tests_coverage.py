@@ -339,6 +339,19 @@ class NothingToRideTests(CoverageTestCase):
         topology.bump()  # as every import that changes the map does
         self.assertEqual(self.names(), ["New", "Verbier"])
 
+    def test_the_public_list_is_counted_again_only_for_a_new_map(self):
+        def listed():
+            countries = self.client.get(reverse("coverage")).context["countries"]
+            return [(area["name"], area["lift_count"]) for _, areas in countries for area in areas]
+
+        self.assertEqual(listed(), [("Verbier", 2)])
+        make_lift(308, 7.0, 46.0)
+        with self.assertNumQueries(0):
+            self.assertEqual(listed(), [("Verbier", 2)])
+            self.client.get(reverse("landing"))
+        topology.bump()
+        self.assertEqual(listed(), [("Verbier", 3)])
+
     def test_the_kept_set_is_not_worked_out_again(self):
         first = without_lines()
         with self.assertNumQueries(0):
