@@ -4,7 +4,7 @@ import { Link, useLocation, useNavigate } from "react-router";
 
 import { type DayRow, daysQuery, seasonQuery } from "../api/days";
 import { meQuery } from "../api/me";
-import { action, Failed, Heading, Loading, Page, secondary } from "../app/ui";
+import { action, columns, Failed, Heading, Loading, Page, secondary } from "../app/ui";
 import { OnDemand } from "../app/onDemand";
 import { formatDate, formatNumber } from "../format";
 import { InstallCard } from "../install/prompt";
@@ -84,7 +84,7 @@ function SeasonHeading({ season, linked }: { season: string; linked: boolean }) 
 
 /**
  * The loaded days by season, with "Show older days" and the retry of a failed load. `area`: the list is that of a page
- * about one area; its days lead with the date, and after "Show older days" the first of them has the focus.
+ * about one area; its days lead with the date. After "Show older days" the first of the new days has the focus.
  */
 export function DayList({ query, linked = false, area }: { query: DayListQuery; linked?: boolean; area?: number }) {
   // An import while the list is open shifts rows between pages: keep each day once
@@ -104,7 +104,8 @@ export function DayList({ query, linked = false, area }: { query: DayListQuery; 
     }
   });
   const older = () => {
-    if (area !== undefined) before.current = new Set(days.map((day) => day.id));
+    if (query.isFetchingNextPage) return;
+    before.current = new Set(days.map((day) => day.id));
     void query.fetchNextPage();
   };
   return (
@@ -123,7 +124,13 @@ export function DayList({ query, linked = false, area }: { query: DayListQuery; 
       ))}
       {query.isError && <Failed error={query.error} retry={() => void (query.isFetchNextPageError ? query.fetchNextPage() : query.refetch())} />}
       {query.hasNextPage && !query.isError && (
-        <button ref={more} type="button" className={`${action} mt-4`} disabled={query.isFetchingNextPage} onClick={older}>
+        <button
+          ref={more}
+          type="button"
+          aria-disabled={query.isFetchingNextPage || undefined}
+          className={`${action} mt-4 ${query.isFetchingNextPage ? "opacity-60" : ""}`}
+          onClick={older}
+        >
           {query.isFetchingNextPage ? t("app.loading") : t("days.more")}
         </button>
       )}
@@ -222,8 +229,10 @@ export function DaysPage() {
       </>
     );
   }
+  // Without a season card there is one thing on the page: the days
+  const card = !season.data || season.data.now.days > 0 || !!season.data.before;
   return (
-    <Page>
+    <Page wide={card}>
       <Deleted className="pb-2" />
       {/* The button goes below the title where there is no room beside it */}
       <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 pb-3">
@@ -235,9 +244,15 @@ export function DaysPage() {
         </Link>
       </div>
       {readAgain && <ReadAgain />}
-      <SeasonCard query={season} />
-      <InstallCard />
-      <DayList query={query} linked />
+      <div className={card ? columns.narrow : undefined}>
+        <div>
+          <SeasonCard query={season} />
+          <InstallCard />
+        </div>
+        <div>
+          <DayList query={query} linked />
+        </div>
+      </div>
     </Page>
   );
 }

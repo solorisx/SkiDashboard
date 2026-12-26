@@ -415,3 +415,18 @@ test("a place without names that is within reach: the stored name", async () => 
   show(found([], [nextBadge("region", 1, 2, { area: null, step: 50, name: "XX-1: half of the areas" })]));
   expect(rows(await section(/Nearly there/))[0]!.textContent).toContain("XX-1: half of the areas");
 });
+
+test.each([
+  ["both lists", found([earnedBadge("lifts")], near(1)), true],
+  ["only badges within reach", found([], near(1)), false],
+  ["only earned badges", found([earnedBadge("lifts")]), false],
+  ["no ski day", found(), false],
+])("wide only with two things to stand side by side: %s", async (_name, answer, wide) => {
+  let answered = false;
+  show(() => {
+    answered = true;
+    return answer();
+  });
+  await vi.waitFor(() => expect(answered && !document.body.textContent!.includes(t("app.loading"))).toBe(true));
+  await vi.waitFor(() => expect(document.querySelector("main")!.classList.contains("side:max-w-6xl")).toBe(wide));
+});

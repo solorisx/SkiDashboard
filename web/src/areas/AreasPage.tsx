@@ -5,7 +5,7 @@ import { Link, useLocation, useNavigationType, useSearchParams } from "react-rou
 import { allAreasQuery, allTotalsQuery, type Area, searched, seasonAreasQuery, seasonTotalsQuery } from "../api/areas";
 import { reloadOnceAnswered } from "../api/client";
 import { meQuery } from "../api/me";
-import { Failed, Heading, link, Loading, Page } from "../app/ui";
+import { columns, Failed, Heading, link, Loading, Page } from "../app/ui";
 import { formatDate } from "../format";
 import { t, tn } from "../messages";
 import { areaLead } from "./lead";
@@ -250,6 +250,11 @@ export function AreasPage() {
   const onPass = new Set(passes.filter((found) => found.name === chosenPass).flatMap((found) => found.area_ids));
   const shown = chosenPass === null ? areas : areas?.filter((area) => onPass.has(area.id));
 
+  // Totals and passes stand beside the list, also while they load or failed. Without them the list is all there is
+  const beside = room ? total(room) > 0 || passes.length > 0 : chosenTotals.isFetching || chosenTotals.isError;
+  // A season without areas keeps the width of all time, or the choice above the list would move under the mouse
+  const wide = !areas || (areas.length ? beside : Boolean(all.data?.length));
+
   // Of all areas of the period, whichever pass is chosen
   const lead = areas ? areaLead(areas, shownPeriod) : null;
   const leadLoading = !areas && !chosen.isError;
@@ -263,7 +268,7 @@ export function AreasPage() {
       : tn(chosenPass === null ? "areas.countAll" : "areas.countPass", shown.length, { pass: chosenPass ?? "" });
   }
   return (
-    <Page>
+    <Page wide={wide}>
       <Heading title={t("areas.title")} className="text-base font-semibold text-text-muted">
         {t("areas.title")}
       </Heading>
@@ -332,7 +337,8 @@ export function AreasPage() {
           {/* A failed refetch leaves the list that is there */}
           {areas && shown ? (
             areas.length ? (
-              <>
+              <div className={wide ? columns.areas : undefined}>
+                <div>
                 <Totals
                   totals={room}
                   pending={pending}
@@ -347,6 +353,8 @@ export function AreasPage() {
                     choose("pass", name ?? "");
                   }}
                 />
+                </div>
+                <div>
                 <List
                   areas={shown}
                   order={order}
@@ -354,7 +362,8 @@ export function AreasPage() {
                   // Under the cards of the passes the rows would look like one more of them
                   alone={passes.length ? t(chosenPass === null ? "areas.yours" : "areas.onThisPass") : ""}
                 />
-              </>
+                </div>
+              </div>
             ) : (
               <div className="pt-4">
                 <p>

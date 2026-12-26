@@ -4,7 +4,7 @@ import { Link, useSearchParams } from "react-router";
 
 import { allTotalsQuery } from "../api/areas";
 import { type Badges, badgesQuery } from "../api/badges";
-import { Failed, Heading, link, Page } from "../app/ui";
+import { columns, Failed, Heading, link, Page } from "../app/ui";
 import { areaName, badgeName, isPlaces, KNOWN, placeName } from "../days/Medals";
 import { formatDate } from "../format";
 import { Medal } from "../lines/Medal";
@@ -272,13 +272,19 @@ function Waiting() {
   );
 }
 
-function Lists({ badges }: { badges: Badges }) {
+/** What the page lists: the earned ones and those on the way. */
+function listed(badges: Badges) {
   const earned = badges.earned.filter(isKnown);
   const known = badges.next.filter(isKnown);
   // One not begun is not in progress; where that would leave the page blank, it stays
   const begun = known.filter((badge) => badge.done > 0);
   // Then no more than show at once: "Show all" speaks of those in progress
   const next = begun.length || earned.length ? begun : known.slice(0, FIRST);
+  return { earned, next };
+}
+
+function Lists({ badges }: { badges: Badges }) {
+  const { earned, next } = listed(badges);
   // In the address, so that Back from an area returns to the same list
   const [params, setParams] = useSearchParams();
   const all = params.has("all");
@@ -298,21 +304,23 @@ function Lists({ badges }: { badges: Badges }) {
   }
   return (
     <>
-      {next.length > 0 && (
-        <Near badges={next} all={all} showAll={() => setParams({ all: "1" }, { replace: true, preventScrollReset: true })} />
-      )}
-      {earned.length > 0 && (
-        <section aria-labelledby="earned">
-          <h2 id="earned" className={sectionTitle}>
-            {t("badges.earned")} <span className="font-normal text-text-muted tabular-nums">{earned.length}</span>
-          </h2>
-          <div className="space-y-4">
-            {cardsOf(earned, passes).map(({ key, ...found }) => (
-              <AreaCard key={key} {...found} />
-            ))}
-          </div>
-        </section>
-      )}
+      <div className={next.length && earned.length ? columns.equal : undefined}>
+        {next.length > 0 && (
+          <Near badges={next} all={all} showAll={() => setParams({ all: "1" }, { replace: true, preventScrollReset: true })} />
+        )}
+        {earned.length > 0 && (
+          <section aria-labelledby="earned">
+            <h2 id="earned" className={sectionTitle}>
+              {t("badges.earned")} <span className="font-normal text-text-muted tabular-nums">{earned.length}</span>
+            </h2>
+            <div className="space-y-4">
+              {cardsOf(earned, passes).map(({ key, ...found }) => (
+                <AreaCard key={key} {...found} />
+              ))}
+            </div>
+          </section>
+        )}
+      </div>
       {(earned.some(isPlaces) || (all ? next : next.slice(0, FIRST)).some(isPlaces)) && (
         <p className="pt-6 text-xs text-text-muted">
           {t("badges.credit")}
@@ -328,8 +336,11 @@ function Lists({ badges }: { badges: Badges }) {
 
 export function BadgesPage() {
   const { data, error, isError, refetch } = useQuery(badgesQuery);
+  const lists = data && listed(data);
+  // Two lists, or one while they load and after a failure, so that the heading stays where it is
+  const wide = lists ? lists.next.length > 0 && lists.earned.length > 0 : data !== null;
   return (
-    <Page>
+    <Page wide={wide}>
       <Heading title={t("badges.title")} className="text-2xl font-bold">
         {t("badges.title")}
       </Heading>
@@ -341,7 +352,11 @@ export function BadgesPage() {
       ) : isError ? (
         <Failed error={error} texts={{}} retry={() => void refetch()} />
       ) : (
-        <Waiting />
+        <div className={columns.equal}>
+          <div>
+            <Waiting />
+          </div>
+        </div>
       )}
     </Page>
   );

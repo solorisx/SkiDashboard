@@ -18,12 +18,29 @@ export const secondary =
 /** Added to `secondary` where it deletes. */
 export const danger = "text-danger-text";
 
-/** A screen's `main`, with the link one level up first where the page has a parent (app/up.tsx), or `up` of its own. */
-export function Page({ children, up }: { children: ReactNode; up?: Parent | undefined }) {
+/*
+ * Two columns from 1100 px, on a `wide` page. Told by the room in rem, not by the window alone, so that large text gets
+ * one column. The order in the code is that of the phone.
+ */
+const beside = "@min-[56rem]:grid @min-[56rem]:items-start @min-[56rem]:gap-x-8";
+export const columns = {
+  /** A narrow first column: figures beside days. */
+  narrow: `${beside} @min-[56rem]:grid-cols-[22rem_minmax(0,1fr)]`,
+  /** Totals and cards beside rows with bars. */
+  areas: `${beside} @min-[56rem]:grid-cols-[24rem_minmax(0,1fr)]`,
+  /** Two lists of a kind. */
+  equal: `${beside} @min-[56rem]:grid-cols-2`,
+};
+
+/**
+ * A screen's `main`, with the link one level up first where the page has a parent (app/up.tsx), or `up` of its own.
+ * `wide`: the page has two columns (`columns`), and from 1100 px the room for them.
+ */
+export function Page({ children, up, wide }: { children: ReactNode; up?: Parent | undefined; wide?: boolean }) {
   // Signing out without a signal shows its screen without the router
   const routed = useInRouterContext();
   return (
-    <main className="mx-auto max-w-2xl px-4 pt-4 pb-12 wrap-anywhere">
+    <main className={`mx-auto max-w-2xl px-4 pt-4 pb-12 wrap-anywhere ${wide ? "side:@container side:w-full side:max-w-6xl" : ""}`}>
       {up ? <Up {...up} /> : routed && <PageUp />}
       {children}
     </main>

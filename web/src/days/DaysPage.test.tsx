@@ -331,3 +331,22 @@ test("with days, a button beside the title leads to adding one; the title keeps 
   expect(add.parentElement).toBe(screen.getByRole("heading", { level: 1 }).parentElement);
   expect(document.activeElement).toBe(screen.getByRole("heading", { level: 1 }));
 });
+
+test("older days: the button keeps the focus while they load and hands it to the first of them", async () => {
+  const pages = [[row(1), row(2)], [row(3), row(4)]];
+  let answer: ((response: Response) => void) | undefined;
+  const held = new Promise<Response>((resolve) => (answer = resolve));
+  const fetch = show(paged(pages), () => held as unknown as Response);
+  const older = await screen.findByRole("button", { name: t("days.more") });
+  older.focus();
+  fireEvent.click(older);
+  await vi.waitFor(() => expect(older.getAttribute("aria-disabled")).toBe("true"));
+  expect(older.hasAttribute("disabled")).toBe(false);
+  expect(document.activeElement).toBe(older);
+  // A second press asks for nothing
+  fireEvent.click(older);
+  answer!(paged(pages)(2));
+  const first = await rowOf("Area 3");
+  await vi.waitFor(() => expect(document.activeElement).toBe(first));
+  expect(listed(fetch)).toHaveLength(2);
+});
