@@ -24,7 +24,5 @@ def page_language(context):
             language = browser_language(request, live())
     except Exception as exc:
         logger.warning("No language for an error page: %s", type(exc).__name__)
-        # The page would ask for the profile again, for the dark mode. This is a user without one
-        context["user"] = {"is_authenticated": request.user.is_authenticated}
     request.page_language = language  # ProfileConfirmationMiddleware says it in the headers
     return language
