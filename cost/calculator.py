@@ -20,7 +20,7 @@ from djmoney.money import Money
 
 from activities.utils.seasons import get_season_dates_containing
 from core.public_pages import by_name
-from core.templatetags.sl_format import num, sl_date
+from core.templatetags.sl_format import amount as amount_text, sl_date
 from cost import advisor
 from cost.models import ComparisonRate, PassOffer
 from cost.verdict import CENT, highest_price, main_currency, next_season_price, ticket_prices
@@ -298,7 +298,7 @@ def _name(offer):
 
 
 def _amount(value):
-    return num(value, 0 if value == int(value) else 2)
+    return amount_text(value, 0 if value == int(value) else 2)
 
 
 def money(currency, low, high=None):

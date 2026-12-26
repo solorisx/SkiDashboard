@@ -58,6 +58,14 @@ def season_picture(*names):
     return season_image.season_image("2025-2026", recap, so_far=True, from_garmin=False)
 
 
+class LetterTests(SimpleTestCase):
+    def test_the_letters_of_german_and_french(self):
+        for path in (*image_basics.INTER, *image_basics.DEJAVU):
+            for char in "äöüÄÖÜéèêàçœôûî«»’·×©\u202f\u00a0":
+                with self.subTest(path, char=char):
+                    self.assertFalse(image_basics._lacks(path, char))
+
+
 class PackageTests(SimpleTestCase):
     def test_the_image_and_the_tests_in_ci_install_the_fonts(self):
         for name in ("Dockerfile", ".github/workflows/ci.yml"):
