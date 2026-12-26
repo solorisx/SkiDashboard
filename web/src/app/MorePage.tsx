@@ -5,6 +5,7 @@ import { navigation } from "../api/client";
 import { InstallEntry } from "../install/prompt";
 import { t } from "../messages";
 import { signedOut } from "../offline/wipe";
+import { Lead } from "./look";
 import { Mark } from "./Mark";
 import { Heading, link, Page } from "./ui";
 
@@ -53,9 +54,11 @@ function SignOut() {
 export function MorePage() {
   return (
     <Page>
-      <Heading title={t("nav.more")} className="pb-3 text-2xl font-bold">
-        {t("nav.more")}
-      </Heading>
+      <Lead>
+        <Heading title={t("nav.more")} className="text-2xl font-bold max-sm:py-1.5 sm:pb-3">
+          {t("nav.more")}
+        </Heading>
+      </Lead>
       <ul className="rounded-xl border border-border bg-bg-card">
         <li>
           <Link className={row} to="/import">
@@ -90,7 +93,7 @@ export function MorePage() {
         ))}
       </p>
       {/* From 992 px the mark is in the rail */}
-      <div className="flex items-center justify-center gap-2 pt-8 pb-2 min-[992px]:hidden">
+      <div className="flex items-center justify-center gap-2 pt-8 pb-2 max-sm:hidden min-[992px]:hidden">
         <Mark alt="" />
         <span className="text-lg font-bold">{t("app.name")}</span>
       </div>
