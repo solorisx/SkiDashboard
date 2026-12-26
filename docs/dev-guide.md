@@ -357,7 +357,7 @@ open = [{ entry = "Not matched", why = "no outline" }]
 
 Several areas for one entry share the `entry`; one area for several entries stands once, the entries joined with "; ". "Winter only" needs `from` and `to`: days are judged by dates alone.
 
-**Loading** (`osm/network_files.py`) writes only the differences. A network that is unknown here is created; an area that is unknown or without an outline is left out and logged; two networks of a file's names skip that file. Stored costs of those with such a pass are recalculated; no badge run.
+**Loading** (`osm/network_files.py`) writes only the differences. A network that is unknown here is created; an area that is unknown or without an outline is left out and logged. Until it has an outline, the stored rows of such an area stay as they are: its `days`, `from`, `to` and every later list, also one it is no longer on, are ignored (`networks check` shows these terms), so list the outline that is the same place. Two networks of a file's names skip that file. Stored costs of those with such a pass are recalculated; no badge run.
 
 **After every change of a file** add a data migration, or the tests fail (they compare the digest of all files with the newest one):
 

@@ -63,6 +63,10 @@ class Command(BaseCommand):
         for area, area_id in planned.without_outline:
             twin = twin_names.get(twins.get(area_id))
             self.stdout.write(f"  no outline: {area.osm} {area.name}" + (f", with one: {twin}" if twin else ""))
+            # The stored rows of such an area stay as they are, whatever the file says
+            for first, last, days in file.periods()[area.osm]:
+                limit = "no limit" if days == network_files.NO_LIMIT else f"{days} days"
+                self.stdout.write(f"    ignored: {first} to {last or 'open'}, {limit}")
         listed = {area.osm: area.name for area in file.areas}
         for osm, name in SkiArea.objects.filter(osm_id__in=listed).order_by("osm_id").values_list("osm_id", "name"):
             if name != listed[osm]:

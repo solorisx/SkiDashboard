@@ -98,13 +98,14 @@ class NetworksCommand(NetworkTestCase):
         flat = SkiArea.objects.create(osm_id=999001, name="Flat")
         twin = make_covered_area("Renamed")
         ghost = SkiArea(osm_id=999002, name="Ghost")
-        content = text(listed(FIRST, self.areas[0], flat, ghost, twin))
+        content = text(listed(FIRST, self.areas[0], (flat, ", days = 3, to = 2027-04-30"), ghost, twin))
         self.write(content.replace('area = "Renamed"', 'area = "Old title"'))
         before = self.stored()
         out = self.run_command("check")[0]
         for line in (
             "unknown: 999002 Ghost",
             "no outline: 999001 Flat",
+            "ignored: 2026-11-01 to 2027-04-30, 3 days",
             f"name differs: {twin.osm_id} is 'Renamed' here, 'Old title' in the file",
             "add: Renamed, 2026-11-01 to open",
             "end: B, open to 2026-10-31",

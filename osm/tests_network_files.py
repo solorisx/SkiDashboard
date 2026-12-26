@@ -9,11 +9,11 @@ from unittest.mock import patch
 
 from django.contrib.auth.models import User
 from django.core.cache import cache
-from django.db import connection
+from django.db import connection, transaction
 from django.db.migrations.executor import MigrationExecutor
 from django.db.migrations.loader import MigrationLoader
 from django.db.models import F
-from django.test import RequestFactory, TestCase
+from django.test import RequestFactory, TestCase, TransactionTestCase
 from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 
@@ -275,7 +275,7 @@ class Loading(Files, TestCase):
         ghost = SkiArea(osm_id=999002, name="Ghost")
         SkiAreaNetwork.objects.create(name="Twice")
         SkiAreaNetwork.objects.create(name="TWICE")
-        self.write(text(listed(FIRST, self.a, flat, ghost)))
+        self.write(text(listed(FIRST, self.a, (flat, ", days = 3"), ghost)))
         self.write(text(listed(FIRST, self.b), name="Twice"), "twice")
         self.write(text(listed(FIRST, self.c), name="New Pass"), "new")
 
@@ -329,6 +329,25 @@ class Loading(Files, TestCase):
         apps = MigrationExecutor(connection).loader.project_state().apps
         network_files.load(apps)
         self.assertEqual(rows(self.network), [("A", FIRST, None, 365)])
+
+
+class AfterTheCommit(Files, TransactionTestCase):
+    def test_without_a_queue_the_commit_succeeds_and_every_holder_is_tried(self):
+        area = make_covered_area("A")
+        network = SkiAreaNetwork.objects.create(name="Example Pass")
+        holders = [User.objects.create_user(name) for name in ("first", "second")]
+        for user in holders:
+            make_pass(user, skiarea_network=network)
+        self.write(text(listed(FIRST, area)))
+
+        with patch("cost.tasks.recompute_activity_costs.delay", side_effect=OSError("no broker")) as queued:
+            with self.assertLogs("django.db.backends.base", "ERROR"):
+                # As in a migration: the commit is outside ``load`` and what it catches
+                with transaction.atomic():
+                    network_files.load()
+
+        self.assertEqual([call.args for call in queued.call_args_list], [(user.pk,) for user in holders])
+        self.assertEqual(rows(network), [("A", FIRST, None, 365)])
 
 
 class WhoChanges(Files, TestCase):

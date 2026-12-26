@@ -9,7 +9,6 @@ import hashlib
 import logging
 import tomllib
 from datetime import date, timedelta
-from functools import partial
 from pathlib import Path
 from typing import NamedTuple
 
@@ -382,8 +381,9 @@ def load_file(file, apps=installed_apps):
                 cursor.execute(f"SET CONSTRAINTS {CONSTRAINT} DEFERRED")
             holders = SeasonPass.objects.filter(skiarea_network_id=network_id).values_list("user_id", flat=True)
             for user_id in sorted(set(holders)):
-                # Robust: without a queue the rows are still in place
-                transaction.on_commit(partial(_recompute, user_id), robust=True)
+                # Robust: without a queue the rows are still in place. A lambda, as Django logs the failure by the
+                # function's ``__qualname__``, which a ``partial`` has not
+                transaction.on_commit(lambda user_id=user_id: _recompute(user_id), robust=True)
     for area in planned.unknown:
         logger.warning("%s: no ski area %s (%s) here, left out", file.path.name, area.osm, area.name)
     for area, _ in planned.without_outline:
