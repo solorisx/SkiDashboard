@@ -367,7 +367,10 @@ class CalculatorTests(PublicPagesTestCase):
             self.assertContains(page, 'value="67.5"')
             # A number field drops the comma while one types: "6,50" would become 650
             field = re.search(r'<input id="own-[^>]*>', page.content.decode())[0]
-            self.assertIn(f'type="{"number" if language == "en" else "text"}"', field)
+            self.assertIn('type="text" ', field)
+            self.assertIn('inputmode="decimal"', field)
+            wrong = self.get(language, "season_pass_calculator", f"?area={area}&days=4&own-{area}-EUR=1000,50", 400)
+            self.assertContains(wrong, 'role="alert"', status_code=400)
             refused = self.get(language, "season_pass_calculator", f"?area={area}&days=101&own-{area}-EUR=67,50", 400)
             self.assertContains(refused, 'value="67.5"', status_code=400)
         self.get("de", "season_pass_calculator", f"?area={area}&days=4&own-{area}-EUR=1,000", 400)

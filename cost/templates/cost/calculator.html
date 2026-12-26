@@ -40,8 +40,8 @@
         </div>
         {% if row.own %}
         <p class="own">
-            {% comment %}A number field drops the comma while one types: "6,50" would become 650{% endcomment %}{% get_current_language as language %}<label for="own-{{ row.area }}">{% blocktrans with area=row.own.area currency=row.own.code %}Your day-ticket price at {{ area }} in {{ currency }}{% endblocktrans %}</label>
-            <input id="own-{{ row.area }}" {% if language|slice:":2" == "en" %}type="number" name="own-{{ row.area }}-{{ row.own.code }}" min="0" max="999.99" step="0.01"{% else %}type="text" name="own-{{ row.area }}-{{ row.own.code }}"{% endif %} inputmode="decimal" value="{{ row.own.value }}">
+            {% comment %}A number field drops the comma while one types: "6,50" would become 650{% endcomment %}<label for="own-{{ row.area }}">{% blocktrans with area=row.own.area currency=row.own.code %}Your day-ticket price at {{ area }} in {{ currency }}{% endblocktrans %}</label>
+            <input id="own-{{ row.area }}" type="text" name="own-{{ row.area }}-{{ row.own.code }}" inputmode="decimal" value="{{ row.own.value }}">
         </p>
         {% endif %}
         {% endfor %}
