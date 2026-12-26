@@ -260,7 +260,7 @@ class NoSkiAreaTests(TestCase):
         ActivityParser().send_activity_summary_email(activity)
 
         self.assertEqual(mail.outbox[0].subject, "Your ski day at Test Area")
-        self.assertIn("\nYour ski day at Test Area\n10 January 2026\n", mail.outbox[0].body)
+        self.assertIn("\nYour ski day at Test Area\n10 January 2026 · Watch\n", mail.outbox[0].body)
 
     def test_strava_import(self):
         streams = track_to_streams(make_track())
