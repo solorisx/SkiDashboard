@@ -76,3 +76,8 @@
     .points { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 2.5rem; padding-top: 2rem; }
     .points p { font-size: 0.9375rem; }
 }
+
+/* The languages of the page, on a line of their own */
+.languages { display: flex; flex: 1 0 100%; flex-wrap: wrap; align-items: center; justify-content: center; gap: 0 0.75rem; color: var(--sl-text-muted); }
+.languages a { min-width: 2.75rem; justify-content: center; }
+.languages [aria-current] { font-weight: 700; text-decoration: none; }

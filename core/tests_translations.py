@@ -83,8 +83,15 @@ OUR_TEMPLATES = [
     *(TEMPLATES / f"errors/{name}.html" for name in ERROR_PAGES),
     *sorted((TEMPLATES / "emails").glob("unsubscribe*.html")),
     *sorted((TEMPLATES / "account/email").glob("*")),
+    TEMPLATES / "landing.html",
+    *sorted((TEMPLATES / "base").glob("coverage*.html")),
+    TEMPLATES / "includes/languages.html",
+    CORE.parent / "cost/templates/cost/calculator.html",
 ]
-OUR_PYTHON = [CORE / f"{name}.py" for name in ("forms", "views", "ratelimit", "signals", "signup_forms")]
+OUR_PYTHON = [
+    CORE / f"{name}.py" for name in ("forms", "views", "ratelimit", "signals", "signup_forms", "public_pages")
+]
+OUR_PYTHON += [CORE.parent / f"cost/{name}.py" for name in ("calculator", "views")]
 ALLAUTH_TEMPLATES = [
     *sorted((ALLAUTH / "templates/account/messages").glob("*.txt")),
     *sorted((ALLAUTH / "templates/socialaccount/messages").glob("*.txt")),
@@ -160,7 +167,16 @@ NOT_SHOWN = {
 }
 # The same on purpose
 SAME = {
-    "de": {"Code", "%(label)s: %(error)s", "%s KB", "%s MB", "%s GB", "%s TB", "%s PB"},
+    "de": {
+        "Code",
+        "%(label)s: %(error)s",
+        "%(first)s: %(first_cost)s. %(second)s: %(second_cost)s.",
+        "%s KB",
+        "%s MB",
+        "%s GB",
+        "%s TB",
+        "%s PB",
+    },
     "fr": {"Code"},
 }
 # English -> the text's name in the app, and how the app's sentence holds it

@@ -1,11 +1,11 @@
-{% extends "base/account.html" %}
-{% load i18n static nav_tags %}
+{% extends "base/public.html" %}
+{% load i18n public_links static nav_tags %}
 
 {% block title %}Slopelog — {% trans "Season pass calculator" %}{% endblock %}
 
 {% block head %}
+    {{ block.super }}
     <meta name="description" content="{% trans "Which ski season pass pays off for you? Enter where you ski and how often, and compare listed season passes with day tickets. No account needed." %}">
-    <link rel="canonical" href="{{ canonical }}">
     {% if inputs %}<meta name="robots" content="noindex">{% endif %}
     <link rel="stylesheet" href="{% static 'css/landing.css' %}">
     <link rel="stylesheet" href="{% static 'css/calculator.css' %}">
@@ -27,7 +27,7 @@
 {% else %}
 <div class="parts">
 <div class="ask">
-    <form class="box" method="get" action="{% url 'season_pass_calculator' %}">
+    <form class="box" method="get" action="{% public_url 'season_pass_calculator' %}">
         {% if refused %}<p class="errors" role="alert">{{ refused }}</p>{% endif %}
         <div class="entry head" aria-hidden="true"><span>{% trans "Ski area" %}</span><span>{% trans "Days" %}</span></div>
         {% for row in rows %}
@@ -47,7 +47,7 @@
         {% endfor %}
         <button class="button" type="submit">{% trans "Compare passes" %}</button>
     </form>
-    <p class="small">{% trans "Slopelog doesn't sell passes." %} <a href="{% url 'coverage_passes' %}">{% trans "Season passes and their ski areas" %}</a></p>
+    <p class="small">{% trans "Slopelog doesn't sell passes." %} <a href="{% public_url 'coverage_passes' %}">{% trans "Season passes and their ski areas" %}</a></p>
 </div>
 
 <div class="answer" id="result">

@@ -21,6 +21,7 @@ from django.urls import include, path, re_path
 from . import views
 from .client_shell import client_manifest, client_share, client_shell, client_worker
 from .confirm_first import changes, confirm_first, has_no_password, only_sends_the_confirmation
+from .languages import KNOWN
 from .moved import closed_connections, moved, old_app, old_app_off
 from .password_reset import ConfirmedFirstResetPasswordForm
 from activities.views.api import lift_ride_api, piste_ride_api
@@ -30,8 +31,22 @@ import os
 handler400 = "core.error_pages.bad_request"
 handler404 = "core.error_pages.page_not_found"
 
-urlpatterns = [
+# The pages for everybody. They exist in every language: English here, the others below /de/ and /fr/ with the same names
+# (core/public_pages.py). An address that search engines know has to stay
+public_pages = [
     path("", moved(views.landing), name="landing"),
+    path("coverage/", views.coverage, name="coverage"),
+    path("coverage/passes/", views.coverage_passes, name="coverage_passes"),
+    path("season-pass-calculator/", season_pass_calculator, name="season_pass_calculator"),
+]
+
+urlpatterns = [
+    *public_pages,
+    *(
+        path(f"{language}/", include((public_pages, language), namespace=language))
+        for language in KNOWN
+        if language != "en"
+    ),
     path("activities/", include("activities.urls")),
     path("trips/", include("activities.trips_urls")),
     path("init_networks/", views.initialize_ski_area_networks, name="init_networks"),
@@ -84,9 +99,6 @@ urlpatterns = [
     path("accounts/strava/unlink/", views.strava_unlink_view, name="strava-unlink"),
     path("cost/", include("cost.urls")),
     path("osm/", include("osm.urls")),
-    path("coverage/", views.coverage, name="coverage"),
-    path("coverage/passes/", views.coverage_passes, name="coverage_passes"),
-    path("season-pass-calculator/", season_pass_calculator, name="season_pass_calculator"),
     path("privacy/", views.privacy_policy, name="privacy_policy"),
     path("terms/", views.terms_of_service, name="terms_of_service"),
     path("email/unsubscribe/<str:token>/", views.summary_email_unsubscribe, name="summary_email_unsubscribe"),

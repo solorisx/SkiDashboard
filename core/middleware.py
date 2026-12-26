@@ -1,11 +1,11 @@
 from django.conf import settings
-from django.http import HttpResponse
+from django.http import Http404, HttpResponse
 from django.utils import translation
 from django.utils.cache import patch_vary_headers
 from django.utils.functional import Promise
 import logging
 
-from core.languages import browser_language, language_of, live
+from core.languages import KNOWN, browser_language, language_of, live, offered
 
 logger = logging.getLogger(__name__)
 
@@ -82,7 +82,8 @@ class RequestBodyLimitMiddleware:
 
 class ProfileConfirmationMiddleware:
     """
-    Answers the pages in ``TRANSLATED`` in the reader's language; all others stay as they are.
+    Answers the pages in ``TRANSLATED`` in the reader's language, and those below ``/de/`` in German; all others stay as
+    they are.
 
     The class keeps its old name, which the settings have; rename it with the next owner edit of them.
     """
@@ -116,9 +117,16 @@ class ProfileConfirmationMiddleware:
                 message.message = str(message.message)
 
     def process_view(self, request, view_func, view_args, view_kwargs):
-        if request.resolver_match.view_name not in TRANSLATED:
+        match = request.resolver_match
+        if match.namespace in KNOWN:  # a public page below /de/ or /fr/ (core/urls.py): its address says the language
+            language = match.namespace
+            if language not in live() and language not in offered(request.user):
+                raise Http404
+            request.public_language = language
+        elif match.view_name in TRANSLATED:
+            user = request.user
+            language = language_of(user) if user.is_authenticated else browser_language(request, live())
+        else:
             return
-        user = request.user
-        language = language_of(user) if user.is_authenticated else browser_language(request, live())
         translation.activate(language)
         request.page_language = request.LANGUAGE_CODE = language

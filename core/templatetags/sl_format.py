@@ -8,10 +8,12 @@ from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 
 from django import template
 from django.template.defaultfilters import date
+from django.utils.translation import get_language
 
 register = template.Library()
 
 DATE_FORMAT = "j M Y"
+DATE_FORMATS = {"de": "j. N Y", "fr": "j N Y"}  # "30. April 2027", "30 avr. 2027"
 DATETIME_FORMAT = "j M Y, H:i"
 SHORT_DATE_FORMAT = "d.m.Y"
 DAY_MONTH_FORMAT = "j M"  # start of a date range, where the end carries the year
@@ -21,7 +23,7 @@ THOUSANDS_SEPARATOR = "\u202f"  # narrow no-break space
 
 @register.filter(expects_localtime=True)
 def sl_date(value):
-    return date(value, DATE_FORMAT)
+    return date(value, DATE_FORMATS.get((get_language() or "")[:2], DATE_FORMAT))
 
 
 @register.filter(expects_localtime=True)

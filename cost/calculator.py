@@ -19,6 +19,7 @@ from django.utils.translation import ngettext
 from djmoney.money import Money
 
 from activities.utils.seasons import get_season_dates_containing
+from core.public_pages import by_name
 from core.templatetags.sl_format import num, sl_date
 from cost import advisor
 from cost.models import ComparisonRate, PassOffer
@@ -50,6 +51,11 @@ def today():
 
 def _number(text):
     return int(text) if NUMBER.fullmatch(text) else None
+
+
+def _typed(price):
+    """A price as somebody typed it: "67,50" is "67.50"."""
+    return price.strip().replace(",", ".")
 
 
 def _own_price(text):
@@ -101,7 +107,7 @@ def _own_fields(query):
         if not name.startswith("own-"):
             continue
         field = OWN_FIELD.fullmatch(name)
-        for value in (value.strip() for value in query.getlist(name)):
+        for value in map(_typed, query.getlist(name)):
             if value:
                 # A field the form doesn't have is refused like a wrong price
                 fields.append((field[1], f"{value}-{field[2]}") if field else (None, value))
@@ -159,7 +165,7 @@ def as_typed(query):
     for name in query:
         if field := TYPED_FIELD.fullmatch(name):
             for value in query.getlist(name):
-                note(int(field[1]), value.strip(), field[2])
+                note(int(field[1]), _typed(value), field[2])
     typed = list(zip(query.getlist("area"), query.getlist("days")))
     for entry in query.getlist("in"):
         area, _sep, rest = entry.partition(":")
@@ -238,7 +244,8 @@ class Listed:
                 _name(offer)
                 for offer in offers
                 if self.year is not None and seasons[offer.pk] == self.year - 1 and _target(offer) not in now
-            }
+            },
+            key=by_name,
         )
         counts = Counter(map(_name, self.offers))
         self.names = {
@@ -260,7 +267,9 @@ class Listed:
                 self.areas[area.pk] = area.name
                 countries[area.pk] = str(area.country or "")
         self.currencies = {pk: "EUR" if code in EURO else "CHF" for pk, code in countries.items()}
-        self.areas = {pk: name for pk, name in sorted(self.areas.items(), key=lambda item: (item[1] or "", item[0]))}
+        self.areas = {
+            pk: name for pk, name in sorted(self.areas.items(), key=lambda item: (by_name(item[1] or ""), item[0]))
+        }
         self.areas = {pk: name for pk, name in self.areas.items() if name}
 
     def passes(self, on):
@@ -270,7 +279,7 @@ class Listed:
                 {"name": self.names[offer.pk], "price": _price_text(offer, on, str(offer.price.currency))}
                 for offer in self.offers
             ),
-            key=lambda item: item["name"],
+            key=lambda item: by_name(item["name"]),
         )
 
     def as_of(self, tickets=()):
@@ -365,7 +374,7 @@ def compare(listed, wanted, own, on):
     result = advisor.compare(passes, prices, days, ticket_of, values, currency)
 
     tickets, used, missing, codes, fields, counted = [], [], [], {currency}, {}, []
-    for area_id in sorted(wanted, key=lambda area_id: (listed.areas[area_id], area_id)):
+    for area_id in sorted(wanted, key=lambda area_id: (by_name(listed.areas[area_id]), area_id)):
         dates = [day for day, area_ids in days.items() if area_id in area_ids]
         found = [(day, price_of(area_id, day)) for day in dates]
         found = [(day, row) for day, row in found if usable(row)]
@@ -411,7 +420,9 @@ def compare(listed, wanted, own, on):
     shown = [row for row in result.rows if not row.passes or row in with_passes]
     if result.verdict == "incomplete":
         # No order by price: day tickets only last, the rest by size and name
-        shown.sort(key=lambda row: (not row.passes, len(row.passes), sorted(listed.names[pk] for pk in row.passes)))
+        shown.sort(
+            key=lambda row: (not row.passes, len(row.passes), sorted(by_name(listed.names[pk]) for pk in row.passes))
+        )
     no_pass = next(row for row in result.rows if not row.passes)
     offers = {offer.pk: offer for offer in listed.offers}
     in_result = {season_pass.pk: season_pass for season_pass in passes}
@@ -426,7 +437,7 @@ def compare(listed, wanted, own, on):
         return money(currency, row.low, row.high)
 
     def title(row):
-        return " + ".join(sorted(listed.names[pk] for pk in row.passes)) or _("Day tickets only")
+        return " + ".join(sorted((listed.names[pk] for pk in row.passes), key=by_name)) or _("Day tickets only")
 
     def figures(row):
         """What a row's passes cost, what they save in day tickets and from how many days on that is more."""
@@ -527,7 +538,7 @@ def compare(listed, wanted, own, on):
         "fields": fields,
         "own": counted,
         "ranged": any(row.low != row.high for row in shown),
-        "left_out": sorted(listed.names[pk] for pk in result.left_out),
+        "left_out": sorted((listed.names[pk] for pk in result.left_out), key=by_name),
         "rates": [
             {"currency": code, "chf": f"{rates[code].chf.normalize():f}", "from": sl_date(rates[code].valid_from)}
             for code in sorted(codes & set(rates))
