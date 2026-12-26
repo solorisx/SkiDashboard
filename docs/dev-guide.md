@@ -652,6 +652,9 @@ python3 manage.py shell
 - The new client fetches tiles, so the tile host must allow CORS (the current app doesn't need it); `{r}` in the URL becomes `@2x` on sharp screens
 - The new client's Content-Security-Policy takes the tile origins from `MAP_TILE_URL` (see `NEW_CLIENT_CSP` below)
 
+**Languages** (`core/languages.py`):
+- `APP_LANGUAGES` — the languages that are live besides English, e.g. `de` or `de,fr`; other names are dropped. Unset: English only. Set it on web and worker and restart both. Staff may have every language before it is live. No page is translated yet: that is the list `TRANSLATED` in `core/middleware.py`
+
 **New client and `/api/v1/`** (off by default, see "API v1 schema"):
 - `NEW_CLIENT_ENABLED` — `true` switches them on
 - `NEW_CLIENT_USER_IDS` — comma-separated user ids (not emails) that may use them, or `all` for everyone; invalid entries are dropped, empty means nobody. It also decides where the pages are (`core/moved.py`): set it on web, worker and beat (mails read it) and restart all three. Back to the old app: set the ids again; no data changes. With `all` the site also stands on the client alone: `/sw.js` is the worker that removes itself (`core/templates/pwa/sw-off.js`), and the server pages link `/app/manifest.webmanifest`. A client that hasn't started shows a note with a link to `/old-app/` after 8 s
