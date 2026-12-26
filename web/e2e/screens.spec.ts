@@ -838,8 +838,10 @@ for (const [at, data, text] of [
     });
     await page.route("**/api/v1/ticket-days*", (route) => route.fulfill({ json: ticketDays() }));
     await page.goto(`/app/${at}`);
-    await expect(page.locator("main [data-lead] + *")).toBeVisible();
-    const place = async () => (await box(page, "main [data-lead] + *")).y;
+    // The search field of Areas takes the place of its placeholder while it loads: measured once it is there
+    const below = at.startsWith("areas") ? page.getByRole("searchbox", { name: "Find a ski area" }) : page.locator("main [data-lead] + p");
+    await expect(below).toBeVisible();
+    const place = async () => (await below.boundingBox())!.y;
     const before = await place();
     release();
     await expect(page.locator("main [data-lead]")).toContainText(text);
