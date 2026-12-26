@@ -12,6 +12,7 @@ import { Heading, link, Page } from "./ui";
 // Pages of the site, for everyone
 const ABOUT = [
   ["/coverage/", t("more.coverage")],
+  ["/coverage/passes/", t("more.passes")],
   ["/privacy/", t("more.privacy")],
   ["/terms/", t("more.terms")],
 ];

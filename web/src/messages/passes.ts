@@ -127,6 +127,7 @@ export const { t, tn } = translator({
   "form.found.one": "{count} result",
   "form.found.other": "{count} results",
   "form.none": "No ski area or network found.",
+  "form.passes": "See season passes",
   "form.price": "Price you paid",
   "form.currency": "Currency",
   "form.from": "Valid from",

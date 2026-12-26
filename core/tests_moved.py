@@ -34,7 +34,7 @@ STAYS = {
     *("strava_login strava_callback strava_webhook strava_webhook_retired strava_webhook_subscribe".split()),
     *("buymeacoffee_webhook summary_email_unsubscribe".split()),
     # Public
-    *("coverage privacy_policy terms_of_service premium_info".split()),
+    *("coverage coverage_passes privacy_policy terms_of_service premium_info".split()),
     # Staff and debugging
     *("membership_admin usage_admin init_networks sync_strava_admin sync_strava_all reprocess_all reset_all".split()),
     *("activity_map_view activity_map activity_profiling_dashboard activity_profiling_detail corrections_csv".split()),

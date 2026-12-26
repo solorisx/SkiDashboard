@@ -191,10 +191,15 @@ def update_places_task(first_run=False):
 
     ``first_run``: only if no run has succeeded yet, as after the deploy that added these.
     """
+    from core.views import COVERED_AREAS_CACHE_KEY
+
     if first_run and cache.get(PLACES_DONE_KEY):
         return
     started = monotonic()
     places.update_places()
+    # The public list groups by the countries written just now, and the map version does not tell of them
+    cache.delete(COVERED_AREAS_CACHE_KEY)
+    _queue_warm_up()
     cache.set(PLACES_DONE_KEY, True, None)
     logger.info(f"Updated the places of the ski areas ({monotonic() - started:.0f}s)")
 
@@ -253,12 +258,14 @@ def _warm_grouping():
 
 @shared_task(soft_time_limit=WARM_UP_SECONDS - 60, time_limit=WARM_UP_SECONDS, ignore_result=True)
 def warm_up_maps_task(retries=0):
-    """Keep what pages would otherwise build first: the grouping of pistes, the lines of the visited areas and which
-    areas have nothing to ride.
+    """Keep what pages would otherwise build first: the grouping of pistes, the lines of the visited areas, which
+    areas have nothing to ride and the public list of the areas.
 
     Only what is missing for this map version and these formats is built, so it may be queued at any time. One run at
     a time: a run that finds another does nothing, and that one looks again if the map has changed since it began.
     """
+    from core.views import _covered_areas
+
     while add_if_free(WARM_UP_LOCK_KEY, 1, WARM_UP_SECONDS):
         started = monotonic()
         try:
@@ -267,7 +274,7 @@ def warm_up_maps_task(retries=0):
             areas = _visited_areas()
             for start in range(0, len(areas), WARM_UP_BATCH):
                 area_map.members(areas[start : start + WARM_UP_BATCH])
-            area_map.without_lines()
+            _covered_areas()  # works out ``area_map.without_lines`` on the way
         finally:
             cache.delete(WARM_UP_LOCK_KEY)
         logger.info(f"Warmed up the maps of {len(areas)} areas ({monotonic() - started:.0f}s)")

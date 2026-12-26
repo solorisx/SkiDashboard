@@ -107,6 +107,7 @@ export const en = {
   "deleted.title": "Deleted days",
   "more.signOut": "Sign out",
   "more.coverage": "Covered areas",
+  "more.passes": "Season passes",
   "more.privacy": "Privacy",
   "more.terms": "Terms",
   "feedback.title": "Send feedback",

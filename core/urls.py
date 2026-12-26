@@ -78,6 +78,7 @@ urlpatterns = [
     path("cost/", include("cost.urls")),
     path("osm/", include("osm.urls")),
     path("coverage/", views.coverage, name="coverage"),
+    path("coverage/passes/", views.coverage_passes, name="coverage_passes"),
     path("privacy/", views.privacy_policy, name="privacy_policy"),
     path("terms/", views.terms_of_service, name="terms_of_service"),
     path("email/unsubscribe/<str:token>/", views.summary_email_unsubscribe, name="summary_email_unsubscribe"),
