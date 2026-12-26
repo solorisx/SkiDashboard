@@ -56,6 +56,14 @@ export const settings: Texts<typeof english> = {
     "Strava führt die Berechtigung noch auf, bis du dich neu verbindest. Schon geschriebene Beschreibungen bleiben.",
   "strava.missingWrite":
     "Strava hat das Schreiben nicht erlaubt. Versuch es nochmals und setz das Häkchen beim Ändern von Aktivitäten.",
+  "strava.private": "Auch private Aktivitäten importieren",
+  "strava.privateHint":
+    "Also jene, die nur du auf Strava siehst. Aufzeichnungen enthalten dann auch Anfang und Ende, die du dort verbirgst.",
+  "strava.privateOff":
+    "Keine neuen privaten Tage. Strava führt die Erlaubnis noch auf, und verborgene Anfänge und Enden kommen weiterhin, bis du dich neu verbindest.",
+  "strava.privateGo": "Private Tage hier können dann verschwinden.",
+  "strava.missingPrivate":
+    "Strava hat es nicht erlaubt. Versuch es nochmals und setz das Häkchen bei den privaten Aktivitäten.",
   "strava.missingRead":
     "Slopelog kann deine Tage nicht lesen. Verbinde Strava nochmals und setz das Häkchen beim Ansehen von Aktivitäten.",
   "strava.disconnectTitle": "Strava trennen?",
