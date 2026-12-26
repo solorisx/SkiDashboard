@@ -1008,7 +1008,7 @@ test.describe("the account pages", () => {
 // Strava's answers are made up, and no test follows a link to Strava
 const permissions = {
   "settings-strava": stravaAnswer(),
-  "settings-strava-missing": stravaAnswer({ missing: ["read", "write"] }),
+  "settings-strava-missing": stravaAnswer({ missing: ["read", "write", "private"] }),
   "settings-strava-none": stravaAnswer({ connected: false, last_synced: null }),
   "settings-strava-no-password": stravaAnswer({ has_password: false }),
   "settings-strava-unconfirmed": stravaAnswer({ has_password: false, can_sign_in: false }),
@@ -1039,6 +1039,20 @@ for (const theme of ["light", "dark"] as const) {
       await expect(write).toBeFocused();
       await expect(page.getByText("Descriptions already written stay.")).toBeVisible();
       await checkScreen("settings-strava-off");
+    });
+
+    test("settings-strava-private-off", async ({ page, checkScreen }) => {
+      await page.route(STRAVA, (route) =>
+        route.request().method() === "PATCH" ? route.fulfill({ status: 204 }) : route.fulfill({ json: stravaAnswer({ may_read_private: true }) }),
+      );
+      await page.goto("/app/settings/strava");
+      const priv = page.getByRole("switch", { name: "Also import private activities" });
+      await expect(priv).toBeChecked();
+      await priv.press("Space");
+      await expect(priv).not.toBeChecked();
+      await expect(priv).toBeFocused();
+      await expect(page.getByRole("link", { name: "Connect again" })).toBeVisible();
+      await checkScreen("settings-strava-private-off");
     });
   });
 }
@@ -1077,9 +1091,16 @@ for (const width of [320, 360]) {
     test.skip(info.project.name !== "phone", "sets its own window size");
     await page.setViewportSize({ width, height: 740 });
     await page.route(STRAVA, (route) =>
-      route.fulfill({ json: stravaAnswer({ may_write: true, missing: ["read", "write"], has_password: false }) }),
+      route.request().method() === "PATCH"
+        ? route.fulfill({ status: 204 })
+        : route.fulfill({
+            json: stravaAnswer({ may_write: true, may_read_private: true, missing: ["read", "write"], has_password: false }),
+          }),
     );
     await page.goto("/app/settings/strava");
+    // The longest text
+    await page.getByRole("switch", { name: "Also import private activities" }).click();
+    await expect(page.getByRole("link", { name: "Connect again" })).toBeVisible();
     await page.getByRole("button", { name: "Disconnect Strava" }).click();
     await expect(page.getByRole("button", { name: "Keep connected" })).toBeVisible();
     for (const size of ["100%", "200%"]) {

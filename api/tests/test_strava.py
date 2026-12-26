@@ -74,6 +74,7 @@ class StravaApiTests(TestCase):
                 },
                 "history": None,
                 "may_write": False,
+                "may_read_private": False,
                 "missing": [],
                 "has_password": False,
                 "can_sign_in": False,
@@ -213,6 +214,42 @@ class StravaApiTests(TestCase):
         response = self.client.get(reverse("strava_login"), {"process": "connect"})
         self.assertNotIn("activity:write", parse_qs(urlsplit(response["Location"]).query)["scope"][0])
 
+    def private(self, user=None):
+        return UserProfile.objects.get(user=user or self.user).strava_read_private
+
+    def test_asking_for_private_activities_only_marks_the_session(self):
+        self.assertEqual(self.change({"may_read_private": True}).status_code, 409)
+        self.assertNotIn("strava_ask_private", self.client.session)
+        self.link()
+        self.assertEqual(self.change({"may_read_private": True}).status_code, 204)
+        self.assertIs(self.client.session["strava_ask_private"], True)
+        self.assertNotIn("strava_reauth_write_scope", self.client.session)
+        self.assertFalse(self.private())
+        self.assertFalse(self.client.get(URL).json()["may_read_private"])
+
+    def test_each_setting_is_switched_off_alone(self):
+        self.link()
+        for sent, left in (("may_read_private", (True, False)), ("may_write", (False, True))):
+            with self.subTest(sent):
+                UserProfile.objects.update(opt_in_strava_write=True, strava_read_private=True)
+                self.session_has(
+                    strava_ask_private=True, strava_reauth_write_scope=True, strava_missing=["write", "private"]
+                )
+                self.assertEqual(self.change({sent: False}).status_code, 204)
+                self.assertEqual((self.stored(), self.private()), left)
+                self.assertEqual((self.stored(self.other), self.private(self.other)), (True, True))
+                session = self.client.session
+                self.assertEqual(("strava_reauth_write_scope" in session, "strava_ask_private" in session), left)
+                self.assertEqual(session["strava_missing"], ["write" if left[0] else "private"])
+
+    def test_missing_private_goes_once_it_is_on(self):
+        self.link()
+        self.session_has(strava_missing=["private"])
+        self.assertEqual(self.client.get(URL).json()["missing"], ["private"])
+        UserProfile.objects.filter(user=self.user).update(strava_read_private=True)
+        found = self.client.get(URL).json()
+        self.assertEqual((found["missing"], found["may_read_private"]), ([], True))
+
     def test_lost_write_access_is_told_in_every_session(self):
         self.link()
         write_access.lost(self.user.id)
@@ -244,7 +281,13 @@ class StravaApiTests(TestCase):
     def test_changes_that_are_refused(self):
         self.link()
         UserProfile.objects.filter(user=self.user).update(opt_in_strava_write=True)
-        for body in ({}, {"may_write": "false"}, {"may_write": None}, {"may_write": False, "user": self.other.pk}):
+        for body in (
+            {},
+            {"may_write": "false"},
+            {"may_write": None},
+            {"may_write": False, "may_read_private": None},
+            {"may_write": False, "user": self.other.pk},
+        ):
             with self.subTest(body=body):
                 self.assertEqual(self.change(body).status_code, 422)
         self.assertEqual(self.change({"may_write": False}, Client()).status_code, 401)
@@ -266,8 +309,9 @@ class StravaApiTests(TestCase):
         self.link()
         self.link(self.other)
         self.confirm()
-        UserProfile.objects.update(opt_in_strava_write=True)
+        UserProfile.objects.update(opt_in_strava_write=True, strava_read_private=True)
         sync_status.start(self.user.id, sync_status.LISTING)
+        self.session_has(strava_ask_private=True)
         self.session_has(strava_reauth_needed=True, strava_reauth_write_scope=True, strava_missing=["read"])
         response, revoke = self.disconnect()
         self.assertEqual((response.status_code, response.json()), (200, {"revoked": True}))
@@ -275,7 +319,8 @@ class StravaApiTests(TestCase):
         self.assertEqual(SocialAccount.objects.get().user, self.other)
         self.assertEqual(SocialToken.objects.get().account.user, self.other)
         self.assertEqual((self.stored(), self.stored(self.other)), (False, True))
-        for mark in ("strava_reauth_needed", "strava_reauth_write_scope", "strava_missing"):
+        self.assertEqual((self.private(), self.private(self.other)), (False, True))
+        for mark in ("strava_reauth_needed", "strava_reauth_write_scope", "strava_ask_private", "strava_missing"):
             self.assertNotIn(mark, self.client.session)
         found = self.client.get(URL).json()
         self.assertEqual((found["connected"], found["sync"]["state"], found["may_write"]), (False, "idle", False))

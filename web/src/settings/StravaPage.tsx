@@ -1,5 +1,5 @@
 /**
- * What Slopelog may do at Strava. Writing is only asked for here: the server marks the session, Strava asks the user,
+ * What Slopelog may do at Strava. Writing and private activities are only asked for here: the server marks the session, Strava asks the user,
  * and what it then grants decides the switch. Connecting is Strava's page. Disconnecting is asked twice, and not offered
  * to an account that has no other way in.
  */
@@ -8,7 +8,7 @@ import { useEffect, useId, useRef, useState } from "react";
 import { Link } from "react-router";
 
 import { ApiError, navigation } from "../api/client";
-import { disconnectStrava, setStravaWrite, type Strava, stravaQuery } from "../api/strava";
+import { disconnectStrava, type Permission, setStravaPermission, type Strava, stravaQuery } from "../api/strava";
 import { danger, Failed, Heading, link, Loading, Page, secondary } from "../app/ui";
 import { t } from "../messages/settings";
 
@@ -55,20 +55,26 @@ function Track({ on }: { on: boolean }) {
   );
 }
 
-function Writing({ data }: { data: Strava }) {
+const switches = {
+  may_write: { lost: "write", label: "strava.write", off: "strava.writeOff", refused: "strava.missingWrite" },
+  may_read_private: { lost: "private", label: "strava.private", off: "strava.privateOff", refused: "strava.missingPrivate" },
+} as const;
+
+function PermissionSwitch({ data, permission }: { data: Strava; permission: Permission }) {
+  const { lost, label, off, refused } = switches[permission];
   const client = useQueryClient();
   const id = useId();
   // Set at once, so that a second tap doesn't send again before the page has shown the first
   const sending = useRef(false);
   const save = useMutation({
-    mutationFn: setStravaWrite,
+    mutationFn: (wanted: boolean) => setStravaPermission(permission, wanted),
     // Offline it fails at once instead of waiting for a connection
     networkMode: "always",
     onSuccess: async (_, wanted) => {
       // On: Strava asks the user, and comes back here
       if (wanted) return navigation.assign(CONNECT);
       await client.cancelQueries({ queryKey: stravaQuery.queryKey });
-      client.setQueryData(stravaQuery.queryKey, (before) => before && { ...before, may_write: false, missing: before.missing.filter((what) => what !== "write") });
+      client.setQueryData(stravaQuery.queryKey, (before) => before && { ...before, [permission]: false, missing: before.missing.filter((what) => what !== lost) });
     },
     // Not connected any more
     onError: () => client.invalidateQueries({ queryKey: stravaQuery.queryKey }),
@@ -90,12 +96,14 @@ function Writing({ data }: { data: Strava }) {
 
   // On the way to Strava it stays as tapped
   const leaving = save.isSuccess && save.variables;
-  const on = save.isPending || leaving ? !!save.variables : data.may_write;
+  const on = save.isPending || leaving ? !!save.variables : data[permission];
   const toggle = () => {
     if (sending.current || leaving) return;
     sending.current = true;
     save.mutate(!on);
   };
+  const isPrivate = permission === "may_read_private";
+  const wentOff = save.isSuccess && !save.variables;
   return (
     <section className={card}>
       <button
@@ -103,18 +111,31 @@ function Writing({ data }: { data: Strava }) {
         role="switch"
         aria-checked={on}
         aria-busy={save.isPending || undefined}
-        aria-describedby={id}
+        aria-describedby={isPrivate ? `${id}-hint ${id}` : id}
         onClick={toggle}
         className="flex min-h-11 w-full flex-wrap items-center justify-between gap-3 text-left font-bold focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-link"
       >
-        <span className="min-w-0 grow basis-48">{t("strava.write")}</span>
+        <span className="min-w-0 grow basis-48">{t(label)}</span>
         <Track on={on} />
       </button>
+      {isPrivate && (
+        <p id={`${id}-hint`} className="text-sm text-text-muted">
+          {t("strava.privateHint")}
+        </p>
+      )}
       {/* Always there, so that what comes of a tap is announced */}
       <output id={id} className="block">
-        {save.isSuccess && !save.variables && <span className="block pt-1 text-sm text-text-muted">{t("strava.writeOff")}</span>}
-        {data.missing.includes("write") && !save.isPending && !leaving && <span className={`block ${warning}`}>{t("strava.missingWrite")}</span>}
+        {wentOff && <span className="block pt-1 text-sm text-text-muted">{t(off)}</span>}
+        {data.missing.includes(lost) && !save.isPending && !leaving && <span className={`block ${warning}`}>{t(refused)}</span>}
       </output>
+      {isPrivate && wentOff && data.can_connect && (
+        <p className="text-sm text-text-muted">
+          <a href={CONNECT} className={link}>
+            {t("strava.connectAgain")}
+          </a>{" "}
+          {t("strava.privateGo")}
+        </p>
+      )}
       {save.isError && !(save.error instanceof ApiError && save.error.status === 409) && (
         <p role="alert" className="pt-1 text-sm font-semibold text-danger-text">
           {t(save.error instanceof ApiError ? "settings.failed" : "settings.offline")}
@@ -135,7 +156,7 @@ function useDisconnect() {
       // Gone from the page at once, whether or not it can be asked again
       client.setQueryData(
         stravaQuery.queryKey,
-        (before) => before && { ...before, connected: false, may_write: false, missing: [], history: null },
+        (before) => before && { ...before, connected: false, may_write: false, may_read_private: false, missing: [], history: null },
       );
       void client.invalidateQueries({ queryKey: stravaQuery.queryKey });
     },
@@ -294,7 +315,8 @@ function Permissions({ data }: { data: Strava }) {
           </>
         )}
       </section>
-      <Writing data={data} />
+      <PermissionSwitch data={data} permission="may_write" />
+      <PermissionSwitch data={data} permission="may_read_private" />
       <Disconnect data={data} remove={remove} />
     </>
   );

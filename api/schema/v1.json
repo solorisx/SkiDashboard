@@ -4719,15 +4719,17 @@
       },
       "StravaIn": {
         "additionalProperties": false,
+        "description": "Only what is sent is changed, at least one; null is not a value.",
         "properties": {
+          "may_read_private": {
+            "title": "May Read Private",
+            "type": "boolean"
+          },
           "may_write": {
             "title": "May Write",
             "type": "boolean"
           }
         },
-        "required": [
-          "may_write"
-        ],
         "title": "StravaIn",
         "type": "object"
       },
@@ -4782,6 +4784,10 @@
             ],
             "title": "Last Synced"
           },
+          "may_read_private": {
+            "title": "May Read Private",
+            "type": "boolean"
+          },
           "may_write": {
             "title": "May Write",
             "type": "boolean"
@@ -4790,7 +4796,8 @@
             "items": {
               "enum": [
                 "read",
-                "write"
+                "write",
+                "private"
               ],
               "type": "string"
             },
@@ -4809,6 +4816,7 @@
           "sync",
           "history",
           "may_write",
+          "may_read_private",
           "missing",
           "has_password",
           "can_sign_in"
@@ -10792,7 +10800,7 @@
         "summary": "Strava"
       },
       "patch": {
-        "description": "Switch writing to Strava off, or ask for it: the client then sends the user to Strava, whose answer decides.\n\n409 ``not_connected`` if asked for without a link.",
+        "description": "Switch writing to Strava or private activities off, or ask for them: the client then sends the user to Strava,\nwhose answer decides.\n\n409 ``not_connected`` if asked for without a link.",
         "operationId": "change_strava",
         "parameters": [],
         "requestBody": {
