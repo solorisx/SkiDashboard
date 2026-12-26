@@ -10,11 +10,12 @@ from django.conf import settings
 from django.shortcuts import render, redirect
 from django.core.cache import cache
 from django.db import OperationalError, connection
+from django.db.models import F, Q
 from django_countries import countries
 from django.http import FileResponse, HttpResponse, HttpResponseNotAllowed
 from osm import history, topology
 from osm.area_map import covered_with_lines
-from osm.models import LiftFilterConfig
+from osm.models import LiftFilterConfig, SkiAreaNetworkMember
 
 
 from .core.skiarea_manager import init_networks
@@ -22,6 +23,7 @@ from django.contrib.auth.decorators import login_required
 from django.views.decorators.http import require_http_methods
 from django.contrib.admin.views.decorators import staff_member_required
 from activities import history_import
+from activities.utils.seasons import get_season_dates_containing, user_today
 from activities.models import Activity
 from activities.views import home_stats, season_stats
 
@@ -130,6 +132,11 @@ def landing(request):
 @require_http_methods(["GET", "HEAD"])
 def coverage(request):
     """Public list of the covered ski areas, grouped by country."""
+    return render(request, "base/coverage.html", {"countries": _by_country(_covered_areas())})
+
+
+def _by_country(ski_areas):
+    """``[(country, areas)]`` of dicts with a ``country`` code; the areas keep their order within a country."""
 
     def country_name(area):
         code = area["country"]
@@ -137,9 +144,48 @@ def coverage(request):
         return ("Kosovo" if code == "XK" else str(countries.name(code) or "")) if code else ""
 
     # Areas without a country go last, under "Other"
-    ordered = sorted(_covered_areas(), key=lambda area: (not country_name(area), country_name(area)))
-    grouped = [(name or "Other", list(areas)) for name, areas in groupby(ordered, key=country_name)]
-    return render(request, "base/coverage.html", {"countries": grouped})
+    ordered = sorted(ski_areas, key=lambda area: (not country_name(area), country_name(area)))
+    return [(name or "Other", list(areas)) for name, areas in groupby(ordered, key=country_name)]
+
+
+def _passes(season_start, season_end):
+    """The passes for several areas with their areas of that season, both by name. One query."""
+    lift_counts = {area["id"]: area["lift_count"] for area in _covered_areas()}
+    # The periods of ``SkiAreaNetwork.list_members_array``, for all networks at once. A period that ends before it
+    # starts holds no day
+    members = (
+        SkiAreaNetworkMember.objects.filter(
+            Q(valid_from__isnull=True) | Q(valid_from__lte=season_end),
+            Q(valid_to__isnull=True) | Q(valid_to__gte=season_start),
+        )
+        .exclude(valid_to__lt=F("valid_from"))
+        .order_by("ski_area_network__name", "member__name", "member_id", F("valid_from").asc(nulls_first=True))
+        .values_list("ski_area_network__name", "member_id", "member__name", "member__country", "max_days")
+    )
+    passes = {}
+    for pass_name, area_id, name, country, max_days in members:
+        if name:
+            # Of several periods in a season, the later one replaces the earlier
+            passes.setdefault(pass_name, {})[area_id] = {
+                "id": area_id,
+                "name": name,
+                "country": country,
+                "lift_count": lift_counts.get(area_id),
+                # None at all, or a year of them, is no limit
+                "days": max_days if 0 < max_days < 365 else None,
+            }
+    return [
+        {"name": name, "area_count": len(areas), "countries": _by_country(areas.values())}
+        for name, areas in passes.items()
+    ]
+
+
+@require_http_methods(["GET", "HEAD"])
+def coverage_passes(request):
+    """Public list of the season passes for several areas, with their areas in the season that holds today."""
+    start, end = get_season_dates_containing(user_today())
+    context = {"passes": _passes(start.date(), end.date()), "season": f"{start.year}/{end.year % 100:02d}"}
+    return render(request, "base/coverage_passes.html", context)
 
 
 @login_required

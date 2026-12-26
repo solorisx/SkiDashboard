@@ -93,7 +93,8 @@ test("Enter doesn't send the form around", () => {
 test("nothing found, with the way to what is covered", async () => {
   show();
   type("qqq");
-  expect(await screen.findByRole("link", { name: t("day.coverage") })).toBeDefined();
+  expect((await screen.findByRole("link", { name: t("day.coverage") })).getAttribute("href")).toBe("/coverage/");
+  expect(screen.getByRole("link", { name: t("form.passes") }).getAttribute("href")).toBe("/coverage/passes/");
   expect(document.querySelector("output")!.textContent).toBe(t("form.none"));
 });
 

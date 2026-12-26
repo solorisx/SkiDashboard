@@ -38,6 +38,7 @@ test("leads only to pages that stay", () => {
     "/activities/insights/${label}/share-image/", // the picture of a season
     "/api/profile-timezone/", // not a page: the time zone is sent there
     "/coverage/",
+    "/coverage/passes/",
     "/home/", // for a user without the client, who stays there
     "/more/", // a pattern, not an address
     "/privacy/",

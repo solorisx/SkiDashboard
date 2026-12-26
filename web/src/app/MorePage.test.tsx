@@ -21,6 +21,7 @@ test("leads to the screens of this app, the trips and signing out", () => {
     [t("feedback.title"), "/feedback"],
     [t("more.signOut"), "/accounts/logout/"],
     [t("more.coverage"), "/coverage/"],
+    [t("more.passes"), "/coverage/passes/"],
     [t("more.privacy"), "/privacy/"],
     [t("more.terms"), "/terms/"],
   ]);

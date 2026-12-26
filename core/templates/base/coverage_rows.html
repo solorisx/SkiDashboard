@@ -1,0 +1,13 @@
+{% load i18n %}{# The areas of one country. With anchors: the list of all areas, whose rows the list of passes links to. #}
+{% url 'coverage' as list_url %}
+<ul class="rows">
+    {% for area in areas %}
+    <li{% if anchors %} id="area-{{ area.id }}"{% endif %}>
+        <span class="name">
+            {% if area.lift_count and not anchors %}<a href="{{ list_url }}#area-{{ area.id }}">{{ area.name }}</a>{% else %}{{ area.name }}{% endif %}
+            {% if area.days %}<small>{% blocktrans count count=area.days %}up to {{ count }} day{% plural %}up to {{ count }} days{% endblocktrans %}</small>{% endif %}
+        </span>
+        <span class="lifts">{% if area.lift_count %}{% blocktrans count count=area.lift_count %}{{ count }} lift{% plural %}{{ count }} lifts{% endblocktrans %}{% else %}{% trans "no lifts on our map" %}{% endif %}</span>
+    </li>
+    {% endfor %}
+</ul>

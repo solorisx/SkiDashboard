@@ -1,26 +1,30 @@
-{% extends "base/base.html" %}
+{% extends "base/account.html" %}
+{% load i18n static %}
 
-{% block title %}Slopelog — Covered ski areas{% endblock %}
+{% block title %}Slopelog — {% trans "Covered ski areas" %}{% endblock %}
 
-{% block content %}
-<div class="container px-3 px-md-4 py-4">
-    <h1 class="h3 mb-2">Covered ski areas</h1>
-    <p class="text-muted">Days that start in one of these areas get a ski area and area completeness.</p>
+{% block head %}
+    <link rel="stylesheet" href="{% static 'css/landing.css' %}">
+    <link rel="stylesheet" href="{% static 'css/coverage.css' %}">
+{% endblock %}
 
-    {% for country, areas in countries %}
-    <section class="mb-4">
-        <h2 class="h5">{{ country }}</h2>
-        <ul class="list-group">
-            {% for area in areas %}
-            <li class="list-group-item d-flex justify-content-between gap-3">
-                <span>{{ area.name }}</span>
-                <span class="text-muted text-nowrap">{{ area.lift_count }} lift{{ area.lift_count|pluralize }}</span>
-            </li>
-            {% endfor %}
-        </ul>
-    </section>
-    {% empty %}
-    <p>No ski areas yet.</p>
-    {% endfor %}
+{% block page_class %} landing coverage{% endblock %}
+
+{% block top %}{% if not user.is_authenticated %}<a class="sign-in" href="{% url 'account_login' %}">{% trans "Sign in" %}</a>{% endif %}{% endblock %}
+
+{% block main %}
+<div class="intro">
+    <h1>{% trans "Covered ski areas" %}</h1>
+    <p>{% trans "Days that start in one of these areas get a ski area and area completeness." %}
+        <a href="{% url 'coverage_passes' %}">{% trans "See season passes and their areas" %}</a></p>
 </div>
+
+{% for country, areas in countries %}
+<section class="group">
+    <h2>{{ country }}</h2>
+    {% include "base/coverage_rows.html" with anchors=True %}
+</section>
+{% empty %}
+<p>{% trans "No ski areas yet." %}</p>
+{% endfor %}
 {% endblock %}

@@ -347,6 +347,7 @@ LANDING = [
     "From your watch or Strava",
     "Connect Strava, or add GPX or FIT files. Works with Garmin, Apple Watch, Polar, Suunto and COROS.",
     "Is my ski area covered? See the list",
+    "Season passes and their ski areas",
     "Privacy",
     "Terms",
 ]
@@ -410,7 +411,7 @@ class LandingPageTests(TestCase):
         self.assertEqual(
             self.page.links(),
             ["/"]
-            + [reverse(name) for name in ("account_login", "account_signup", "coverage")]
+            + [reverse(name) for name in ("account_login", "account_signup", "coverage", "coverage_passes")]
             + [reverse(name) for name in ("privacy_policy", "terms_of_service")],
         )
 

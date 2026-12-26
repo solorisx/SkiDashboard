@@ -1,0 +1,82 @@
+/* The public lists of ski areas and season passes, on top of landing.css. Colours come from design-tokens.css. */
+
+.coverage h1 { max-width: none; }
+/* With large text on a narrow screen, words stay whole */
+@media (max-width: 30em) {
+    .coverage h1 { font-size: min(2rem, 15vw); }
+}
+.coverage main { gap: 1rem; }
+/* landing.css puts its intro at the end of its column of the hero; here it is a row of the page */
+.coverage .intro { align-self: stretch; overflow-wrap: break-word; }
+
+.group {
+    overflow: clip; /* not hidden: a row that a link leads to has to scroll into view */
+    background: var(--sl-bg-card);
+    border: 1px solid var(--sl-border);
+    border-radius: 1rem;
+}
+
+/* The country names: the heading of a card here, a strip within a pass there */
+.coverage .group > h2,
+.group h3 {
+    margin: 0;
+    padding: 0.625rem min(1.25rem, 4vw);
+    font-size: 0.9375rem;
+    line-height: 1.4;
+    color: var(--sl-text-secondary);
+    background: var(--sl-bg-subtle);
+}
+
+.group summary {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0 1rem;
+    min-height: 3.75rem;
+    padding: 0.75rem min(1.25rem, 4vw);
+    padding-left: calc(min(1.25rem, 4vw) + 1.25rem);
+    position: relative;
+    cursor: pointer;
+    list-style: none;
+}
+.group summary::-webkit-details-marker { display: none; }
+.group summary::before {
+    content: "";
+    position: absolute; /* beside the name, however the line wraps */
+    left: min(1.25rem, 4vw);
+    top: calc(50% - 0.25rem);
+    width: 0.4rem;
+    height: 0.4rem;
+    border: solid var(--sl-text-secondary);
+    border-width: 2px 2px 0 0;
+    transform: rotate(45deg);
+}
+.group[open] > summary::before { transform: rotate(135deg); }
+.group summary:focus-visible { outline-offset: -3px; }
+.coverage summary h2 { flex: 1 1 8em; min-width: 0; margin: 0; }
+.aside-count { color: var(--sl-text-secondary); }
+
+/* The lines between rows lie at the top of each and are cut off above the first */
+.rows { display: grid; grid-template-columns: minmax(0, 1fr); gap: 1px 3rem; margin: 0; padding: 0; list-style: none; }
+.rows li {
+    position: relative;
+    display: flex;
+    flex-wrap: wrap;
+    align-content: start;
+    justify-content: space-between;
+    gap: 0 1rem;
+    padding: 0.75rem min(1.25rem, 4vw);
+}
+.rows li::before { content: ""; position: absolute; inset: -1px min(1.25rem, 4vw) auto; border-top: 1px solid var(--sl-border); }
+.rows { overflow: clip; }
+/* The row a link of the other list leads to */
+.rows li:target { background: var(--sl-bg-subtle); }
+.name { flex: 1 1 10em; min-width: 0; }
+.name small { display: block; font-size: 0.875rem; color: var(--sl-text-secondary); }
+.lifts { color: var(--sl-text-secondary); }
+
+.by-hand { margin: 0; font-size: 0.9375rem; color: var(--sl-text-secondary); }
+
+@media (min-width: 50em) {
+    .rows { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
