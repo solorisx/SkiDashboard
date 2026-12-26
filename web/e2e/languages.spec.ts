@@ -381,7 +381,17 @@ test.describe("the change of language", () => {
     await context.setOffline(false);
 
     await choose(page, "en");
-    await controlledBy(page, "/app/sw.js");
+    for (const text of [de["version.ready"], en["version.ready"]]) await expect(page.getByText(text)).toHaveCount(0);
+    // The browser may leave the English worker waiting, though it was told to take over, for as long as the app stays
+    // open: it has it at the latest when the app is started again
+    await expect(async () => {
+      await page.goto("about:blank");
+      // A moment with no page: the old worker is let go. Without it, start after start can find it still busy
+      await page.waitForTimeout(1000);
+      await page.goto("/app/");
+      await page.waitForFunction(() => navigator.serviceWorker.controller?.scriptURL.endsWith("/app/sw.js"), undefined, { timeout: 3000 });
+    }).toPass({ timeout: 30_000 });
+    await expect(page.locator("html")).toHaveAttribute("lang", "en");
     await expect.poll(async () => (await stored(page)).filter((path) => german.test(path))).toEqual([]);
     for (const text of [de["version.ready"], en["version.ready"]]) await expect(page.getByText(text)).toHaveCount(0);
   });
