@@ -18,7 +18,7 @@ from itertools import groupby
 from operator import attrgetter
 import os
 from django.urls import reverse
-from django.utils import timezone as django_timezone
+from django.utils import timezone as django_timezone, translation
 
 # Conditionally import silk_profile only if Silk is enabled
 if os.getenv("ENABLE_SILK", "false").lower() == "true":
@@ -39,6 +39,7 @@ from osm.models import Aerialway, Piste, PisteSegment, SkiArea
 from osm.geodesy import line_length_m
 from osm.osm_util import get_aerialways_with_distance
 
+from core.languages import language_of
 from core.premium import get_current_season_label, is_premium_user, is_valid_season_label
 from core.ratelimit import hit, refund, wait_text
 
@@ -630,7 +631,9 @@ def generate_share_image(request, activity_id):
         return answer(text, 429, **{"Retry-After": str(limit.retry_after)})
 
     try:
-        image = day_image_bytes(day_figures(scope, request.user, activity), day_lines(scope, activity))
+        figures, lines = day_figures(scope, request.user, activity), day_lines(scope, activity)
+        with translation.override(language_of(request.user)):
+            image = day_image_bytes(figures, lines)
         filename = f"slopelog_{local_date(activity)}.png"
     except Exception as e:
         refund(limit)

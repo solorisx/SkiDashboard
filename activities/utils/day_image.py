@@ -1,6 +1,7 @@
 """The picture of a ski day to share, drawn with Pillow alone: the day's page of the app as one picture.
 
 It holds no name of the day or the user, and no time of day. The track is only there as far as the lifts and pistes reach.
+Its words are in the active language.
 """
 
 import io
@@ -8,10 +9,12 @@ import math
 import re
 from itertools import pairwise
 
+from django.utils.translation import gettext, ngettext
 from PIL import Image, ImageDraw
 
 from core.templatetags.sl_format import num, sl_date
 
+from .counts import count_text, count_texts
 from .image_basics import (
     COLOR_BG,
     COLOR_MUTED,
@@ -19,12 +22,12 @@ from .image_basics import (
     COLOR_ON_NEW,
     COLOR_RIDDEN,
     COLOR_SECONDARY,
+    COLOR_TEXT,
     IMAGE_WIDTH,
     LEFT,
     RIGHT,
     WIDTH,
     Picture,
-    count_of,
     cut_to_width,
     draw_brand,
     fitted_font,
@@ -143,20 +146,15 @@ def _head(picture, day):
     return y + 48
 
 
-def _counts(counts, before=""):
-    words = (("pistes", "piste"), ("lifts", "lift"))
-    return [count_of(counts[kind], before + word) for kind, word in words if counts[kind]]
-
-
 def _headline(picture, day, y):
     """The large line of the day's page: what was new, on yellow. Returns where the rest goes."""
     if not day["processed"]:
-        line = "This day is still being analysed"
+        line = gettext("This day is still being analysed")
         picture.text(LEFT, y + 52, line, fitted_font(picture.draw, line, 84, WIDTH))
         return y + 118
     if not day["runs"]:
         return y
-    lines = _counts(day["new"], "new ")
+    lines = count_texts(day["new"], new=True)
     if lines:
         size = min(fitted_font(picture.draw, line, 92, WIDTH - 48).size for line in lines)
         font = get_font(size, bold=True)
@@ -166,15 +164,15 @@ def _headline(picture, day, y):
             picture.text(LEFT + 24, y + 59, line, font, COLOR_ON_NEW)
             y += 130
         return y
-    parts = _counts(day["new_in_season"])
+    parts = count_texts(day["new_in_season"])
     if parts:
-        picture.text(LEFT, y + 24, "First this season", get_font(40), COLOR_SECONDARY)
+        picture.fitted(LEFT, y + 24, [(gettext("First this season"), False, COLOR_SECONDARY)], 40, WIDTH)
         y += 58
     else:
-        parts = [count_of(len(day["runs"]), "run")]
+        parts = [count_text("runs", len(day["runs"]))]
         lifts = {lift["lift_id"] for run in day["runs"] for lift in run["lifts"]}
         if lifts:
-            parts.append(count_of(len(lifts), "lift"))
+            parts.append(count_text("lifts", len(lifts)))
     line = ", ".join(parts)
     picture.text(LEFT, y + 52, line, fitted_font(picture.draw, line, 84, WIDTH))
     return y + 118
@@ -330,7 +328,7 @@ def _map_signs(picture, drawn, new, colours):
 def _km(metres):
     """Kilometres with one decimal, "" when that is zero."""
     kilometres = num((metres or 0) / 1000, 1)
-    return "" if kilometres == "0.0" else f"{kilometres} km"
+    return f"{kilometres} km" if kilometres.strip("0.,") else ""
 
 
 def _figures(picture, day, y):
@@ -338,10 +336,10 @@ def _figures(picture, day, y):
     draw = picture.draw
     descent = num(day["descent"] or 0)
     rest = [
-        ("Distance skied", _km(day["distance"])),
-        ("Longest run", _km(day["longest_run"])),
-        ("Lift rides", num(day["lift_rides"]) if day["lift_rides"] else ""),
-        ("Day of the season", num(day["season_day"])),
+        (gettext("Distance skied"), _km(day["distance"])),
+        (gettext("Longest run"), _km(day["longest_run"])),
+        (gettext("Lift rides"), num(day["lift_rides"]) if day["lift_rides"] else ""),
+        (gettext("Day of the season"), num(day["season_day"])),
     ]
     rest = [row for row in rest if row[1]]
     draw.line((LEFT, y, RIGHT, y), fill=hex_to_rgb(COLOR_BORDER), width=2)
@@ -350,13 +348,20 @@ def _figures(picture, day, y):
     if descent != "0":
         font = fitted_font(draw, descent, 104, 400)
         picture.text(LEFT - 4, y + 96, descent, font)
-        picture.text(LEFT, y + 178, "metres down", get_font(36), COLOR_MUTED)
-        left = LEFT + max(picture.width(descent, font), picture.width("metres down", get_font(36))) + 44
+        label = gettext("metres down")
+        label_font = fitted_font(draw, label, 36, 400, bold=False)
+        picture.text(LEFT, y + 178, label, label_font, COLOR_MUTED)
+        left = LEFT + max(picture.width(descent, font), picture.width(label, label_font)) + 44
         draw.line((left, y + 36, left, y + 196), fill=hex_to_rgb(COLOR_BORDER), width=2)
         left += 44
+    # One size for all rows: that of the row that needs the smallest
+    sizes = [
+        fitted_font(draw, label, 33, RIGHT - left - picture.width(value, get_font(33, bold=True)) - 8, False).size
+        for label, value in rest
+    ]
     for index, (label, value) in enumerate(rest):
         middle = y + 116 + (index - (len(rest) - 1) / 2) * 49
-        picture.text(left, middle, label, get_font(33), COLOR_MUTED)
+        picture.text(left, middle, label, get_font(min(sizes)), COLOR_MUTED)
         picture.text(RIGHT, middle, value, get_font(33, bold=True), anchor="rm")
     return y + 232
 
@@ -364,10 +369,13 @@ def _figures(picture, day, y):
 def _boxes(picture, lifts, y):
     """One box per lift of the area: ridden, new on this day, still to ride."""
     ridden, total, new = lifts["ridden"], lifts["total"], lifts["new"]
-    bold, plain = get_font(36, bold=True), get_font(36)
-    text = f"{num(ridden)} of {count_of(total, 'lift')}"
-    picture.text(LEFT, y + 22, text, bold)
-    picture.text(LEFT + picture.width(text, bold), y + 22, " ridden so far", plain, COLOR_SECONDARY)
+    text = ngettext(
+        "<b>%(ridden)s of %(count)s lift</b> ridden so far", "<b>%(ridden)s of %(count)s lifts</b> ridden so far", total
+    )
+    # Bold is every second part
+    parts = re.split("</?b>", text % {"ridden": num(ridden), "count": num(total)})
+    looks = (False, COLOR_SECONDARY), (True, COLOR_TEXT)
+    picture.fitted(LEFT, y + 22, [(part, *looks[i % 2]) for i, part in enumerate(parts) if part], 36, WIDTH)
     top, bottom = y + 56, y + 96
     if total > MOST_BOXES:
         x = LEFT
@@ -394,9 +402,9 @@ def _name(ride):
     if name:
         return name
     if "lift_id" in ride:
-        return "Unnamed lift"
+        return gettext("Unnamed lift")
     ref = one_line(ride["ref"])
-    return f"Piste {ref}" if ref else "Unnamed piste"
+    return gettext("Piste %(ref)s") % {"ref": ref} if ref else gettext("Unnamed piste")
 
 
 def _lists(picture, columns, y, colours):
@@ -427,7 +435,7 @@ def day_image(day, lines):
     picture.text(RIGHT, 1840, "slopelog.com", get_font(36, bold=True), anchor="rm")
     if not day["processed"]:
         return picture.image  # its figures and lines are not final
-    picture.text(LEFT, 1840, "Map data © OpenStreetMap", get_font(26), COLOR_MUTED)
+    picture.text(LEFT, 1840, gettext("Map data © OpenStreetMap"), get_font(26), COLOR_MUTED)
     colours = _colours(day["time_zone"])
     # From the foot up: the map gets what is left
     y = 1770
