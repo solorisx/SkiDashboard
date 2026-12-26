@@ -1,6 +1,5 @@
 """``PUT`` and ``DELETE /api/v1/ticket-prices/{area_id}/{season}`` over HTTP, on invented areas."""
 
-import io
 import json
 import threading
 import time
@@ -12,7 +11,7 @@ from django.core.cache import cache
 from django.db import connection, connections, transaction
 from django.test import Client, TransactionTestCase, override_settings
 
-from core.export import build_export
+from core.export import build_parts
 from core.models import UserProfile
 from cost.models import TicketPrice
 
@@ -217,9 +216,10 @@ class Writes(TicketPrices):
 
     def test_the_export_has_the_price(self):
         self.put(make_covered_area("Fictive Alps"), "61.50", "EUR")
-        buffer = io.BytesIO()
-        build_export(self.user, buffer, deadline=float("inf"))
-        [price] = json.loads(zipfile.ZipFile(buffer).read("slopelog.json"))["ticket_prices"]
+        files = []
+        build_parts(self.user, files)
+        with files[0] as file:
+            [price] = json.loads(zipfile.ZipFile(file).read("slopelog.json"))["ticket_prices"]
         self.assertEqual(price["price"], {"amount": "61.50", "currency": "EUR"})
 
 
