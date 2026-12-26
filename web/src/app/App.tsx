@@ -48,6 +48,8 @@ export function App() {
   }, [theme, client]);
   const season = me.data?.current_season;
   useEffect(() => void (season && import("../offline/ahead").then((ahead) => ahead.start(season)).catch(() => {})), [season]);
+  const unset = me.data?.time_zone === "UTC";
+  useEffect(() => void (unset && import("./detectZone").then((zone) => zone.detect(client)).catch(() => {})), [unset, client]);
   const location = useLocation();
   const { pathname } = location;
   // For the link one level up: what the history holds. Each entry, also one with the same path

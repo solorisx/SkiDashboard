@@ -117,13 +117,15 @@ test("without a connection the day is free again, with a way to the import", asy
 
 test.each([
   ["an import running", answer(409, "import_running"), t("deleted.running"), true],
-  ["too soon", answer(429, "rate_limited", { "Retry-After": "300" }), "You can try again at 14:05.", true],
+  ["too soon", answer(429, "rate_limited", { "Retry-After": "300" }), "You can try again at 08:05.", true],
   ["too soon without a time", answer(429), t("deleted.againLater"), true],
   ["gone", answer(404), t("deleted.gone"), true],
   ["a server error", answer(500), t("deleted.failed"), false],
 ] as const)("%s: said in the row, which can be tried again", async (_name, response, text, refused) => {
   vi.useFakeTimers({ shouldAdvanceTime: true });
   vi.setSystemTime(new Date("2026-01-20T13:00:00Z"));
+  // The setting says Zurich; the time is told in the device's zone
+  vi.stubEnv("TZ", "America/New_York");
   show(days(2), async () => response.clone());
   const [row, other] = await rows();
   fireEvent.click(button(row!));
@@ -134,6 +136,7 @@ test.each([
   fireEvent.click(button(row!));
   await vi.waitFor(() => expect(sent).toHaveLength(2));
   vi.useRealTimers();
+  vi.unstubAllEnvs();
 });
 
 test("no answer: it isn't known, so the days are fetched anew", async () => {

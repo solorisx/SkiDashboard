@@ -16,11 +16,12 @@ afterEach(() => {
   cleanup();
   act(() => offline.set({ down: null, oldest: {} }));
   vi.useRealTimers();
+  vi.unstubAllEnvs();
 });
 
 function show() {
   const client = createQueryClient();
-  client.setQueryData(meQuery.queryKey, { id: 1, display_name: "Lea", theme: "light", time_zone: "Asia/Tokyo", current_season: "2025-2026", read_again: false, flags: { beta_tester: false } });
+  client.setQueryData(meQuery.queryKey, { id: 1, display_name: "Lea", theme: "light", time_zone: "Europe/Zurich", current_season: "2025-2026", read_again: false, flags: { beta_tester: false } });
   const router = createMemoryRouter([{ path: "*", element: <OfflineLine /> }]);
   const { container } = render(
     <QueryClientProvider client={client}>
@@ -30,7 +31,8 @@ function show() {
   return { container, router };
 }
 
-test("says since when, in the user's time zone, and only once that there is no signal", async () => {
+test("says since when, in the device's time zone, and only once that there is no signal", async () => {
+  vi.stubEnv("TZ", "Asia/Tokyo");
   // In Tokyo it is 14 March, 05:00
   const oldest = { "/": Date.parse("2026-03-13T16:05:00Z"), "/areas": Date.parse("2026-03-12T05:05:00Z") };
   offline.set({ down: "offline", oldest });

@@ -119,7 +119,19 @@ test("no app set up: a linked user still sees their state", async () => {
   expect(button("Sync now")).not.toBeNull();
 });
 
-test("idle: the last sync in the profile's zone, Sync now and the way to disconnect", async () => {
+test.each([
+  ["the setting never set", "UTC", "Europe/Zurich", "2026-03-20T11:50:00Z", "12:50"],
+  ["another saved setting", "Europe/Zurich", "America/New_York", "2026-03-20T11:50:00Z", "07:50"],
+  ["a saved UTC, summer time", "UTC", "Europe/Zurich", "2026-07-01T10:00:00Z", "1 Jul 2026, 12:00"],
+])("the last sync is told in the device's zone, %s", async (_name, setting, device, last_synced, told) => {
+  vi.stubEnv("TZ", device);
+  client.setQueryData(["me"], { ...me, time_zone: setting });
+  await show({ last_synced });
+  expect(text()).toContain(`Last synced ${told}`);
+  vi.unstubAllEnvs();
+});
+
+test("idle: the last sync, Sync now and the way to disconnect", async () => {
   await show();
   expect(text()).toContain("Last synced 12:50");
   expect(screen.getByRole("link", { name: "Disconnect Strava" }).getAttribute("href")).toBe("/settings/strava");
