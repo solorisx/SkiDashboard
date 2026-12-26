@@ -15,7 +15,6 @@ export const PROBLEMS: Record<Reason | "wrong_type" | "zip" | "offline", Paramet
   no_track: "import.noTrack",
   no_elevation: "import.noElevation",
   too_large: "import.tooLarge",
-  storage_full: "import.storageFull",
   known: "import.known",
   deleted: "import.deleted",
   busy: "import.offline",

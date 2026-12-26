@@ -300,7 +300,6 @@ test("a limit is waited out", async () => {
 
 test.each([
   ["a daily limit", () => error(429, "rate_limited", { "Retry-After": "50000" }), "Daily upload limit reached."],
-  ["full storage", () => Response.json(sent({ result: "rejected", reason: "storage_full", id: null })), "Your upload storage is full."],
   ["signed out", () => error(401, "not_authenticated"), "Please sign in again."],
   ["a new token", () => error(403, "csrf_failed"), "Please reload the page."],
   ["switched off", () => error(404, "not_found"), "The import is switched off."],

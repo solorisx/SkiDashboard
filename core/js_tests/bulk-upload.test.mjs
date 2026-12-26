@@ -251,17 +251,6 @@ test('sending posts with the CSRF token and ends with the counts', async (t) => 
   for (const request of posts) assert.equal(request.headers['X-CSRFToken'], 'token');
 });
 
-test('full storage says what to do and offers no second try', async (t) => {
-  const full = [200, { status: 'rejected', message: 'Your upload storage is full.', stop: true }];
-  const page = await open(t, { answers: { '/file/': () => full } });
-  await page.pick([file('1.gpx'), file('2.gpx')]);
-  await until(() => !page.get('preview').hidden);
-  await page.get('start').emit('click');
-  assert.equal(page.get('result-title').textContent, 'Your upload storage is full.');
-  assert.match(page.get('result-note').textContent, /delete days you no longer need/);
-  assert.equal(page.get('again').hidden, true);
-});
-
 const FAILED = { ...EMPTY_STATUS, failed: 1, files: [{ id: 7, name: '<b>.gpx', message: 'Bad file.' }] };
 
 test('a refused removal shows the message and keeps the focus', async (t) => {

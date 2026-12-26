@@ -5,7 +5,7 @@ export type Failure = { name: string; result: "rejected" | "notSent"; code: stri
 
 export type Snapshot = {
   state: "idle" | "checking" | "sending" | "waiting" | "paused" | "needs-file" | "stopped" | "done";
-  reason: "user" | "sign-in" | "reload" | "switched-off" | "daily-limit" | "storage-full" | null;
+  reason: "user" | "sign-in" | "reload" | "switched-off" | "daily-limit" | null;
   message: string;
   waitUntil: number | null;
   total: number;
