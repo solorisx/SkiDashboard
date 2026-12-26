@@ -24,6 +24,7 @@ from activities.models import (
     Lap,
     LiftRide,
     PisteRide,
+    RideCorrection,
     Trip,
     UploadedFile,
 )
@@ -325,7 +326,7 @@ def price_case(**body):
     return Case(make=make, shared_setup=setup, shared=frozenset({"path.area_id"}), plain=plain)
 
 
-def ride_case(*owned, shared=(), **plain):
+def ride_case(*owned, shared=(), at=NOON, **plain):
     """A day of the owner with one run, on which there is a lift ride and a ride on a shared piste."""
 
     def setup():
@@ -333,19 +334,62 @@ def ride_case(*owned, shared=(), **plain):
         values = {"body.lift_id": make_lift(area).pk, "path.piste_id": make_piste(area).pk}
         # Not ridden yet, to add or to swap to
         values["body.piste_ids[]"] = make_piste(area).pk
+        values["path.lift_id"] = values["body.lifts[]"] = values["body.lift_id"]
+        values["body.pistes[].piste_ids[]"] = values["body.piste_ids[]"]
         return {name: values[name] for name in shared}
 
     def make(user, shared_values):
         area = make_covered_area("Rides")
         piste = shared_values.get("path.piste_id") or make_piste(area).pk
-        activity = make_activity(user, ski_area=area, timezone="UTC", processed_on=NOON)
+        activity = make_activity(user, ski_area=area, timezone="UTC", processed_on=NOON, timestamp=at, start_time=at)
         lap = make_lap(activity)
-        lift_ride = LiftRide.objects.create(lap=lap, aerialway=make_lift(area), timestamp=NOON)
-        PisteRide.objects.create(lap=lap, piste_id=piste, timestamp=NOON)
+        Lap.objects.filter(pk=lap.pk).update(timestamp=at, start_time=at)
+        lift_ride = LiftRide.objects.create(lap=lap, aerialway=make_lift(area), timestamp=at)
+        PisteRide.objects.create(lap=lap, piste_id=piste, timestamp=at)
         ids = {"path.day_id": activity.pk, "path.run_id": lap.pk, "body.run_id": lap.pk, "path.ride_id": lift_ride.pk}
         return {name: ids[name] for name in owned}
 
     return Case(make=make, shared_setup=setup, owned=frozenset(owned), shared=frozenset(shared), plain=plain)
+
+
+def lap_case(method):
+    """As ``ride_case``; to change or remove it, the owner's day also has a lap added by hand.
+
+    Each of them on a date of its own: a lap needs a minute in which the user has no other recording.
+    """
+    start = NOON - timedelta(days=400 * ("POST", "PUT", "DELETE").index(method) + 400)
+    added_at = start + timedelta(minutes=20)  # after the run, within the recording
+    writes = method != "DELETE"
+    fields = {"body.time": f"{added_at:%H:%M}", "body.revision": "1-0"} if writes else {"query.revision": "1-0"}
+    shared = ("body.lifts[]", "body.pistes[].piste_ids[]") if writes else ()
+    case = ride_case("path.day_id", shared=shared, at=start, **fields)
+
+    def setup():
+        # A walk that is done again with the same users finds the recordings of the last one
+        Activity.objects.filter(start_time=start).delete()
+        return case.shared_setup()
+
+    if method == "POST":
+        return Case(make=case.make, shared_setup=setup, owned=case.owned, shared=case.shared, plain=case.plain)
+
+    def make(user, shared_values):
+        ids = case.make(user, shared_values)
+        lap = Lap.objects.get(activity=ids["path.day_id"])
+        lift = LiftRide.objects.get(lap=lap)
+        piste = PisteRide.objects.get(lap=lap).piste
+        added = (
+            (LiftRide.objects.create(lap=lap, aerialway=lift.aerialway, timestamp=added_at), "lift_add"),
+            (PisteRide.objects.create(lap=lap, piste=piste, timestamp=added_at), "piste_add"),
+        )
+        for ride_added, kind in added:
+            after = {"timestamp": added_at.isoformat()}
+            RideCorrection.objects.create(
+                activity_id=lap.activity_id, kind=kind, ride_id=ride_added.pk, after=after, activity_version=1
+            )
+        return ids
+
+    plain = {**case.plain, "path.at": int(added_at.timestamp())}
+    return Case(make=make, shared_setup=setup, owned=case.owned, shared=case.shared, plain=plain)
 
 
 def pass_write_case(method):
@@ -523,6 +567,10 @@ CASES = {
     ("PUT", "/api/v1/days/{day_id}/runs/{run_id}/pistes/{piste_id}"): ride_case(
         "path.day_id", "path.run_id", shared=("path.piste_id", "body.piste_ids[]"), **{"body.revision": "1-0"}
     ),
+    ("GET", "/api/v1/days/{day_id}/lifts/{lift_id}/pistes"): ride_case("path.day_id", shared=("path.lift_id",)),
+    ("POST", "/api/v1/days/{day_id}/laps"): lap_case("POST"),
+    ("PUT", "/api/v1/days/{day_id}/laps/{at}"): lap_case("PUT"),
+    ("DELETE", "/api/v1/days/{day_id}/laps/{at}"): lap_case("DELETE"),
     ("PUT", "/api/v1/ticket-prices/{area_id}/{season}"): price_case(amount="60", currency="CHF"),
     ("DELETE", "/api/v1/ticket-prices/{area_id}/{season}"): price_case(),
     ("GET", "/api/v1/imports"): Case(make=with_upload),
@@ -589,6 +637,10 @@ class RealApiWalk(TestCase):
         revoke = patch("activities.strava_link.disconnect_strava", return_value=True)
         revoke.start()
         self.addCleanup(revoke.stop)
+        # A write of a day is sent with one revision for both users: also for a day with rows in the log
+        revision = patch("activities.ride_edits.revision", return_value="1-0")
+        revision.start()
+        self.addCleanup(revision.stop)
         # A client build with the one asset that the error report names
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)

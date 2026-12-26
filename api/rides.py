@@ -51,9 +51,16 @@ class RidesRun(Schema):
     pistes: list[RunPisteOut]
 
 
+class AddedLapOut(Schema):
+    at: int  # its minute, in epoch seconds: the id of the lap
+    lifts: list[RideOut]
+    pistes: list[RunPisteOut]
+
+
 class RidesOut(Schema):
     revision: str
     runs: list[RidesRun]
+    laps: list[AddedLapOut] = []  # added by hand, not among the runs; optional for stored answers
 
 
 class AddedRideOut(RidesOut):
@@ -105,6 +112,21 @@ class AddPisteIn(Schema):
     revision: Revision
 
 
+class LapPisteIn(Schema):
+    model_config = ConfigDict(extra="forbid")
+
+    piste_ids: PisteIds
+
+
+class LapIn(Schema):
+    model_config = ConfigDict(extra="forbid")
+
+    time: Annotated[str, Field(pattern=r"^([01][0-9]|2[0-3]):[0-5][0-9]$")]
+    lifts: Annotated[list[int], Field(min_length=1, max_length=3)]
+    pistes: Annotated[list[LapPisteIn], Field(max_length=10)]
+    revision: Revision
+
+
 class SwapPisteIn(Schema):
     model_config = ConfigDict(extra="forbid")
 
@@ -122,12 +144,16 @@ def _rides(request, activity):
     lift_ids = {lift["lift_id"] for lap in found.values() for lift in lap["lifts"]}
     minutes = dict(request.scope.shared(Aerialway).filter(pk__in=lift_ids).values_list("pk", "aerialway_duration"))
     corrected = ride_edits.corrected_ride_ids(activity)
+
+    def listed(rides):
+        return [
+            {**lift, "at": lift["started_at"], "corrected": lift["ride_id"] in corrected} for lift in rides["lifts"]
+        ]
+
     runs, start = [], activity.start_time
     for lap in laps:
         ride = found[lap.pk]
-        lifts = [
-            {**lift, "at": lift["started_at"], "corrected": lift["ride_id"] in corrected} for lift in ride["lifts"]
-        ]
+        lifts = listed(ride)
         add_at = start
         # A lift is added before the run: rides after it, at the end of the day, do not count here
         before = [lift for lift in lifts if lift["at"] < ride_edits.lap_end(lap)]
@@ -146,7 +172,12 @@ def _rides(request, activity):
             }
         )
         start = ride_edits.lap_end(lap)
-    return {"revision": revision, "runs": runs}
+    # What is keyed by (lap id, minute) is an added lap
+    added = sorted((key for key in found if isinstance(key, tuple)), key=lambda key: (key[1], key[0]))
+    added = [
+        {"at": int(key[1].timestamp()), "lifts": listed(found[key]), "pistes": found[key]["pistes"]} for key in added
+    ]
+    return {"revision": revision, "runs": runs, "laps": added}
 
 
 @contextmanager
@@ -163,6 +194,8 @@ def _refusals():
         raise ApiError(422, "not_one_piste") from None
     except ride_edits.AlreadyInRun:
         raise ApiError(422, "already_in_run") from None
+    except ride_edits.NoRoom:
+        raise ApiError(422, "no_room") from None
     except ride_edits.Gone:
         raise Http404 from None
 
@@ -294,4 +327,53 @@ def remove_piste(request, day_id: int, run_id: int, piste_id: int, revision: Rev
         raise Http404
     with _refusals():
         ride_edits.delete_piste(request.user, activity.pk, lap.pk, piste_id, seen=revision)
+    return _rides(request, _day(request, day_id))
+
+
+@router.get("/days/{day_id}/lifts/{lift_id}/pistes", response=list[NearbyPisteOut])
+def list_lift_pistes(request, day_id: int, lift_id: int):
+    """The whole pistes within 2 km of the lift's top, nearest first. ``metres``: how near the piste comes to it."""
+    activity = _day(request, day_id)
+    lift = request.scope.get(Aerialway, pk=lift_id)
+    return [{**item, "metres": round(item["metres"])} for item in ride_edits.pistes_of_lift(activity, lift)]
+
+
+def _lap_parts(request, data):
+    """(lifts, pistes) of the ids, or 404 if one of them is none."""
+    lifts = [request.scope.get(Aerialway, pk=lift_id) for lift_id in data.lifts]
+    return lifts, [_ways(request, piste.piste_ids) for piste in data.pistes]
+
+
+def _added_lap(activity, at):
+    if ride_edits.added_lap(activity, at) is None:
+        raise Http404
+
+
+@router.post("/days/{day_id}/laps", response={201: RidesOut, 409: ErrorOut}, by_alias=True)
+def add_lap(request, day_id: int, data: LapIn):
+    """A lap that the recording missed. ``time``: about when, as local time of day, on a date of the recording."""
+    activity = _day(request, day_id)
+    lifts, pistes = _lap_parts(request, data)
+    with _refusals():
+        ride_edits.add_lap(request.user, activity.pk, lifts, pistes, _time(data.time), seen=data.revision)
+    return Status(201, _rides(request, _day(request, day_id)))
+
+
+@router.put("/days/{day_id}/laps/{at}", response={200: RidesOut, 409: ErrorOut}, by_alias=True)
+def change_lap(request, day_id: int, at: int, data: LapIn):
+    """Put this lap in place of the added one at the minute ``at``."""
+    activity = _day(request, day_id)
+    _added_lap(activity, at)
+    lifts, pistes = _lap_parts(request, data)
+    with _refusals():
+        ride_edits.replace_lap(request.user, activity.pk, at, lifts, pistes, _time(data.time), seen=data.revision)
+    return _rides(request, _day(request, day_id))
+
+
+@router.delete("/days/{day_id}/laps/{at}", response={200: RidesOut, 409: ErrorOut}, by_alias=True)
+def remove_lap(request, day_id: int, at: int, revision: Revision):
+    activity = _day(request, day_id)
+    _added_lap(activity, at)
+    with _refusals():
+        ride_edits.delete_lap(request.user, activity.pk, at, seen=revision)
     return _rides(request, _day(request, day_id))
