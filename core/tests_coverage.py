@@ -18,7 +18,7 @@ from osm import topology
 from osm import area_map as area_maps
 from osm.area_map import covered, covered_with_lines, without_lines
 from osm.models import Aerialway, Node, Piste, SkiArea, Station, Way
-from osm.tasks import warm_up_maps_task
+from osm.tasks import update_places_task, warm_up_maps_task
 
 # The database cache would add its own queries to the counts
 LOCMEM = {"default": {"BACKEND": "django.core.cache.backends.locmem.LocMemCache", "LOCATION": "coverage-tests"}}
@@ -351,6 +351,26 @@ class NothingToRideTests(CoverageTestCase):
             self.client.get(reverse("landing"))
         topology.bump()
         self.assertEqual(listed(), [("Verbier", 3)])
+
+    def test_a_country_written_after_an_import_shows_on_the_public_list(self):
+        area = make_area(29, "New", None, square(29.0, 46.0))
+        make_lift(309, 29.0, 46.0)
+
+        def countries():
+            return [country for country, _ in self.client.get(reverse("coverage")).context["countries"]]
+
+        def write_country():
+            SkiArea.objects.filter(pk=area.pk).update(country="FR")
+
+        topology.bump()  # the import
+        self.assertEqual(countries(), ["Switzerland", "Other"])  # opened before the places are written
+        with mock.patch.object(warm_up_maps_task, "apply_async") as queued:
+            with mock.patch("osm.places.update_places", side_effect=write_country):
+                update_places_task()
+        queued.assert_called_once_with()
+        warm_up_maps_task()
+        with self.assertNumQueries(0):
+            self.assertEqual(countries(), ["France", "Switzerland"])
 
     def test_the_kept_set_is_not_worked_out_again(self):
         first = without_lines()
