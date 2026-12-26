@@ -73,6 +73,8 @@ async function show(change: Partial<Strava> = {}, address = "/import") {
 const importing = (ok: number, more = {}) => stravaSync({ state: "importing", total: 40, ok, ...more });
 
 beforeEach(() => {
+  // The card tells times in the device's zone
+  vi.stubEnv("TZ", "Europe/Zurich");
   vi.useFakeTimers();
   vi.setSystemTime(NOW);
   asked = 0;
@@ -88,6 +90,7 @@ afterEach(async () => {
   await hide(false);
   client.clear();
   vi.useRealTimers();
+  vi.unstubAllEnvs();
 });
 
 test("can connect: what it brings, and Strava's button back to this screen", async () => {
@@ -128,7 +131,6 @@ test.each([
   client.setQueryData(["me"], { ...me, time_zone: setting });
   await show({ last_synced });
   expect(text()).toContain(`Last synced ${told}`);
-  vi.unstubAllEnvs();
 });
 
 test("idle: the last sync, Sync now and the way to disconnect", async () => {
