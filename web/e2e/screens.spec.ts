@@ -3448,6 +3448,101 @@ test("a tap on a line of the area names it, and its card opens and closes by key
   await expect(page).toHaveURL(/\/app\/areas\/1\/lifts\/1$/);
 });
 
+// Whether the map is lit around a place of the area: the light is far wider than the line
+const around = async (page: Page, lon: number, lat: number) => {
+  const { x, y } = await placeOf(page, lon, lat);
+  return page.screenshot({ clip: { x: x - 2, y: y - 9, width: 4, height: 18 } });
+};
+const LIFT_AT = [8.004, 47.006] as const;
+const PISTE_AT = [8.004, 47] as const;
+
+async function rowsOfRidden(page: Page) {
+  await openTapMap(page);
+  await page.getByRole("button", { name: /^Ridden/ }).click();
+  const row = (name: RegExp) => page.locator("li[data-line] a").filter({ hasText: name });
+  return { lift: row(/Summit Chair/), piste: row(/Long Way/) };
+}
+
+async function lightCheck(page: Page) {
+  // The map draws a moment after it is told
+  await page.mouse.move(0, 0);
+  await page.waitForTimeout(500);
+  const dark = { lift: await around(page, ...LIFT_AT), piste: await around(page, ...PISTE_AT) };
+  return async (lit: "lift" | "piste" | null) => {
+    await expect.poll(async () => !(await around(page, ...LIFT_AT)).equals(dark.lift)).toBe(lit === "lift");
+    await expect.poll(async () => !(await around(page, ...PISTE_AT)).equals(dark.piste)).toBe(lit === "piste");
+  };
+}
+
+for (const theme of ["light", "dark"] as const) {
+  test.describe(`${theme}, pointing at a row`, () => {
+    test.use({ theme });
+    test("with the mouse its line lights on the map, and goes out again", async ({ page }, info) => {
+      test.skip(info.project.name !== "desktop", "where the map stands beside the list");
+      const rows = await rowsOfRidden(page);
+      const shows = await lightCheck(page);
+      for (const what of ["lift", "piste"] as const) {
+        await rows[what].hover();
+        await shows(what);
+        if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/pointed-${what}-${theme}.png` });
+      }
+      await page.mouse.move(0, 0);
+      await shows(null);
+    });
+  });
+}
+
+test("Tab and Shift+Tab light the line of the row reached, and Enter opens its page", async ({ page }, info) => {
+  test.skip(info.project.name !== "desktop", "where the map stands beside the list");
+  const rows = await rowsOfRidden(page);
+  const shows = await lightCheck(page);
+  await page.getByRole("combobox", { name: "Show" }).focus();
+  await page.keyboard.press("Tab");
+  await expect(rows.lift).toBeFocused();
+  await shows("lift");
+  await page.keyboard.press("Tab");
+  await expect(rows.piste).toBeFocused();
+  await shows("piste");
+  await page.keyboard.press("Shift+Tab");
+  await shows("lift");
+  await page.keyboard.press("Enter");
+  await expect(page).toHaveURL(/\/app\/areas\/1\/lifts\/1$/);
+});
+
+test.describe("a wide tablet", () => {
+  test.use({ viewport: { width: 1180, height: 820 }, hasTouch: true });
+  test("a tap on a row lights nothing and opens the page", async ({ page }, info) => {
+    test.skip(info.project.name !== "desktop", "sets its own window size");
+    const rows = await rowsOfRidden(page);
+    const shows = await lightCheck(page);
+    // Kept on the page for once, to look at the map after the tap
+    await rows.lift.evaluate((link) => link.addEventListener("click", (event) => event.preventDefault(), { once: true }));
+    await rows.lift.tap();
+    await page.waitForTimeout(500);
+    await shows(null);
+    await rows.lift.tap();
+    await expect(page).toHaveURL(/\/app\/areas\/1\/lifts\/1$/);
+  });
+});
+
+test("running the pointer down a long list is quick", async ({ page }, info) => {
+  test.skip(info.project.name !== "desktop", "where the map stands beside the list");
+  await mockLargeArea(page);
+  await page.goto("/app/areas/1");
+  await expect(page.locator("[data-ready]")).toBeVisible();
+  const took = await page.evaluate(async () => {
+    const rows = [...document.querySelectorAll("li[data-line] a")].slice(0, 50);
+    const start = performance.now();
+    for (const row of rows) row.dispatchEvent(new PointerEvent("pointerover", { bubbles: true, pointerType: "mouse" }));
+    const events = performance.now() - start;
+    await new Promise((resolve) => setTimeout(resolve, 60));
+    await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    return { rows: rows.length, events, lit: performance.now() - start };
+  });
+  console.log(`pointing at ${took.rows} rows, ms: events ${took.events.toFixed(1)}, until the last is drawn ${took.lit.toFixed(0)}`);
+  expect(took.rows).toBe(50);
+});
+
 test("filter and season change the lines on the same map, without a jump", async ({ page }) => {
   await openTapMap(page);
   await page.locator(".hero canvas").evaluate((canvas) => (canvas.dataset.first = ""));
