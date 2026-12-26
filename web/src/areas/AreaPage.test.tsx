@@ -616,6 +616,17 @@ test("the keyboard's focus lights at once, the last of focus and mouse counts, a
   expect(lit).toHaveBeenLastCalledWith(null);
 });
 
+test("the line goes dark when the keyboard leaves the row, also for nothing that could take the focus", async () => {
+  show();
+  await loaded();
+  pointing();
+  act(() => row(/^Chair 2/).focus());
+  expect(lit).toHaveBeenLastCalledWith("lift-2");
+  // No focus event follows: only the blur can put it out
+  act(() => row(/^Chair 2/).blur());
+  expect(lit).toHaveBeenLastCalledWith(null);
+});
+
 test("a list of hundreds renders no row for the light, and only the rows rested on are lit", async () => {
   const ids = Array.from({ length: 800 }, (_, i) => i + 100);
   const rendered = vi.fn<() => void>();
