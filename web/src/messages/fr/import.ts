@@ -26,7 +26,6 @@ export const imports: Texts<typeof english> = {
   "import.noTrack": "Pas de tracé GPS avec des heures. Exportez le fichier d’origine.",
   "import.noElevation": "Pas d’altitude. Exportez le fichier d’origine.",
   "import.tooLarge": "Trop volumineux pour une journée.",
-  "import.storageFull": "Votre espace de stockage est plein. Supprimez d’anciennes journées.",
   "import.deleted": "Vous avez supprimé cette journée : elle n’est plus importée.",
   "import.offline": "Pas envoyé.",
   "import.failed": "Une erreur s’est produite de notre côté.",
@@ -202,14 +201,11 @@ export const imports: Texts<typeof english> = {
   "bulk.stopped.switched-off": "L’importation est désactivée.",
   "bulk.stopped.daily-limit":
     "Limite d’envoi du jour atteinte. Choisissez à nouveau le même fichier demain ; les journées déjà envoyées seront ignorées.",
-  "bulk.stopped.storage-full": "Votre espace de stockage est plein.",
   "bulk.counts":
     "Envoyé : {queued}. Déjà présent : {duplicate}. Supprimé auparavant : {deleted}. Échec de l’envoi : {rejected}. Pas envoyé : {unsent}.",
   "bulk.processed": "Les fichiers envoyés sont traités un par un.",
   "bulk.canLeave": "Vous pouvez quitter cette page.",
   "bulk.chooseAfter": "Choisissez ensuite à nouveau les fichiers.",
-  "bulk.makeRoom":
-    "Pour faire de la place, supprimez des journées dont vous n’avez plus besoin. Puis choisissez à nouveau les fichiers.",
   "bulk.failure": "{name} : {reason}",
   "bulk.failed.busy": "Le fichier était en cours de traitement. Réessayez plus tard.",
   "bulk.failed.noAnswer": "Aucune réponse du serveur.",

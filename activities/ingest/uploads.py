@@ -15,7 +15,7 @@ from celery.exceptions import SoftTimeLimitExceeded
 from django.contrib.auth.models import User
 from django.core.cache import cache
 from django.db import IntegrityError, OperationalError, transaction
-from django.db.models import Max, Sum
+from django.db.models import Max
 from django.utils import timezone
 
 from activities.activity_parser import process_track
@@ -36,7 +36,6 @@ from .track import Track
 
 logger = logging.getLogger(__name__)
 
-USER_STORAGE_CAP_BYTES = 200 * 1024 * 1024  # compressed, non-failed uploads
 PENDING_STALE_MINUTES = 120  # the way out if beat is down; long before that, ``requeue_lost`` has had its turns
 REQUEUE_AFTER = timedelta(minutes=10)  # an import ends within 4, so none still runs
 REQUEUE_GAP = timedelta(minutes=30)
@@ -55,7 +54,6 @@ MAX_GZIP_BYTES = 5 * 1024 * 1024  # a gzipped file, as sent
 # Fixed, user-safe messages
 MSG_QUEUED = "The file was uploaded and will be processed shortly."
 MSG_DUPLICATE = "This file has already been uploaded."
-MSG_STORAGE_FULL = "Your upload storage is full."
 MSG_STALE = "Processing did not finish. Please upload again."
 MSG_IMPORT_FAILED = "The file could not be processed."
 MSG_TOO_SLOW = "The file took too long to process."
@@ -135,7 +133,7 @@ def store_upload(user: User, filename: str, data: bytes, *, bulk: Optional[BulkD
             compressed = gzip.compress(data, COMPRESS_LEVEL)
 
     with transaction.atomic():
-        # Serializes the cap and dedup checks. no_key: doesn't block inserts that reference the user
+        # Serializes the duplicate checks. no_key: doesn't block inserts that reference the user
         if User.objects.select_for_update(no_key=True).filter(pk=user.pk).first() is None:
             # Deleted while this waited
             return UploadResult(REJECTED, MSG_NO_ACCOUNT)
@@ -158,15 +156,6 @@ def _store_new(
         return known
     if compressed is None:
         compressed = gzip.compress(data, COMPRESS_LEVEL)
-
-    used = (
-        UploadedFile.objects.filter(user=user)
-        .exclude(status=UploadedFile.Status.FAILED)
-        .aggregate(total=Sum("compressed_bytes"))["total"]
-        or 0
-    )
-    if used + len(compressed) > USER_STORAGE_CAP_BYTES:
-        return UploadResult(REJECTED, MSG_STORAGE_FULL)
 
     details = {}
     if bulk is not None:
@@ -205,8 +194,8 @@ def _detail_fields(bulk: BulkDetails) -> dict:
 def _update_busy_note(user: User, filename: str, sha256: str, bulk: BulkDetails, status: str) -> None:
     """Remember a Strava id that was answered with ``BUSY``, so that deleting the day still blocks it.
 
-    The note is a failed row without data, which uses no storage. Any other answer for the same file and id
-    removes it. Call under the user row lock.
+    The note is a failed row without data. Any other answer for the same file and id removes it. Call under the user
+    row lock.
     """
     rows = UploadedFile.objects.filter(user=user, sha256=sha256, strava_id=bulk.strava_id)
     if status != BUSY:

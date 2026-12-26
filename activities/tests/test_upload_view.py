@@ -145,10 +145,10 @@ class SubmitTests(UploadViewTestCase):
         self.assertRedirects(self.post(), URL, fetch_redirect_response=False)
 
     def test_rejected(self):
-        self.store.return_value = UploadResult(REJECTED, "Storage is full.")
+        self.store.return_value = UploadResult(REJECTED, "Not accepted.")
         response = self.post()
         self.assertRedirects(response, URL, fetch_redirect_response=False)
-        self.assertEqual(message_list(response), [("error", "Storage is full.")])
+        self.assertEqual(message_list(response), [("error", "Not accepted.")])
 
 
 class RateLimitTests(UploadViewTestCase):
