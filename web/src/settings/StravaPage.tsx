@@ -129,12 +129,12 @@ function PermissionSwitch({ data, permission }: { data: Strava; permission: Perm
         {data.missing.includes(lost) && !save.isPending && !leaving && <span className={`block ${warning}`}>{t(refused)}</span>}
       </output>
       {isPrivate && wentOff && data.can_connect && (
-        <p className="text-sm text-text-muted">
+        <div className="flex flex-wrap items-center gap-x-3 text-sm text-text-muted">
           <a href={CONNECT} className={link}>
             {t("strava.connectAgain")}
-          </a>{" "}
-          {t("strava.privateGo")}
-        </p>
+          </a>
+          <p>{t("strava.privateGo")}</p>
+        </div>
       )}
       {save.isError && !(save.error instanceof ApiError && save.error.status === 409) && (
         <p role="alert" className="pt-1 text-sm font-semibold text-danger-text">

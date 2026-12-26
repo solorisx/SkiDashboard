@@ -102,7 +102,7 @@ test("private activities off: at once, says what stays and leads to Strava", asy
   expect(sent).toEqual([{ may_read_private: false }]);
   expect(await checked()).toBe("true");
   expect(screen.getByRole("link", { name: t("strava.connectAgain") }).getAttribute("href")).toBe(CONNECT);
-  expect(screen.getByText(t("strava.privateGo"), { exact: false })).toBeDefined();
+  expect(screen.getByText(t("strava.privateGo"))).toBeDefined();
   expect(assign).not.toHaveBeenCalled();
 });
 
