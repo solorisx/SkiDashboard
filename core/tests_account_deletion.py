@@ -411,6 +411,19 @@ class DataDownloadTests(AccountTestMixin, TransactionTestCase):
         _, response = self.race(self.prepare, self.deletion, after('INSERT INTO "core_datadownloadpart"'))
         self.assert_gone(response)
 
+    def test_saving_holds_the_row_of_the_user(self):
+        """So a deletion waits there, for up to WAIT_SECONDS, and not in the middle of deleting."""
+        worker = Worker(self.prepare, after('INSERT INTO "core_datadownloadpart"'))
+        worker.thread.start()
+        try:
+            self.assertTrue(worker.paused.wait(WAIT), worker.error)
+            with self.assertRaises(OperationalError), transaction.atomic():
+                list(User.objects.select_for_update(no_key=True, nowait=True).filter(pk=self.user.pk))
+        finally:
+            worker.release.set()
+            worker.thread.join(WAIT)
+        self.assertEqual((worker.error, worker.result), (None, True))
+
     def test_saved_after_the_deletion_has_begun(self):
         response, _ = self.race(self.deletion, self.prepare, after('DELETE FROM "activities_liftride"'))
         self.assert_gone(response)
