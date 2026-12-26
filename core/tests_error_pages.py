@@ -87,7 +87,9 @@ class ErrorPageTests(TestCase):
         self.assertErrorPage(response, 500, "Something went wrong", "/")
         self.assertContains(response, "Back to Slopelog", status_code=500)
         self.assertContains(response, "css/design-tokens.css", status_code=500)
-        self.assertContains(response, "css/bootstrap-tokens.css", status_code=500)
+        self.assertPlainFrame(response)
+        for part in ('class="page"', 'class="brand"', 'class="card"', 'class="button"'):
+            self.assertContains(response, part, status_code=500)
 
     def test_500_renders_without_context(self):
         self.assertIn('href="/"', get_template("500.html").render())

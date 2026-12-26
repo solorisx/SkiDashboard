@@ -130,6 +130,11 @@ COUNTING = (
     "Ces données montrent vos journées de ski, aident à améliorer la détection des remontées et servent à compter "
     "combien de personnes utilisent Slopelog. Elles ne sont pas vendues.",
 )
+OLD_APP = (
+    "The old app loads files from Google Fonts, jsDelivr, cdnjs, unpkg, jQuery and Font Awesome.",
+    "Die alte App lädt Dateien von Google Fonts, jsDelivr, cdnjs, unpkg, jQuery und Font Awesome.",
+    "L’ancienne app charge des fichiers depuis Google Fonts, jsDelivr, cdnjs, unpkg, jQuery et Font Awesome.",
+)
 TILES_FROM = ("tiles from", "Kacheln von", "tuiles depuis")
 SIGN_UP = (
     "Sign-up uses Cloudflare Turnstile",
@@ -237,6 +242,9 @@ class PrivacyPageTests(TestCase):
             text = self.text()
         self.assertIn(f"{self.said(MAIL_SERVICE)} {sentence}", text)
         self.assertIn(self.said(DATE), text)
+
+    def test_only_the_old_app_loads_files_from_elsewhere(self):
+        self.assertIn(self.said(OLD_APP), self.text())
 
     def test_feedback_is_stated(self):
         text = self.text()

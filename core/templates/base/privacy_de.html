@@ -1,6 +1,6 @@
 {% extends "base/public.html" %}
 {# A translation of privacy.html. Who changes one changes all three: docs/dev-guide.md #}
-{# English text: b2eff9fb5c78891dd5b98d60565aa7bc482e5ce3b8ece10f3842f408c939c898 #}
+{# English text: 4d12e95c05bc8abf0dd00ebc9e11a441c14e20d34c3e6d76c828526ec3626e28 #}
 
 {% block title %}Slopelog — Datenschutz{% endblock %}
 
@@ -28,7 +28,7 @@
 
     <h2>Andere Dienste</h2>
     <p>Ein E-Mail-Dienst erhält deine Adresse, die Nachrichten an dich und das Feedback, das du sendest.{% if error_reports %} Er sendet dem Betreiber auch Fehlerberichte: Art, Stelle im Code, Seite oder Hintergrundaufgabe.{% endif %}</p>
-    <p>Seiten laden Dateien von Google Fonts, jsDelivr, cdnjs, unpkg, jQuery und Font Awesome. Karten laden Kacheln von {% if tiles_are_osm %}<a href="https://wiki.osmfoundation.org/wiki/Privacy_Policy">OpenStreetMap</a>{% else %}{{ tile_host }}{% endif %}. Diese Dienste erhalten deine IP-Adresse, die Browserkennung (User-Agent) und manchmal die Adresse dieser Website, aber keine Kontodaten. Die Anfragen nach Kacheln verraten, welches Gebiet du ansiehst. Für das Bild eines Skitags lädt Slopelog die Kacheln selbst: Der Kartendienst erfährt das Gebiet, aber nicht deine IP-Adresse.</p>
+    <p>Die alte App lädt Dateien von Google Fonts, jsDelivr, cdnjs, unpkg, jQuery und Font Awesome. Karten laden Kacheln von {% if tiles_are_osm %}<a href="https://wiki.osmfoundation.org/wiki/Privacy_Policy">OpenStreetMap</a>{% else %}{{ tile_host }}{% endif %}. Diese Dienste erhalten deine IP-Adresse, die Browserkennung (User-Agent) und manchmal die Adresse dieser Website, aber keine Kontodaten. Die Anfragen nach Kacheln verraten, welches Gebiet du ansiehst. Für das Bild eines Skitags lädt Slopelog die Kacheln selbst: Der Kartendienst erfährt das Gebiet, aber nicht deine IP-Adresse.</p>
     {% if turnstile_on %}
     <p>Die Registrierung verwendet Cloudflare Turnstile, das deine IP-Adresse und Angaben zu deinem Browser erhält.</p>
     {% endif %}
