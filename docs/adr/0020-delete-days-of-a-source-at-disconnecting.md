@@ -1,6 +1,6 @@
 # ADR-0020: Delete the days of a source at disconnecting
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-27
 - **Milestone:** 2.0 · P2
 - **Issues:** solorisx/slopelog-planning#39, solorisx/slopelog-planning#655, solorisx/slopelog-planning#449
@@ -53,10 +53,3 @@ One more choice in the question. The command for all users becomes a loop over t
 - The old Strava page gets the same box, without the rest.
 - Privacy page: two sentences change, in all three languages.
 - Follow-ups: the function, task, API and command; the question on Strava's page; the same on Polar's page.
-
-## Open questions
-
-None. Answered by the owner on 2026-12-27:
-
-1. Days that the user deleted one by one stay away after connecting again. *Yes.*
-2. One more line on the page, for days that were kept. *Yes; it also replaces any bookkeeping for a removal that was lost.*
