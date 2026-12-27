@@ -147,9 +147,10 @@ def _legs(session):
         sport = _sport(exercise, session)
         route = exercise.routes.route if exercise.routes else None
         if sport and route and route.way_points:
-            local = route.start_time or exercise.start_time or session.start_time
+            # Not the session's start: the exercise may be a later one of several
+            local = route.start_time or exercise.start_time
             # By any offset of the session, as ``listed``
-            if start := _utc(local, exercise, session, *session.exercises):
+            if local and (start := _utc(local, exercise, session, *session.exercises)):
                 yield start, route.way_points, sport
 
 

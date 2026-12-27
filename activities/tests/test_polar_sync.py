@@ -184,6 +184,15 @@ class ReadTests(SimpleTestCase):
         track = self.read(make_session(1, exercise, offset=60))
         self.assertEqual(track.start_time, self.start + HOUR / 2)
 
+    def test_an_exercise_without_a_start_is_not_guessed(self):
+        run = make_exercise(make_track(self.start), RUN)
+        ski = make_exercise(make_track(self.start + 3 * HOUR))
+        session = make_session(1, run, ski)
+        ski["routes"]["route"]["startTime"] = None
+        self.assertEqual(self.read(session).start_time, self.start + 3 * HOUR)
+        ski["startTime"] = None
+        self.refused(session, files.MSG_TOO_FEW_POINTS)
+
     def test_sports(self):
         for sport, expected in ((SKI, "AlpineSki"), (BOARD, "Snowboard")):
             session = make_session(1, make_exercise(make_track(self.start), sport))
