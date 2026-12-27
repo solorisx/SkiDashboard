@@ -909,11 +909,11 @@ A finding is an `ERROR`, so it is mailed with its class name, on the first day, 
 `remove` in `activities/source_removal.py` (ADR-0020) deletes one user's days of `strava` or `polar`, in one transaction: the days whose canonical source is of it, and its copies attached to other days. Days get no ignore row, so connecting again brings them back; days deleted one by one stay deleted. Badges, trips and totals are recalculated.
 
 - `DELETE /api/v1/strava?days=true` and `DELETE /api/v1/polar?days=true` disconnect and queue `remove_source_task`; without a connection only that, so kept days can be deleted later. 500 `not_removed` if it can't be queued: the connection is gone then, `days` says what is left
-- While the source is connected again, nothing is deleted. Disconnecting again without `days` ends a removal that still waits
+- While the source is connected again, nothing is deleted. Connecting, or disconnecting without `days`, ends a removal that still waits
 - While an import of the user runs, the task waits 2 s for it (it holds the user's row meanwhile), then tries again every minute, 30 times, then logs an ERROR. Repeat the request
 - A day with another copy comes back without names and corrections: an uploaded file is imported by the task itself; Strava days are queued (no mail, nothing written to Strava) and Polar's history starts again, if connected
-- A file waiting for its import is a pending bulk file: the bulk import may take it; cancelling the waiting imports leaves it. If the task is stopped before the import, the sync tick queues it again after an hour (`uploads.requeue_lost`), also with the bulk import off
-- A kept file that fails through our fault keeps its data: it shows as failed and is queued again a day later. Only a file that can't be read, or whose day was deleted, is emptied
+- A file waiting for its import is a pending bulk file: the bulk import may take it; cancelling the waiting imports leaves it. If the task is stopped before the import, the bulk import takes it; if that is off, the sync tick queues it again after an hour, twice (`uploads.requeue_lost`)
+- A kept file that fails through our fault keeps its data: it shows as failed, is in the data download, and is not tried again; sending it again replaces it. Only a file that can't be read, or whose day was deleted, is emptied
 - A Strava day whose import had begun may be written after the removal; the page then counts it
 
 #### If Polar's agreement ends

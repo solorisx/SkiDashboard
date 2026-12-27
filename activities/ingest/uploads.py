@@ -12,6 +12,7 @@ from datetime import timedelta
 from typing import Optional
 
 from celery.exceptions import SoftTimeLimitExceeded
+from django.conf import settings
 from django.contrib.auth.models import User
 from django.core.cache import cache
 from django.db import IntegrityError, OperationalError, transaction
@@ -42,9 +43,7 @@ REQUEUE_AFTER = timedelta(minutes=10)  # an import ends within 4, so none still 
 REQUEUE_GAP = timedelta(minutes=30)
 REQUEUE_TRIES = 2
 REQUEUE_BATCH = 5
-# Before a kept file is queued again: one that still waits, and one that could not be read through our fault
-KEPT_WAITING_AGAIN = timedelta(hours=1)
-KEPT_FAILED_AGAIN = timedelta(hours=24)
+KEPT_AGAIN_AFTER = timedelta(hours=1)  # before a kept file that still waits counts as lost
 # The database cache culls the keys that sort first: these names sort last
 REQUEUE_KEY = "zz-uploads:again"  # {upload id: (times queued again, when last)}
 REQUEUE_LOCK_KEY = "zz-uploads:again-lock"
@@ -164,6 +163,11 @@ def _store_new(
     details = {}
     if bulk is not None:
         details = _detail_fields(bulk)
+    # A kept file that failed and is sent again: the new row takes its place, and the Strava id it was kept with
+    kept = kept_files(UploadedFile.Status.FAILED).filter(user=user, sha256=sha256)
+    strava_id = kept.exclude(strava_id=None).values_list("strava_id", flat=True).first()
+    if strava_id and details.get("strava_id") is None and not is_ignored(user, STRAVA, strava_id):
+        details["strava_id"] = strava_id
     try:
         with transaction.atomic():
             upload = UploadedFile.objects.create(
@@ -183,6 +187,7 @@ def _store_new(
 
     # Earlier failures of the same file and Strava id are obsolete: a file that fails again is listed once
     delete_failed_uploads(user=user, sha256=sha256, strava_id=upload.strava_id)
+    delete_failed_uploads(pk__in=list(kept.values_list("pk", flat=True)))
     if bulk is None:
         upload_id = upload.pk
         transaction.on_commit(lambda: _queue_import(upload_id), robust=True)
@@ -337,57 +342,37 @@ def waiting_ids(upload_ids) -> set[int]:
 
 
 def _give_up(rows) -> None:
-    """Fail the pending ones of ``rows`` and empty them. Call in a transaction.
+    """Fail the pending ones of ``rows`` and empty them, except kept files (``processed_on`` set). In a transaction.
 
     Rows an import is working on are locked and skipped.
     """
     pending = rows.filter(status=UploadedFile.Status.PENDING).select_for_update(skip_locked=True)
-    UploadedFile.objects.filter(pk__in=list(pending.values_list("pk", flat=True))).update(
-        status=UploadedFile.Status.FAILED, error=MSG_STALE, data=b"", processed_on=timezone.now()
-    )
+    found = UploadedFile.objects.filter(pk__in=list(pending.values_list("pk", flat=True)))
+    failed = {"status": UploadedFile.Status.FAILED, "error": MSG_STALE}
+    found.filter(processed_on=None).update(data=b"", processed_on=timezone.now(), **failed)
+    found.filter(status=UploadedFile.Status.PENDING).update(processed_on=timezone.now(), **failed)
 
 
 def requeue_lost() -> None:
     """Queue single files again whose import task got lost, and give up on those for which that didn't help.
 
-    Bulk files need nothing: their chain is restarted by ``bulk.kick``. Kept files are bulk files, but also queued
-    here: they are imported while the bulk import is off.
+    Bulk files need nothing: their chain is restarted by ``bulk.kick``. That includes kept files, which are looked
+    after here while the bulk import is off.
     """
     if not add_if_free(REQUEUE_LOCK_KEY, True, REQUEUE_LOCK_SECONDS):
         return
     try:
         _requeue_lost()
-        _requeue_kept()
     finally:
         cache.delete(REQUEUE_LOCK_KEY)
 
 
 def kept_files(*statuses) -> QuerySet:
     """The files of removed days (``activities.source_removal``) that are not a day again: the only rows with
-    ``processed_on`` that are pending, and the only failed ones that hold data.
+    ``processed_on`` that are pending, and the only failed ones that hold data. A failed one is not tried again.
     """
     rows = UploadedFile.objects.filter(bulk=True, source=None, processed_on__isnull=False, status__in=statuses)
     return rows.exclude(data=b"")
-
-
-def _requeue_kept() -> None:
-    """Queue kept files that wait too long, and set those that failed waiting again. Never gives one up."""
-    now = timezone.now()
-    Status = UploadedFile.Status
-    due = Q(status=Status.PENDING, processed_on__lt=now - KEPT_WAITING_AGAIN) | Q(
-        status=Status.FAILED, processed_on__lt=now - KEPT_FAILED_AGAIN
-    )
-    rows = kept_files(Status.PENDING, Status.FAILED).filter(due)
-    pks = list(rows.order_by("processed_on", "pk").values_list("pk", flat=True))
-    waiting = waiting_ids(pks)
-    for pk in [pk for pk in pks if pk not in waiting][:REQUEUE_BATCH]:
-        if not rows.filter(pk=pk).update(status=Status.PENDING, error="", processed_on=now):
-            continue
-        try:
-            _queue_import(pk)
-        except Exception as exc:  # it waits: the next hour tries again
-            logger.warning("Upload %s could not be queued again: %s", pk, type(exc).__name__)
-            break
 
 
 def _requeue_lost() -> None:
@@ -397,6 +382,10 @@ def _requeue_lost() -> None:
         .order_by("created_on", "pk")
         .values_list("pk", "user_id", "created_on")
     )
+    if not settings.BULK_IMPORT_ENABLED:
+        # No ``created_on``: what was deleted since is told apart by the import (``_deleted_since``)
+        kept = kept_files(UploadedFile.Status.PENDING).filter(processed_on__lt=now - KEPT_AGAIN_AFTER)
+        lost += [(pk, user_id, None) for pk, user_id in kept.order_by("pk").values_list("pk", "user_id")]
     stored = cache.get(REQUEUE_KEY) or {}
     again = {pk: stored[pk] for pk, _, _ in lost if pk in stored}
     if len(again) != len(stored):
@@ -420,26 +409,30 @@ def _requeue_lost() -> None:
     for pk, user_id, created_on in lost:
         if pk in waiting:
             continue
-        tries, last = again.get(pk, (0, None))
-        forbidden = user_id in deleted and deleted[user_id] > created_on
-        if not forbidden and last is not None and now - last < REQUEUE_GAP:
-            continue
-        if forbidden or tries >= REQUEUE_TRIES:
-            with transaction.atomic():
-                _give_up(UploadedFile.objects.filter(pk=pk))
-            logger.warning("Upload %s given up after being queued again %s times", pk, tries)
-            continue
-        if queued == REQUEUE_BATCH:
-            continue
+        # Each row by itself: one that fails here must not stop the others
         try:
-            _queue_import(pk)
+            tries, last = again.get(pk, (0, None))
+            forbidden = created_on is not None and user_id in deleted and deleted[user_id] > created_on
+            if not forbidden and last is not None and now - last < REQUEUE_GAP:
+                continue
+            if forbidden or tries >= REQUEUE_TRIES:
+                with transaction.atomic():
+                    _give_up(UploadedFile.objects.filter(pk=pk))
+                logger.warning("Upload %s given up after being queued again %s times", pk, tries)
+                continue
+            if queued == REQUEUE_BATCH:
+                continue
+            try:
+                _queue_import(pk)
+            except Exception as exc:
+                # The broker is away: nothing is counted, the next tick tries again
+                logger.warning("Upload %s could not be queued again: %s", pk, type(exc).__name__)
+                break
+            again[pk] = (tries + 1, now)
+            cache.set(REQUEUE_KEY, again, None)
+            queued += 1
         except Exception as exc:
-            # The broker is away: nothing is counted, the next tick tries again
-            logger.warning("Upload %s could not be queued again: %s", pk, type(exc).__name__)
-            break
-        again[pk] = (tries + 1, now)
-        cache.set(REQUEUE_KEY, again, None)
-        queued += 1
+            logger.error("Upload %s could not be looked after: %s", pk, type(exc).__name__)
     if queued:
         logger.info("Uploads queued again: %s", queued)
 
@@ -545,6 +538,11 @@ def _import(upload: UploadedFile, track: Track) -> None:
     if not try_lock_user_imports(upload.user_id):
         raise ImportsRunning
 
+    # A kept file waits without its day. One that the user deleted meanwhile stays deleted
+    if upload.processed_on is not None and _deleted_since(upload, track):
+        _mark_failed(upload, MSG_DELETED, drop=True)
+        return
+
     # Checked again: the id may have been imported or deleted since the file was stored
     activity = None
     if upload.strava_id is not None:
@@ -585,6 +583,15 @@ def _import(upload: UploadedFile, track: Track) -> None:
     upload.source = source
     upload.processed_on = timezone.now()
     upload.save(update_fields=["status", "source", "processed_on"])
+
+
+def _deleted_since(upload: UploadedFile, track: Track) -> bool:
+    """Whether the user deleted this day after ``processed_on``, which for a waiting kept file is when it was kept."""
+    same_day = Q(pk__in=overlapping_ignored(upload.user, track.start_time, track.end_time))
+    same_file = Q(provider=ActivitySource.Provider.FILE, external_id=upload.sha256)
+    return IgnoredSource.objects.filter(
+        same_day | same_file, user=upload.user, ignored_on__gt=upload.processed_on
+    ).exists()
 
 
 def _mark_failed(upload: UploadedFile, message: str, drop: bool = False) -> None:

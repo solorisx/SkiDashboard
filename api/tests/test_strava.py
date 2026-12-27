@@ -2,18 +2,18 @@
 
 import json
 from datetime import datetime, timezone
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 from urllib.parse import parse_qs, urlsplit
 
 import requests
 
 from allauth.account.models import EmailAddress
 from allauth.socialaccount.models import SocialAccount, SocialApp, SocialToken
-from allauth.socialaccount.signals import social_account_removed
 from django.contrib.auth.models import User
 from django.core.cache import cache
 from django.test import Client, TestCase, override_settings
 from django.urls import reverse
+from stravalib.exc import AccessUnauthorized
 
 from activities import strava_link, sync_status, tasks, write_access
 from activities.models import Activity
@@ -402,22 +402,32 @@ class StravaApiTests(TestCase):
         busy.assert_not_called()
         self.assertEqual(SocialAccount.objects.count(), 1)
 
-    def test_disconnecting_again_and_keeping_the_days_ends_a_removal_that_waits(self):
+    def test_connecting_again_ends_a_removal_that_waits(self):
         self.confirm()
         make_activity(self.user, strava_id=1)
 
-        def on_allauths_page():
-            account = self.user.socialaccount_set.get(provider="strava")
-            account.delete()
-            social_account_removed.send(sender=SocialAccount, request=None, socialaccount=account)
+        def on_the_old_page():
+            with patch("activities.strava_link.disconnect_strava", return_value=True):
+                self.client.post(reverse("strava-unlink"))
 
-        for how in (self.disconnect, on_allauths_page):
+        def at_strava():
+            account = self.user.socialaccount_set.get(provider="strava")
+            client = MagicMock()
+            client.get_athlete.side_effect = AccessUnauthorized()
+            with (
+                patch("activities.strava_interface.get_access_token", return_value=SECRETS[1]),
+                patch("activities.strava_interface._client", return_value=client),
+            ):
+                tasks.handle_strava_deauthorization_task.run(self.user.id, int(account.uid))
+
+        for how in (self.disconnect, on_the_old_page, at_strava):
             with self.subTest(how=how.__name__):
                 self.link()
                 self.disconnect_with_days()
+                self.assertEqual(self.state(), (1, True))
                 self.link()
                 how()
-                self.assertEqual(self.state(), (1, False))
+                self.assertFalse(SocialAccount.objects.filter(user=self.user).exists())
 
                 tasks.remove_source_task(self.user.pk, "strava")
 

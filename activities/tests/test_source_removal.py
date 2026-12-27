@@ -645,44 +645,125 @@ class KeptFileTests(RemovalMixin, TestCase):
         self.file.refresh_from_db()
         return self.file.status, bytes(self.file.data)
 
-    def later(self, hours):
-        UploadedFile.objects.update(processed_on=timezone.now() - timedelta(hours=hours))
+    def tick(self, hours=2):
+        """A sync tick, ``hours`` after the file was kept and past the gap of the last queuing."""
+        UploadedFile.objects.filter(status="pending").update(processed_on=timezone.now() - timedelta(hours=hours))
+        again = cache.get(uploads.REQUEUE_KEY) or {}
+        old = timezone.now() - timedelta(days=1)
+        cache.set(uploads.REQUEUE_KEY, {pk: (tries, old) for pk, (tries, _) in again.items()}, None)
         uploads.requeue_lost()
 
-    def test_a_failure_of_ours_keeps_the_file_and_it_is_tried_again_a_day_later(self):
+    def fail(self):
+        with mock.patch.object(uploads, "parse_activity_file", side_effect=MemoryError):
+            self.remove()
+
+    def send_again(self, **kwargs):
+        content = gzip.decompress(self.data)
+        with self.captureOnCommitCallbacks(execute=True):
+            result = uploads.store_upload(self.user, "again.gpx", content, **kwargs)
+        self.assertEqual(result.status, uploads.QUEUED)
+        uploads.import_upload(result.upload.pk)
+        return UploadedFile.objects.get()
+
+    def test_a_failure_of_ours_keeps_the_file_and_does_not_try_it_again(self):
         failures = (
             ("parse_activity_file", MemoryError),
             ("parse_activity_file", uploads.SoftTimeLimitExceeded),
             ("process_track", OSError),
         )
+        with mock.patch.object(source_removal, "bring_back"):
+            self.remove()
         for name, error in failures:
             with self.subTest(name=name, error=error.__name__):
+                UploadedFile.objects.update(status="pending")
                 with mock.patch.object(uploads, name, side_effect=error):
-                    if not Activity.objects.exists():
-                        uploads.import_upload(self.file.pk)
-                    else:
-                        self.remove()
+                    uploads.import_upload(self.file.pk)
                 self.assertEqual(self.row(), ("failed", self.data))
                 self.assertFalse(Activity.objects.exists())
                 self.assertEqual(bulk.progress(self.user)["failed"], 1)
-
-                self.again.reset_mock()
-                self.later(23)
+                self.tick(hours=25)
                 self.again.assert_not_called()
-                self.later(25)
-                self.again.assert_called_once_with(self.file.pk)
-                self.assertEqual(self.row(), ("pending", self.data))
+
+    def test_the_same_file_sent_again_takes_the_place_of_the_failed_one(self):
+        self.fail()
+        UploadedFile.objects.update(strava_id=77)
+
+        row = self.send_again()
+
+        self.assertEqual((row.status, row.strava_id), ("done", 77))
+        self.assertEqual(Activity.objects.count(), 1)
+
+    @override_settings(BULK_IMPORT_ENABLED=True)
+    def test_sent_again_in_bulk_it_takes_the_place_too(self):
+        self.fail()
+
+        row = self.send_again(bulk=uploads.BulkDetails(strava_id=78))
+
+        self.assertEqual((row.status, row.strava_id), ("done", 78))
+
+    def test_a_day_deleted_while_its_file_waits_stays_deleted(self):
+        with mock.patch.object(source_removal, "bring_back"):
+            self.remove()
+        start = START + timedelta(days=5)
+        back = make_activity(self.user, start=start)  # the day came from elsewhere, and the user deleted it
+        ensure_source(back, "strava", "5", canonical=True)
+        self.assertTrue(delete_day(self.user, back.pk))
 
         uploads.import_upload(self.file.pk)
+
+        self.assertEqual(self.row(), ("failed", b""))
+        self.assertFalse(Activity.objects.exists())
+
+    def test_a_day_deleted_before_its_file_was_kept_does_not_hold_it_back(self):
+        start = START + timedelta(days=5)
+        IgnoredSource.objects.create(
+            user=self.user, provider="strava", external_id="5", start=start, end=start + timedelta(hours=1)
+        )
+
+        self.remove()
+
         self.assertEqual(self.row()[0], "done")
-        self.assertEqual(Activity.objects.get().sources.get().provider, "file")
+
+    def test_a_file_that_kills_the_worker_is_tried_three_times_and_kept(self):
+        with mock.patch.object(source_removal, "bring_back"):  # the first try, lost with its worker
+            self.remove()
+        uploads.requeue_lost()
+        self.again.assert_not_called()
+
+        for _ in range(2):
+            self.tick()
+        self.assertEqual(self.again.call_args_list, [mock.call(self.file.pk)] * 2)
+        self.assertEqual(self.row(), ("pending", self.data))
+        self.tick()
+
+        self.assertEqual(self.row(), ("failed", self.data))
+        self.tick(hours=25)
+        self.assertEqual(self.again.call_count, 2)
+
+    @override_settings(BULK_IMPORT_ENABLED=True)
+    def test_with_the_bulk_import_on_its_chain_looks_after_it(self):
+        with mock.patch.object(source_removal, "bring_back"):
+            self.remove()
+
+        self.tick()
+
+        self.again.assert_not_called()
+
+    def test_one_row_that_fails_does_not_stop_the_others(self):
+        add_file(make_day(self.user, 2, "polar"))
+        with mock.patch.object(source_removal, "bring_back"):
+            self.remove()
+        with mock.patch.object(uploads, "_give_up", side_effect=[ValueError("Private name"), None]) as give_up:
+            cache.set(uploads.REQUEUE_KEY, {row.pk: (2, None) for row in UploadedFile.objects.all()}, None)
+            with self.assertLogs("activities.ingest.uploads", "ERROR") as logs:
+                self.tick()
+        self.assertEqual(give_up.call_count, 2)
+        self.assertNotIn("Private name", "".join(logs.output))
 
     def test_a_file_that_cannot_be_read_is_emptied(self):
         with mock.patch.object(uploads, "parse_activity_file", side_effect=uploads.FileParseError("made up")):
             self.remove()
         self.assertEqual(self.row(), ("failed", b""))
-        self.later(25)
-        self.again.assert_not_called()
 
     def test_a_new_upload_that_fails_is_emptied_as_before(self):
         self.remove()
@@ -690,17 +771,6 @@ class KeptFileTests(RemovalMixin, TestCase):
         with mock.patch.object(uploads, "parse_activity_file", side_effect=MemoryError):
             uploads.import_upload(self.file.pk)
         self.assertEqual(self.row(), ("failed", b""))
-
-    def test_a_lost_import_is_queued_again_after_an_hour(self):
-        with mock.patch.object(source_removal, "bring_back"):
-            self.remove()
-        uploads.requeue_lost()
-        self.again.assert_not_called()
-
-        self.later(2)
-
-        self.again.assert_called_once_with(self.file.pk)
-        self.assertEqual(self.row(), ("pending", self.data))
 
     def test_cancelling_waiting_imports_leaves_it_waiting_and_it_is_read_later(self):
         with mock.patch.object(source_removal, "bring_back"):
