@@ -496,6 +496,14 @@ def no_polar():
     return {}
 
 
+def all_on_polar():
+    """As ``all_linked``: without a connection a look is refused."""
+    no_polar()
+    for user in User.objects.all():
+        connect_polar(user, None)
+    return {}
+
+
 ASSET = "walk.js"
 
 
@@ -643,6 +651,7 @@ CASES = {
     ("GET", "/api/v1/polar"): Case(make=connect_polar, shared_setup=no_polar),
     ("DELETE", "/api/v1/polar"): Case(make=connect_polar, shared_setup=no_polar),
     ("POST", "/api/v1/polar/connect"): Case(make=plain_make),
+    ("POST", "/api/v1/polar/look"): Case(make=plain_make, shared_setup=all_on_polar, plain={"body.reason": "opened"}),
     ("POST", "/api/v1/feedback"): Case(make=plain_make, plain={"body.text": "Walk", "body.page": "/"}),
     ("POST", "/api/v1/client-errors"): Case(
         make=plain_make,
@@ -667,6 +676,10 @@ class RealApiWalk(TestCase):
         queue = patch("activities.strava_link.sync_user_activities_task.delay")
         queue.start()
         self.addCleanup(queue.stop)
+        # Nor Polar
+        look = patch("activities.tasks.look_at_polar_task.apply_async")
+        look.start()
+        self.addCleanup(look.stop)
         # A disconnect revokes nothing: there is no token, and no way out
         revoke = patch("activities.strava_link.disconnect_strava", return_value=True)
         revoke.start()

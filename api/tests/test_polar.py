@@ -5,15 +5,18 @@ from unittest import mock
 
 import httpx
 from django.contrib.auth.models import User
+from django.core.cache import cache
 from django.test import Client, TestCase, override_settings
 from django.utils import timezone
 
+from activities import polar_sync
 from activities.models import Activity, PolarConnection
 
 from .support import make_activity
 
 URL = "/api/v1/polar"
 CONNECT = f"{URL}/connect"
+LOOK = f"{URL}/look"
 
 
 @override_settings(NEW_CLIENT_ENABLED=True, POLAR_CLIENT_ID="invented", POLAR_CLIENT_SECRET="invented-secret")
@@ -52,6 +55,52 @@ class PolarTests(TestCase):
         self.assertEqual(PolarConnection.objects.get().user, self.other)
         self.assertTrue(Activity.objects.filter(pk=day.pk).exists())
 
+    def look(self, reason):
+        """The status of the answer, and the ``minutes`` of the look it queued, if any."""
+        with mock.patch("activities.tasks.look_at_polar_task.apply_async", side_effect=self.queue_error) as queued:
+            self.answer = self.client.post(LOOK, {"reason": reason}, content_type="application/json")
+        for call in queued.call_args_list:
+            self.assertEqual(call.args[0], (self.user.pk,))
+        return self.answer.status_code, [call.args[1]["minutes"] for call in queued.call_args_list]
+
+    queue_error = None
+
+    def test_look(self):
+        cache.clear()
+        self.make_connection(self.other)
+        for reason in ("opened", "button"):
+            self.assertEqual(self.look(reason), (409, []))
+        self.make_connection(self.user, last_looked_on=timezone.now() - timedelta(minutes=29))
+        rows = PolarConnection.objects.filter(user=self.user)
+
+        self.assertEqual(self.look("opened"), (204, []))
+        rows.update(last_looked_on=timezone.now() - timedelta(minutes=31))
+        self.assertEqual(self.look("opened"), (204, [30]))
+        rows.update(last_looked_on=None)
+        self.assertEqual(self.look("opened"), (204, [30]))
+        self.assertEqual(self.look("other"), (422, []))
+
+        self.queue_error = OSError("broker")
+        self.assertEqual(self.look("button")[0], 500)
+        self.queue_error = None
+        self.assertEqual(self.look("button"), (204, [0]), "the allowance was not given back")
+        self.assertEqual(self.look("button"), (429, []))
+        self.assertGreater(int(self.answer["Retry-After"]), 0)
+
+        rows.update(reconnect=True)
+        for reason in ("opened", "button"):
+            self.assertEqual(self.look(reason), (409, []))
+
+    def test_look_while_polar_takes_no_requests(self):
+        cache.clear()
+        self.make_connection(self.user)
+        cache.set(polar_sync.PAUSE_KEY, True, 900)
+        self.assertEqual(self.look("opened"), (204, []))
+        self.assertEqual(self.look("button"), (429, []))
+        self.assertEqual(self.answer["Retry-After"], "900")
+        cache.clear()
+        self.assertEqual(self.look("button"), (204, [0]))
+
     def test_connect_names_no_secret(self):
         self.assertNotIn(b"invented-secret", self.client.post(CONNECT).content)
 
@@ -60,6 +109,7 @@ class PolarTests(TestCase):
         client.force_login(self.user)
         self.make_connection(self.user)
         self.assertEqual(client.post(CONNECT).status_code, 403)
+        self.assertEqual(client.post(LOOK).status_code, 403)
         self.assertEqual(client.delete(URL).status_code, 403)
         self.assertTrue(PolarConnection.objects.exists())
 
@@ -67,8 +117,9 @@ class PolarTests(TestCase):
         self.make_connection(self.user)
         for setting in ("POLAR_CLIENT_ID", "POLAR_CLIENT_SECRET"):
             with override_settings(**{setting: ""}):
-                for method, url in (("get", URL), ("delete", URL), ("post", CONNECT)):
-                    with self.subTest(setting=setting, method=method):
-                        self.assertEqual(getattr(self.client, method)(url).status_code, 404)
+                for method, url in (("get", URL), ("delete", URL), ("post", CONNECT), ("post", LOOK)):
+                    body = [{"reason": "button"}, "application/json"] if url == LOOK else []
+                    with self.subTest(setting=setting, url=url, method=method):
+                        self.assertEqual(getattr(self.client, method)(url, *body).status_code, 404)
                         self.assertEqual(getattr(Client(), method)(url).status_code, 401)
         self.assertTrue(PolarConnection.objects.exists())

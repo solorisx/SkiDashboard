@@ -50,6 +50,9 @@ class Track:
     sport_type: Optional[str] = None
     timezone: Optional[str] = None  # IANA name
     device: Dict[str, Any] = field(default_factory=dict)
+    # Of the whole recording, from a source that has none per point. They win over those of the points
+    avg_heart_rate: Optional[int] = None
+    max_heart_rate: Optional[int] = None
 
     def __post_init__(self) -> None:
         self.points = list(self.points)

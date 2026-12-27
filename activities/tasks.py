@@ -37,6 +37,7 @@ from core.models import UserProfile
 from . import (
     corrected_days,
     history_import,
+    polar_sync,
     private_days,
     reprocess_campaign,
     ride_edits,
@@ -745,6 +746,10 @@ def scheduled_strava_sync(manual=False):
         requeue_lost()
     except Exception as exc:
         logger.error(f"Uploads: could not be queued again: {type(exc).__name__}")
+    try:
+        polar_sync.queue_due()
+    except Exception as exc:
+        logger.error(f"Polar: looks could not be queued: {type(exc).__name__}")
     return run_scheduled_strava_sync(manual)
 
 
@@ -961,6 +966,12 @@ def import_uploaded_file_task(self, upload_id):
 def import_bulk_file_task(token, after_user=0):
     load_analysis_libraries()
     bulk.step(token, after_user)
+
+
+@shared_task(ignore_result=True, soft_time_limit=UPLOAD_SOFT_TIME_LIMIT, time_limit=UPLOAD_TIME_LIMIT)
+def look_at_polar_task(user_id, minutes=0, tried=()):
+    load_analysis_libraries()
+    polar_sync.look(user_id, minutes, tried)
 
 
 @shared_task(

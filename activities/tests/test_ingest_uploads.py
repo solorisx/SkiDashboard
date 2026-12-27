@@ -842,11 +842,11 @@ class FindOverlappingActivityTests(TestCase):
         self.assertEqual(self.find(), activity)
         self.assertEqual(self.find(provider="strava"), activity)
 
-    def test_other_providers_skip_activities_with_their_source(self):
+    def test_polar_matches_an_activity_with_a_polar_source(self):
         activity = make_activity(self.user)
         ensure_source(activity, "polar", "1", canonical=True)
 
-        self.assertIsNone(self.find(provider="polar"))
+        self.assertEqual(self.find(provider="polar"), activity)
         self.assertEqual(self.find(), activity)
 
     def test_strava_skips_activities_with_a_strava_id_only(self):

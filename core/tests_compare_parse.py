@@ -8,6 +8,7 @@ import re
 import socket
 import stat
 import tempfile
+from dataclasses import replace
 from datetime import timedelta
 from pathlib import Path
 from unittest.mock import patch
@@ -21,10 +22,11 @@ from django.core.management import CommandError, call_command
 from django.db import DatabaseError, connection, transaction
 
 from activities import strava_cache, strava_interface
-from activities.activity_parser import ActivityParser, ProfileManager
+from activities.activity_parser import ActivityParser, ProfileManager, process_track
+from activities.ingest import polar
 from activities.ingest.track import track_to_streams
 from activities.ingest.uploads import import_upload
-from activities.models import Activity, ActivitySource, LiftRide, UploadedFile
+from activities.models import Activity, ActivitySource, LiftRide, StoredTrack, UploadedFile
 from activities.sources import ensure_source
 from activities.tasks import reprocess_uploaded_activity_task
 from activities.tests.regression.resort import build_resort
@@ -204,6 +206,17 @@ class StatusTests(CompareParseTestCase):
 
         self.assertEqual((rows[activity.pk]["status"], rows[activity.pk]["track"]), ("ok", "attached_file"))
         self.assertEqual(summary["track"], {"attached_file": 1})
+
+    def test_a_day_from_polar(self):
+        track = replace(day("tbar_laps"), provider="polar", external_id="invented", device={"creator": "Polar"})
+        with self.captureOnCommitCallbacks(execute=False):
+            activity = process_track(self.user, track)
+        StoredTrack.objects.create(source=activity.sources.get(), data=polar.pack(track), device_name="Polar")
+
+        rows, _ = self.run_compare()
+
+        self.assertEqual((rows[activity.pk]["status"], rows[activity.pk]["track"]), ("ok", "polar"))
+        self.assert_zero_deltas(rows[activity.pk])
 
     def test_manually_modified_and_sourceless_days_are_skipped(self):
         modified = self.import_day()

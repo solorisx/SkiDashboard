@@ -32,7 +32,7 @@ from core.cache_lock import add_if_free
 
 from . import strava_quota
 from .models import Activity, ActivitySource, Lap, StravaSyncSettings
-from .reprocess import reprocess_provider
+from .reprocess import STORED_PROVIDERS, reprocess_provider
 
 logger = logging.getLogger(__name__)
 
@@ -172,7 +172,7 @@ def _dispatch(batch) -> int:
                 args=(activity.pk,), countdown=strava * settings.STRAVA_FANOUT_STAGGER_SECONDS
             )
             strava += 1
-        elif provider == ActivitySource.Provider.FILE:
+        elif provider in STORED_PROVIDERS:
             reprocess_uploaded_activity_task.delay(activity.pk, notify_admin=False)
             files += 1
     logger.info(
