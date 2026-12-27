@@ -6,13 +6,16 @@ import { Link } from "react-router";
 import { ApiError } from "../api/client";
 import { isOff, lookAtPolar, type Polar, polarQuery, useConnectPolar } from "../api/polar";
 import { action, link, secondary } from "../app/ui";
-import { deviceZone, formatDate, formatTime } from "../format";
+import { deviceZone, formatDate, formatNumber, formatTime } from "../format";
+import { t as importText } from "../messages/import";
 import { t } from "../messages/polar";
 import { t as settingsText } from "../messages/settings";
 import { removalInterval } from "../settings/Disconnect";
 
 /** How often the card asks while older days come in. Not while the page is hidden. */
 export const HISTORY_POLL_MS = 15_000;
+/** How long a look that was asked for is waited for: then the button is free again. */
+export const LOOK_WAIT_MS = 3 * 60_000;
 
 const note = "pt-1 text-sm text-text-muted";
 const warning = "pt-1 text-sm font-semibold text-warning-text";
@@ -24,6 +27,13 @@ function when(at: string | number) {
   const day = formatDate(new Date(at), timeZone);
   const time = formatTime(new Date(at), timeZone);
   return day === formatDate(new Date(), timeZone) ? time : `${day}, ${time}`;
+}
+
+/** How far back connecting imports, in the words of Strava's card. */
+function beforeConnecting(days: number | null) {
+  if (days === null) return importText("strava.connectAll");
+  const period = days === 365 ? importText("strava.year") : importText("strava.days", { count: formatNumber(days) });
+  return importText("strava.connectLimit", { period });
 }
 
 /** The button to Polar, also after it has ended the access. */
@@ -43,12 +53,10 @@ export function ConnectPolar({ again = false }: { again?: boolean }) {
   );
 }
 
-/** `looked`: the last look. Once an answer has another, the button is free again. */
-function Look({ looked }: { looked: string }) {
+/** `asked`: a look is waited for. `onAsked`: one has been queued. */
+function Look({ asked, onAsked }: { asked: boolean; onAsked: () => void }) {
   const client = useQueryClient();
   const [again, setAgain] = useState<number>();
-  const [askedAt, setAskedAt] = useState<string>();
-  const asked = askedAt === looked;
   const [failed, setFailed] = useState<"polar.offline" | "polar.notLooked">();
   // Set at once, so that a second tap doesn't send again before the page has shown the first
   const sending = useRef(false);
@@ -70,7 +78,7 @@ function Look({ looked }: { looked: string }) {
     try {
       const next = await lookAtPolar("button");
       setAgain(next);
-      setAskedAt(next === undefined ? looked : undefined);
+      if (next === undefined) onAsked();
     } catch (error) {
       if (!(error instanceof ApiError)) setFailed("polar.offline");
       // 409: the connection is another than shown, which the next answer says
@@ -119,7 +127,7 @@ function useNewDays(data: Polar | undefined) {
   }, [mark, client]);
 }
 
-function Connected({ data }: { data: Polar }) {
+function Connected({ data, asked, onAsked }: { data: Polar; asked: boolean; onAsked: () => void }) {
   return (
     <>
       {data.reconnect ? (
@@ -135,7 +143,7 @@ function Connected({ data }: { data: Polar }) {
               {data.history_from ? t("polar.historyTo", { date: formatDate(data.history_from, "UTC") }) : t("polar.history")}
             </p>
           )}
-          <Look looked={data.last_looked_on ?? ""} />
+          <Look asked={asked} onAsked={onAsked} />
         </>
       )}
       <Link to="/settings/polar" className={`${link} mt-1 text-sm`}>
@@ -145,14 +153,25 @@ function Connected({ data }: { data: Polar }) {
   );
 }
 
+/** Whether no look has come since the one that was the last when another was asked for. */
+const waits = (data: Polar | undefined, since: string | undefined) =>
+  !!data?.connected && !data.reconnect && since === (data.last_looked_on ?? "");
+
 export function PolarCard() {
+  // The last look when one was asked for
+  const [since, setSince] = useState<string>();
+  useEffect(() => {
+    if (since === undefined) return;
+    const timer = window.setTimeout(() => setSince(undefined), LOOK_WAIT_MS);
+    return () => window.clearTimeout(timer);
+  }, [since]);
   const { data, error, isError, refetch } = useQuery({
     ...polarQuery,
     // Not while the page is hidden, and the observer is gone with the screen
     refetchInterval: ({ state }) => {
       const status = state.error instanceof ApiError ? state.error.status : 0;
       if (status === 401 || status === 404) return false;
-      return state.data?.history_running ? HISTORY_POLL_MS : removalInterval(state.data);
+      return state.data?.history_running || waits(state.data, since) ? HISTORY_POLL_MS : removalInterval(state.data);
     },
   });
   useNewDays(data);
@@ -168,7 +187,7 @@ export function PolarCard() {
           </button>
         </>
       ) : data.connected ? (
-        <Connected data={data} />
+        <Connected data={data} asked={waits(data, since)} onAsked={() => setSince(data.last_looked_on ?? "")} />
       ) : data.removing ? (
         // No new connection is offered until the days are gone
         <>
@@ -180,6 +199,7 @@ export function PolarCard() {
       ) : (
         <>
           <p className={note}>{t("polar.reads")}</p>
+          <p className={note}>{beforeConnecting(data.first_import_days)}</p>
           <ConnectPolar />
         </>
       )}

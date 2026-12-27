@@ -6,9 +6,10 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { navigation } from "../api/client";
 import type { Polar } from "../api/polar";
 import { createQueryClient } from "../app/queryClient";
+import { t as importText } from "../messages/import";
 import { t } from "../messages/polar";
 import { t as settingsText } from "../messages/settings";
-import { HISTORY_POLL_MS, PolarCard } from "./PolarCard";
+import { HISTORY_POLL_MS, LOOK_WAIT_MS, PolarCard } from "./PolarCard";
 
 const NOW = new Date("2026-03-20T12:00:00Z");
 
@@ -183,11 +184,34 @@ test("Look: one request for a double tap, and none more until there is a newer l
   expect(posts).toEqual(['/api/v1/polar/look {"reason":"button"}']);
   expect(text()).toContain(t("polar.looking"));
   answer = polar({ last_looked_on: "2026-03-20T12:00:10Z" });
-  await act(() => client.invalidateQueries({ queryKey: ["polar"] }));
-  await pass();
+  // Asked for while the look is waited for
+  await pass(HISTORY_POLL_MS);
   expect(text()).not.toContain(t("polar.looking"));
   await press(t("polar.look"));
   expect(posts).toHaveLength(2);
+});
+
+test("Look: without a newer look it is given up after 3 minutes, and the asking ends", async () => {
+  await show();
+  await press(t("polar.look"));
+  await pass(LOOK_WAIT_MS - HISTORY_POLL_MS);
+  expect(text()).toContain(t("polar.looking"));
+  await pass(HISTORY_POLL_MS);
+  expect(text()).not.toContain(t("polar.looking"));
+  const done = asked;
+  await pass(4 * HISTORY_POLL_MS);
+  expect(asked).toBe(done);
+  await press(t("polar.look"));
+  expect(posts).toHaveLength(2);
+});
+
+test.each([
+  [null, "strava.connectAll", {}],
+  [365, "strava.connectLimit", { period: "strava.year" }],
+] as const)("before connecting it says how far back the import goes (%s)", async (days, key, params) => {
+  await show({ connected: false, first_import_days: days });
+  const period = "period" in params ? { period: importText(params.period) } : {};
+  expect(text()).toContain(importText(key, period));
 });
 
 test("Look, too soon: the time it is allowed, gone once that has come", async () => {

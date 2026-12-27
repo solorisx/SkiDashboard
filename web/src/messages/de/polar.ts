@@ -13,7 +13,7 @@ export const polar: Texts<typeof english> = {
   "polar.never": "Noch nicht nachgesehen",
   "polar.look": "Nach neuen Tagen sehen",
   "polar.looking": "Wird nachgesehen. Neue Tage erscheinen in ein paar Minuten.",
-  "polar.again": "Du kannst um {time} wieder nachsehen.",
+  "polar.again": "Du kannst ab {time} wieder nachsehen.",
   "polar.againLater": "Du kannst später wieder nachsehen.",
   "polar.notLooked": "Das Nachsehen konnte nicht gestartet werden. Versuch es später nochmals.",
   "polar.history": "Ältere Tage werden importiert",

@@ -160,6 +160,14 @@ test.each([
   expect(main()).not.toContain(t(said));
 });
 
+test("?polar=connected says nothing without a connection", async () => {
+  state = "available";
+  answer = polar({ connected: false });
+  await open("/settings/polar?polar=connected");
+  expect(main()).not.toContain(t("polar.connected"));
+  expect(router.state.location.search).toBe("");
+});
+
 test.each(["toString", "nonsense", ""])("?polar=%s is not a known return: nothing said, gone from the address", async (value) => {
   await open(`/settings/polar?polar=${value}`);
   expect(screen.queryByRole("alert")).toBeNull();
@@ -190,10 +198,10 @@ test("asks first, focus on the safe answer, box ticked; the days go, then /me an
   expect(sent).toContain("GET me");
   expect(sent).toContain("GET polar");
   expect(main()).toContain(settingsText("source.removing", { source: "Polar" }));
-  // Also while the days still go; no new connection until then, but the one that calls it off
+  // Also while the days still go; no new connection until they are gone
   expect(account()?.getAttribute("href")).toBe("https://account.polar.com");
   expect(screen.queryByRole("button", { name: t("polar.connect") })).toBeNull();
-  expect(screen.getByRole("button", { name: t("strava.connectAgain") })).toBeDefined();
+  expect(screen.queryByRole("button", { name: t("strava.connectAgain") })).toBeNull();
 });
 
 test("without the tick the days stay, and can be deleted later", async () => {

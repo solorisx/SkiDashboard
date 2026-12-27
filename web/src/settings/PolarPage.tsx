@@ -3,6 +3,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { Link, useSearchParams } from "react-router";
 
+import { ApiError } from "../api/client";
 import { meQuery } from "../api/me";
 import { disconnectPolar, isOff, offersPolar, type Polar, polarQuery } from "../api/polar";
 import { NotFoundPage } from "../app/NotFoundPage";
@@ -110,7 +111,7 @@ function Connection({ data }: { data: Polar }) {
   }
   return (
     <>
-      <Disconnected source="Polar" data={data} remove={remove} more={<Withdraw />} reconnect={<ConnectPolar again />} />
+      <Disconnected source="Polar" data={data} remove={remove} more={<Withdraw />} />
       {data.removing ? (
         // Not only at the end of the removal, which the user need not wait for
         remove.isSuccess && (
@@ -131,7 +132,13 @@ function Connection({ data }: { data: Polar }) {
 
 function Shown() {
   const returned = useReturned();
-  const polar = useQuery({ ...polarQuery, refetchInterval: (query) => removalInterval(query.state.data) });
+  const polar = useQuery({
+    ...polarQuery,
+    refetchInterval: ({ state }) => {
+      const status = state.error instanceof ApiError ? state.error.status : 0;
+      return status !== 401 && status !== 404 && removalInterval(state.data);
+    },
+  });
   // Polar was switched off after `/me` said it was there
   if (isOff(polar.error)) return <NotFoundPage />;
   return (
@@ -139,7 +146,7 @@ function Shown() {
       <Heading title={t("polar.title")} className="text-2xl font-bold">
         {t("polar.title")}
       </Heading>
-      {returned && (
+      {returned && (returned !== "connected" || polar.data?.connected) && (
         <p role="alert" className="mt-3 rounded-lg border border-border-strong px-3 py-2 text-sm">
           {t(RETURNS[returned])}
         </p>
