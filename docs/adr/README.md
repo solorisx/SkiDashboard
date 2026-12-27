@@ -25,3 +25,4 @@ Status: `Proposed` → `Accepted` (merged and agreed) → possibly `Superseded b
 | [0017](0017-prepared-data-download.md) | Prepare the data download in the background | Accepted|
 | [0018](0018-release-workflow-with-owner-approval.md) | Releases by version tag, with the owner's approval | Accepted |
 | [0019](0019-polar-as-a-provider.md) | Polar as the next provider | Accepted |
+| [0020](0020-delete-days-of-a-source-at-disconnecting.md) | Delete the days of a source at disconnecting | Proposed |
