@@ -223,6 +223,16 @@ test("nothing is kept that isn't known here", () => {
       "localStorage.removeItem(`${MARK}-probe`);",
     ],
     "../app/theme.ts": ['if (localStorage.getItem(MARK)) return device()?.matches ? "dark" : "light";'],
+    // `slopelog-width`, so it goes with the rest; in `sessionStorage` it goes with the tab
+    "../app/width.ts": [
+      "return JSON.parse(localStorage.getItem(KEY)!);",
+      "localStorage.setItem(KEY, JSON.stringify(width));",
+      "reloaded = sessionStorage.getItem(KEY) === \"reload\";",
+      "if (reloaded) sessionStorage.setItem(KEY, \"done\");",
+      "if (sessionStorage.getItem(KEY)) return false;",
+      "sessionStorage.setItem(KEY, \"reload\");",
+      "sessionStorage.removeItem(KEY);",
+    ],
     // `import-unsent:*`, as send.ts
     "../import/bulk.ts": ["if (count) sessionStorage.setItem(note, String(count + Number(sessionStorage.getItem(note))));"],
     // `slopelog-statistics-note`, so it goes with the rest
@@ -287,4 +297,5 @@ test("nothing is kept that isn't known here", () => {
   expect(sources["./ahead.ts"]).toContain('const ASKED = "slopelog-persist";');
   expect(sources["../days/DaysPage.tsx"]).toContain('const READ_AGAIN = "slopelog-read-again";');
   expect(sources["../install/prompt.ts"]).toContain('const KEY = "slopelog-install";');
+  expect(sources["../app/width.ts"]).toContain('const KEY = "slopelog-width";');
 });

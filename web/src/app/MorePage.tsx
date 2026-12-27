@@ -2,12 +2,14 @@ import { type MouseEvent, type ReactNode, useEffect, useState } from "react";
 import { Link } from "react-router";
 
 import { navigation } from "../api/client";
+import { deviceZone, formatDateTime } from "../format";
 import { InstallEntry } from "../install/prompt";
 import { t } from "../messages";
 import { signedOut } from "../offline/wipe";
 import { Lead } from "./look";
 import { Mark } from "./Mark";
 import { Heading, link, Page } from "./ui";
+import { lastWidth } from "./width";
 
 // Pages of the site, for everyone
 const ABOUT = [
@@ -55,6 +57,7 @@ function SignOut() {
 export function MorePage() {
   // Written into the page by the server, so it is the loaded version's, also from the worker's copy
   const commit = document.querySelector<HTMLMetaElement>('meta[name="app-commit"]')?.content;
+  const width = lastWidth();
   return (
     <Page>
       <Lead>
@@ -106,6 +109,11 @@ export function MorePage() {
         ))}
       </p>
       {commit && <p className="pt-2 text-center text-sm text-text-muted">{t("more.version", { commit })}</p>}
+      {width && (
+        <p className="text-center text-sm text-text-muted">
+          {t(`more.width.${width.step}`, { ...width, time: formatDateTime(width.at, deviceZone()) })}
+        </p>
+      )}
       {/* From 992 px the mark is in the rail */}
       <div className="flex items-center justify-center gap-2 pt-8 pb-2 max-sm:hidden min-[992px]:hidden">
         <Mark alt="" />
