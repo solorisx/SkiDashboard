@@ -4,6 +4,7 @@ import { createMemoryRouter, RouterProvider } from "react-router";
 import { afterEach, expect, test, vi } from "vitest";
 
 import { type Day, POLL_MS } from "../api/days";
+import { meQuery } from "../api/me";
 import { createQueryClient } from "../app/queryClient";
 import { t } from "../messages";
 import { DayPage } from "./DayPage";
@@ -71,10 +72,16 @@ const day = (change: Partial<Day> = {}): Day => ({
   ...change,
 });
 
-function show(body: unknown, status = 200, path = "/days/7") {
+function show(body: unknown, status = 200, path = "/days/7", staff?: boolean) {
   vi.stubGlobal("fetch", async () => Response.json(body, { status }));
+  const client = createQueryClient();
+  // As the app has asked for it
+  if (staff !== undefined) {
+    const flags = { beta_tester: false, staff };
+    client.setQueryData(meQuery.queryKey, { id: 1, display_name: "Lea", theme: "light", time_zone: "Europe/Zurich", current_season: "2025-2026", read_again: false, flags });
+  }
   render(
-    <QueryClientProvider client={createQueryClient()}>
+    <QueryClientProvider client={client}>
       <RouterProvider router={createMemoryRouter([{ path: "/days/:id", element: <DayPage /> }], { initialEntries: [path] })} />
     </QueryClientProvider>,
   );
@@ -298,6 +305,22 @@ test("the pass link has its own paragraph, apart from \"Fix this day\"", async (
   expect(pass.parentElement?.tagName).toBe("P");
   expect(pass.parentElement?.textContent).toBe(t("day.pass", { name: "Fictive Pass" }));
   expect(linkTo(t("day.correct"))).toBe("/days/7/fix");
+});
+
+const missing = async (change: Partial<Day>, staff?: boolean) => {
+  show(day(change), 200, "/days/7", staff);
+  await heading();
+  const found = linkTo(t("day.missing"));
+  cleanup();
+  return found;
+};
+
+test("why a piste is missing: only for staff, and only where there is something to check", async () => {
+  expect(await missing({}, true)).toBe("/days/7/pistes");
+  expect(await missing({}, false)).toBeUndefined();
+  expect(await missing({})).toBeUndefined();
+  expect(await missing({ processed: false }, true)).toBeUndefined();
+  expect(await missing({ uncovered_start: { lat: 47.5, lon: 8 } }, true)).toBeUndefined();
 });
 
 test("a day without a pass has no empty paragraph in the footer", async () => {

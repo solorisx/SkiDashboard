@@ -10,6 +10,7 @@ import { errorReporting } from "./app/errorReport";
 import { loadEarly } from "./app/onDemand";
 import { createQueryClient } from "./app/queryClient";
 import { routes } from "./app/routes";
+import { healWidth } from "./app/width";
 import { applyStoredTheme, startWorker } from "./app/worker";
 import { startInstall } from "./install/prompt";
 import { marked, signedOut } from "./offline/wipe";
@@ -18,6 +19,8 @@ const root = document.getElementById("root");
 if (!root) throw new Error("#root is missing");
 
 applyStoredTheme();
+// Not waited for: the first render goes on meanwhile
+void healWidth();
 startWorker();
 startInstall();
 

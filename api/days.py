@@ -10,7 +10,7 @@ from django.db.models.functions import Cast
 from django.http import Http404
 from ninja import Schema, Status
 
-from activities import area_badges, days
+from activities import area_badges, days, piste_check
 from activities.badges import BADGE_CONFIGS, shown
 from activities.delete_day import delete_day
 from activities.ride_edits import Busy
@@ -151,6 +151,78 @@ class DayMapOut(Schema):
     track: list[list[list[float]]]
     lifts: list[MapLine]
     pistes: list[PisteMapLine]
+
+
+class CheckLimits(Schema):
+    """What the figures are compared with; every share is of 1."""
+
+    metres: Metres  # a piste is covered where a run was this near,
+    share: float  # and has to be for this share of its length
+    along: float  # the run has to go along more than this share of it
+    redrawn_overlap: float  # an old line goes if this share of it lies near the new one
+    beside_overlap: float  # a piste goes only for another that lies beside this share of it,
+    fitting_metres: Metres  # and if, with the run this near,
+    fitting: float  # it was covered for less than this share and the other for at least this,
+    nearer_metres: Metres  # and the run was this much nearer to the other
+    run_descent: Metres  # less is no run
+    gap_seconds: int  # a longer gap ends the run
+    short_metres: Metres  # not listed beside another piste: a shorter one without a name and number,
+    short_connection_metres: Metres  # or a shorter connection
+    counted_metres: Metres  # a way without a name and number up to this length is not listed at all
+
+
+class CheckedBeside(Schema):
+    """The way that took the place: ``overlap`` of the piste lies near it. The rest is null if it was redrawn."""
+
+    way: int
+    overlap: float
+    fitting: float | None
+    its_fitting: float | None
+    metres: Metres | None  # median distance of the run from the piste, and from the other
+    its_metres: Metres | None
+
+
+class CheckedRun(Schema):
+    started_at: Instant
+    share: float | None  # null without a line of the run, and on one that climbs
+    along: float | None  # null unless the share was enough
+    reason: Literal[piste_check.REASONS] | None  # null: the way counts on this run
+    beside: CheckedBeside | None
+
+
+class CheckedWay(Schema):
+    """One way of the map, with its own name. The figures after ``runs`` are of all runs of the day together."""
+
+    id: int
+    osm_way: int  # OpenStreetMap's number of the way
+    name: str | None
+    ref: str | None
+    metres: Metres
+    coordinates: list[list[float]]
+    covered: list[list[list[float]]]  # the lines of it that were near a run
+    spans: list[list[float]]  # the same as shares of its length: from, to
+    runs: list[CheckedRun]  # those near the way, and those with a ride on it, stored or removed
+    together: float
+    within_75: float
+    within_100: float
+    farthest: Metres | None  # null on a day without a run
+
+
+class CheckedPiste(Schema):
+    """A whole piste, with its ways near the track. ``name`` and ``ref`` are those of the day's page."""
+
+    piste_ids: list[int]
+    name: str | None
+    ref: str | None
+    difficulty: str | None
+    counted: bool  # listed on the day
+    reason: Literal[piste_check.REASONS] | None  # null if it is counted, also if some of its ways are not
+    ways: list[CheckedWay]
+
+
+class PisteCheckOut(Schema):
+    limits: CheckLimits
+    pistes: list[CheckedPiste]
 
 
 def _row(activity, laps):
@@ -458,3 +530,11 @@ def day_lines(scope, activity):
 @router.get("/days/{day_id}/map", response=DayMapOut)
 def get_day_map(request, day_id: int):
     return day_lines(request.scope, _day(request, day_id))
+
+
+@router.get("/days/{day_id}/piste-check", response=PisteCheckOut)
+def get_piste_check(request, day_id: int):
+    """For staff, on days of their own: why the pistes near the track are on the day or not."""
+    if not request.user.is_staff:
+        raise Http404
+    return piste_check.check(request.scope, request.user, _day(request, day_id))

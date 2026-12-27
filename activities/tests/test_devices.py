@@ -101,6 +101,9 @@ class ShownDevice(SimpleTestCase):
                     "fr745",
                     "suunto vertical",
                     "Watch",
+                    # As Slopelog names the device of a day from Polar
+                    "Polar",
+                    "Polar Vantage V2",
                 )
             }
         )

@@ -13,6 +13,7 @@
 import type { APIRequestContext, Page, PlaywrightWorkerArgs, Request } from "@playwright/test";
 
 import { STATE } from "../scripts/e2e-fixture";
+import { dayLines, eachReason } from "../src/check/fixtures";
 import { imports, importRow, strava } from "../src/import/fixtures";
 import { app as de } from "../src/messages/de/app";
 import { app as en } from "../src/messages/en/app";
@@ -62,8 +63,9 @@ type Ids = Awaited<ReturnType<typeof askIds>>;
 // `shows`: there only once the screen has its answers
 // `mock`: answers that the seeded account doesn't have
 // `open`: what to tap first
+// `staff`: the account is one of staff
 // `words`: short labels whose words must stay whole, at both widths; with `large` also at twice the text size
-type Screen = { name: string; path: (ids: Ids) => string; shows: string; mock?: Record<string, unknown>; open?: (page: Page) => Promise<void>; words?: string; large?: boolean };
+type Screen = { name: string; path: (ids: Ids) => string; shows: string; mock?: Record<string, unknown>; open?: (page: Page) => Promise<void>; words?: string; large?: boolean; staff?: boolean };
 
 const answered = "main :is(section, ul, ol, table, form, [role=status]) >> visible=true";
 
@@ -78,6 +80,7 @@ const SCREENS: Screen[] = [
     shows: "main form",
     open: async (page) => page.locator("#fix-add-lap").click(),
   },
+  { name: "piste-check", path: (ids) => `/app/days/${ids.day}/pistes`, shows: "main [data-ready]", staff: true, mock: { "days/*/piste-check": eachReason(), "days/*/map": dayLines() } },
   { name: "season", path: () => "/app/season", shows: answered },
   { name: "season-all", path: () => "/app/season?season=all", shows: "main table" },
   { name: "areas", path: () => "/app/areas", shows: "main [data-totals]", words: "main [data-totals] h2", large: true },
@@ -288,10 +291,14 @@ for (const language of ["de", "fr"] as const) {
       await api.dispose();
     });
 
-    for (const { name, path, shows, mock, open, words, large } of SCREENS) {
+    for (const { name, path, shows, mock, open, words, large, staff } of SCREENS) {
       test(`${language}: ${name}`, async ({ page, checkScreen }) => {
         const ids = await seeded(page);
         for (const [url, json] of Object.entries(mock ?? {})) await page.route(`**/api/v1/${url}`, (route) => route.fulfill({ json }));
+        if (staff) {
+          const me = { ...(await read(page, "me")), flags: { beta_tester: false, staff } };
+          await page.route("**/api/v1/me", (route) => route.fulfill({ json: me }));
+        }
         const settled = apiReads(page);
         await page.goto(path(ids));
         await open?.(page);

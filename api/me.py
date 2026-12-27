@@ -16,6 +16,7 @@ router = ScopedRouter()
 
 class Flags(Schema):
     beta_tester: bool
+    staff: bool
 
 
 class MeOut(Schema):
@@ -45,6 +46,6 @@ def me(request):
         "theme": "dark" if profile.dark_mode else "light",
         "time_zone": profile.timezone,
         "current_season": get_current_season_label(user),
-        "flags": {"beta_tester": profile.beta_tester},
+        "flags": {"beta_tester": profile.beta_tester, "staff": user.is_staff},
         "read_again": read_again(user),
     }

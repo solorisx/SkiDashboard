@@ -1,5 +1,6 @@
 import type { RouteObject } from "react-router";
 
+import { CheckRoute } from "../check/CheckRoute";
 import { DaysPage } from "../days/DaysPage";
 import { FixRoute } from "../fix/FixRoute";
 import { t } from "../messages";
@@ -15,6 +16,7 @@ export const routes: RouteObject[] = [
       { index: true, element: <DaysPage /> },
       { path: "days/:id", element: <DayRoute part="day" /> },
       { path: "days/:id/fix", element: <FixRoute part="fix" /> },
+      { path: "days/:id/pistes", element: <CheckRoute part="check" /> },
       { path: "season", element: <OnDemand part="season" title={t("recap.name")} show={(screen) => <screen.SeasonPage />} /> },
       { path: "areas", element: <OnDemand part="areas" title={t("areas.title")} show={(areas) => <areas.AreasPage />} /> },
       { path: "areas/badges", element: <OnDemand part="areas" title={t("badges.title")} show={(areas) => <areas.BadgesPage />} /> },

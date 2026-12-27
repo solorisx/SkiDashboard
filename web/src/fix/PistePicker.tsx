@@ -14,7 +14,7 @@ type Tickable = ShownPiste & { piste_ids: number[] };
 const texts = (piste: ShownPiste) => [pisteName(piste), piste.ref ?? ""].map(plain);
 
 /** By name or number. A number finds that piste first, then those that only contain it: "5" finds 5, then 15. */
-function search<T extends ShownPiste>(pistes: T[], words: string) {
+export function search<T extends ShownPiste>(pistes: T[], words: string) {
   const rank = (piste: T) => {
     const ref = plain(piste.ref ?? "");
     return ref === words ? 0 : ref.startsWith(words) ? 1 : 2;

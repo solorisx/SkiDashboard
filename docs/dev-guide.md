@@ -669,7 +669,7 @@ python3 manage.py shell
 - `STRAVA_CLIENT_SECRET`
 
 **Polar** (see [Polar](#polar)):
-- `POLAR_CLIENT_ID`, `POLAR_CLIENT_SECRET` (default empty: off) — set both for web, worker and beat, and restart all three
+- `POLAR_CLIENT_ID`, `POLAR_CLIENT_SECRET` (default empty: off) — set both for web, worker and beat, and restart all three. Empty them only before the first connection or after solorisx/slopelog-planning#655: without them the privacy page says nothing about Polar, while its data stays stored
 
 **Email (Mailgun):**
 - `MAILGUN_API_KEY`
@@ -889,7 +889,7 @@ A finding is an `ERROR`, so it is mailed with its class name, on the first day, 
 
 ### Polar
 
-`activities/polar_link.py` (ADR-0019). So far a user can connect and disconnect; nothing is imported and no page shows it.
+`activities/polar_link.py` (ADR-0019). So far a user can connect and disconnect; nothing is imported and the app doesn't offer it yet. With both settings the privacy page describes it. The season picture and the README of the download name Polar for a day that comes from there, the README also for a connection.
 
 - While `POLAR_CLIENT_ID` or `POLAR_CLIENT_SECRET` is empty, its addresses answer 404 and nothing is sent to Polar
 - Register `https://<host>/accounts/polar/callback/` as redirect address at Polar, for each host that users sign in on. It ends at `/app/settings?polar=` with `connected`, `cancelled` or `failed`

@@ -136,11 +136,11 @@ export function LiftSign({ lift, size = "sm", fresh = false }: { lift: Pick<Lift
 }
 
 /** The same signs for the map, whose markers are plain elements. Hidden from screen readers: the lists say it. */
-export function signElement(ride: Lift | Piste, timeZone: string): HTMLElement {
+export function signElement(ride: Lift | Pick<Piste, "ref" | "difficulty">, timeZone: string, ring = "ring-new"): HTMLElement {
   const element = document.createElement("span");
   const isLift = "lift_id" in ride;
   const shape = isLift ? "rounded-md bg-bg-card text-text-primary" : `rounded-full text-on-primary ${gradeOf(ride.difficulty, schemeOf(timeZone)).sign}`;
-  element.className = `pointer-events-none grid size-7 place-items-center text-xs font-bold ring-2 ring-new ${shape}`;
+  element.className = `pointer-events-none grid size-7 place-items-center text-xs font-bold ring-2 ${ring} ${shape}`;
   element.ariaHidden = "true";
   const number = isLift ? "" : numberOf(ride);
   if (number) element.textContent = number;

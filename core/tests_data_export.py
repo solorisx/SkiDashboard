@@ -22,6 +22,7 @@ from activities.models import (
     Badge,
     IgnoredSource,
     PisteRide,
+    PolarConnection,
     RideCorrection,
     Trip,
     UploadedFile,
@@ -541,6 +542,38 @@ class ExportContentTests(TestCase):
         self.assertIn("kept for 24 hours", privacy)
         self.assertIn("Slopelog doesn't store the time and height of each point. Strava's own account export", readme)
         self.assertIn("Days from a file: both are in the file you uploaded, in uploads/.", readme)
+
+    def test_the_readme_names_polar_only_for_who_uses_it(self):
+        def readme():
+            return " ".join(export_zip(self.user).read("README.txt").decode().split())
+
+        def polar(user, number, canonical):
+            day = make_activity(user, WHEN + timedelta(days=number), number)
+            ActivitySource.objects.create(
+                activity=day, user=user, provider="polar", external_id=f"p-{number}", canonical=canonical
+            )
+
+        def connect(user):
+            PolarConnection.objects.create(user=user, access_token="a", refresh_token="r", expires_at=WHEN)
+
+        polar(self.other, 11, canonical=True)
+        connect(self.other)
+        polar(self.user, 12, canonical=False)  # attached to another recording
+        self.assertNotIn("Polar", readme())
+        self.assertIn("in uploads/. - Your password and the keys of the Strava connection. The download", readme())
+
+        polar(self.user, 13, canonical=True)
+        self.assertIn(
+            "in uploads/. Days from Polar: the data comes from Polar. Slopelog keeps the time and height of each point "
+            "to process the day again; they are not in this download. Polar Flow has them. - Your password and the "
+            "keys of the Strava connection.",
+            readme(),
+        )
+
+        ActivitySource.objects.filter(user=self.user, provider="polar").delete()
+        connect(self.user)
+        self.assertIn("- Your password and the keys of the Strava and Polar connections.", readme())
+        self.assertNotIn("Days from Polar", readme())
 
     def test_no_secrets_or_upload_bytes(self):
         archive = export_zip(self.user)

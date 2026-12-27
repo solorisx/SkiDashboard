@@ -464,6 +464,433 @@
         "title": "CancelOut",
         "type": "object"
       },
+      "CheckLimits": {
+        "description": "What the figures are compared with; every share is of 1.",
+        "properties": {
+          "along": {
+            "title": "Along",
+            "type": "number"
+          },
+          "beside_overlap": {
+            "title": "Beside Overlap",
+            "type": "number"
+          },
+          "counted_metres": {
+            "title": "Counted Metres",
+            "type": "number"
+          },
+          "fitting": {
+            "title": "Fitting",
+            "type": "number"
+          },
+          "fitting_metres": {
+            "title": "Fitting Metres",
+            "type": "number"
+          },
+          "gap_seconds": {
+            "title": "Gap Seconds",
+            "type": "integer"
+          },
+          "metres": {
+            "title": "Metres",
+            "type": "number"
+          },
+          "nearer_metres": {
+            "title": "Nearer Metres",
+            "type": "number"
+          },
+          "redrawn_overlap": {
+            "title": "Redrawn Overlap",
+            "type": "number"
+          },
+          "run_descent": {
+            "title": "Run Descent",
+            "type": "number"
+          },
+          "share": {
+            "title": "Share",
+            "type": "number"
+          },
+          "short_connection_metres": {
+            "title": "Short Connection Metres",
+            "type": "number"
+          },
+          "short_metres": {
+            "title": "Short Metres",
+            "type": "number"
+          }
+        },
+        "required": [
+          "metres",
+          "share",
+          "along",
+          "redrawn_overlap",
+          "beside_overlap",
+          "fitting_metres",
+          "fitting",
+          "nearer_metres",
+          "run_descent",
+          "gap_seconds",
+          "short_metres",
+          "short_connection_metres",
+          "counted_metres"
+        ],
+        "title": "CheckLimits",
+        "type": "object"
+      },
+      "CheckedBeside": {
+        "description": "The way that took the place: ``overlap`` of the piste lies near it. The rest is null if it was redrawn.",
+        "properties": {
+          "fitting": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fitting"
+          },
+          "its_fitting": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Its Fitting"
+          },
+          "its_metres": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Its Metres"
+          },
+          "metres": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Metres"
+          },
+          "overlap": {
+            "title": "Overlap",
+            "type": "number"
+          },
+          "way": {
+            "title": "Way",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "way",
+          "overlap",
+          "fitting",
+          "its_fitting",
+          "metres",
+          "its_metres"
+        ],
+        "title": "CheckedBeside",
+        "type": "object"
+      },
+      "CheckedPiste": {
+        "description": "A whole piste, with its ways near the track. ``name`` and ``ref`` are those of the day's page.",
+        "properties": {
+          "counted": {
+            "title": "Counted",
+            "type": "boolean"
+          },
+          "difficulty": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Difficulty"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "piste_ids": {
+            "items": {
+              "type": "integer"
+            },
+            "title": "Piste Ids",
+            "type": "array"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "enum": [
+                  "type",
+                  "not_then",
+                  "area",
+                  "no_run",
+                  "share",
+                  "crossed",
+                  "redrawn",
+                  "beside",
+                  "removed",
+                  "short",
+                  "unnamed",
+                  "would_count"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "ref": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ref"
+          },
+          "ways": {
+            "items": {
+              "$ref": "#/components/schemas/CheckedWay"
+            },
+            "title": "Ways",
+            "type": "array"
+          }
+        },
+        "required": [
+          "piste_ids",
+          "name",
+          "ref",
+          "difficulty",
+          "counted",
+          "reason",
+          "ways"
+        ],
+        "title": "CheckedPiste",
+        "type": "object"
+      },
+      "CheckedRun": {
+        "properties": {
+          "along": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Along"
+          },
+          "beside": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CheckedBeside"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "enum": [
+                  "type",
+                  "not_then",
+                  "area",
+                  "no_run",
+                  "share",
+                  "crossed",
+                  "redrawn",
+                  "beside",
+                  "removed",
+                  "short",
+                  "unnamed",
+                  "would_count"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "share": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Share"
+          },
+          "started_at": {
+            "format": "date-time",
+            "title": "Started At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "started_at",
+          "share",
+          "along",
+          "reason",
+          "beside"
+        ],
+        "title": "CheckedRun",
+        "type": "object"
+      },
+      "CheckedWay": {
+        "description": "One way of the map, with its own name. The figures after ``runs`` are of all runs of the day together.",
+        "properties": {
+          "coordinates": {
+            "items": {
+              "items": {
+                "type": "number"
+              },
+              "type": "array"
+            },
+            "title": "Coordinates",
+            "type": "array"
+          },
+          "covered": {
+            "items": {
+              "items": {
+                "items": {
+                  "type": "number"
+                },
+                "type": "array"
+              },
+              "type": "array"
+            },
+            "title": "Covered",
+            "type": "array"
+          },
+          "farthest": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Farthest"
+          },
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "metres": {
+            "title": "Metres",
+            "type": "number"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "osm_way": {
+            "title": "Osm Way",
+            "type": "integer"
+          },
+          "ref": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ref"
+          },
+          "runs": {
+            "items": {
+              "$ref": "#/components/schemas/CheckedRun"
+            },
+            "title": "Runs",
+            "type": "array"
+          },
+          "spans": {
+            "items": {
+              "items": {
+                "type": "number"
+              },
+              "type": "array"
+            },
+            "title": "Spans",
+            "type": "array"
+          },
+          "together": {
+            "title": "Together",
+            "type": "number"
+          },
+          "within_100": {
+            "title": "Within 100",
+            "type": "number"
+          },
+          "within_75": {
+            "title": "Within 75",
+            "type": "number"
+          }
+        },
+        "required": [
+          "id",
+          "osm_way",
+          "name",
+          "ref",
+          "metres",
+          "coordinates",
+          "covered",
+          "spans",
+          "runs",
+          "together",
+          "within_75",
+          "within_100",
+          "farthest"
+        ],
+        "title": "CheckedWay",
+        "type": "object"
+      },
       "ClientErrorIn": {
         "additionalProperties": false,
         "properties": {
@@ -505,6 +932,7 @@
               "/",
               "/days/:id",
               "/days/:id/fix",
+              "/days/:id/pistes",
               "/season",
               "/areas",
               "/areas/badges",
@@ -1636,10 +2064,15 @@
           "beta_tester": {
             "title": "Beta Tester",
             "type": "boolean"
+          },
+          "staff": {
+            "title": "Staff",
+            "type": "boolean"
           }
         },
         "required": [
-          "beta_tester"
+          "beta_tester",
+          "staff"
         ],
         "title": "Flags",
         "type": "object"
@@ -3393,6 +3826,26 @@
           "pistes"
         ],
         "title": "PassOut",
+        "type": "object"
+      },
+      "PisteCheckOut": {
+        "properties": {
+          "limits": {
+            "$ref": "#/components/schemas/CheckLimits"
+          },
+          "pistes": {
+            "items": {
+              "$ref": "#/components/schemas/CheckedPiste"
+            },
+            "title": "Pistes",
+            "type": "array"
+          }
+        },
+        "required": [
+          "limits",
+          "pistes"
+        ],
+        "title": "PisteCheckOut",
         "type": "object"
       },
       "PisteCollection": {
@@ -7588,6 +8041,111 @@
           }
         ],
         "summary": "Get Day Map"
+      }
+    },
+    "/api/v1/days/{day_id}/piste-check": {
+      "get": {
+        "description": "For staff, on days of their own: why the pistes near the track are on the day or not.",
+        "operationId": "get_piste_check",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "day_id",
+            "required": true,
+            "schema": {
+              "title": "Day Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PisteCheckOut"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Too Many Requests"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          }
+        },
+        "security": [
+          {
+            "CsrfSessionAuth": []
+          }
+        ],
+        "summary": "Get Piste Check"
       }
     },
     "/api/v1/days/{day_id}/rides": {

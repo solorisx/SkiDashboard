@@ -51,7 +51,7 @@ MAX_UPLOAD_BYTES = MAX_UPLOAD_MB * 1024 * 1024
 CONTACT = "contact@slopelog.com"
 CHUNK_SIZE = 100
 
-README = f"""Your Slopelog data
+README = """Your Slopelog data
 ==================
 
 slopelog.json  Your account with all email addresses, settings, Strava profile, trips, season passes, ticket prices,
@@ -62,15 +62,18 @@ tracks/        One GPX 1.1 file per day with a GPS track, named after the same i
 uploads/       The original files you uploaded, compressed with gzip, named after their id in slopelog.json.
 
 Not in this download:
-- Uploaded files above {MAX_UPLOAD_MB} MB (compressed). Write to {CONTACT} for them.
+- Uploaded files above {max_mb} MB (compressed). Write to {contact} for them.
 - Some recording details, such as the time and height of each point of a track.
   Days from Strava: Slopelog doesn't store the time and height of each point. Strava's own account export has them.
   Days from a file: both are in the file you uploaded, in uploads/.
-- Your password and the keys of the Strava connection.
+{polar_days}- Your password and the keys of {connections}.
 
 The download has several parts, and your uploaded files have parts of their own. Each file is in one of them: unpack
 all parts into the same folder.
 Times are UTC (ISO 8601). Durations are in seconds, distances and altitudes in metres. Speeds are as recorded.
+"""
+README_POLAR_DAYS = """  Days from Polar: the data comes from Polar. Slopelog keeps the time and height of each point to process the day
+  again; they are not in this download. Polar Flow has them.
 """
 
 # A key of the Strava profile that contains one of these is left out, whatever the case
@@ -288,7 +291,7 @@ def _strava(user):
 
 
 def _polar(user):
-    """The dates of the connection. Without one, nothing in the download names Polar."""
+    """The dates of the connection, if there is one."""
     dates = PolarConnection.objects.filter(user=user).values("connected_on", "last_looked_on", "history_from").first()
     if dates is None:
         return {}
@@ -371,9 +374,21 @@ def _json(data):
     return json.dumps(data, ensure_ascii=False, indent=1)
 
 
+def _readme(user):
+    """It names Polar only for a user with a day from there, or connected to it."""
+    polar_day = ActivitySource.objects.filter(user=user, provider=ActivitySource.Provider.POLAR, canonical=True)
+    connected = PolarConnection.objects.filter(user=user).exists()
+    return README.format(
+        max_mb=MAX_UPLOAD_MB,
+        contact=CONTACT,
+        polar_days=README_POLAR_DAYS if polar_day.exists() else "",
+        connections="the Strava and Polar connections" if connected else "the Strava connection",
+    )
+
+
 def entries(user):
     """Yield the files of the user's download as (name, text). A day's files follow each other."""
-    yield "README.txt", README
+    yield "README.txt", _readme(user)
     yield "slopelog.json", _json(_general(user))
     for activity in _activities(user).iterator(chunk_size=CHUNK_SIZE):
         yield f"days/{activity.pk}.json", _json(_activity(activity))

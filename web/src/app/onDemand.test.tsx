@@ -105,6 +105,7 @@ test.each([
   ["/import", ["import"]],
   ["/settings", ["settings"]],
   ["/days/7/fix", ["fix"]],
+  ["/days/7/pistes", ["check"]],
   ["/", []],
   ["/days/7", ["day"]],
   ["/nope", []],

@@ -26,6 +26,11 @@ function lighten(colour: string, share: number) {
 /** The fill of a ridden piste and the edge of one left to ride. */
 function coloursOf(line: Line, scheme: AreaData["scheme"], dark: boolean, difficulty: string | null = null) {
   if (!("piste" in line)) return { colour: "", edge: "" };
+  return gradeColours(difficulty, scheme, dark);
+}
+
+/** The colour of a piste as a filled line, and as the thin edge of an empty one. */
+export function gradeColours(difficulty: string | null, scheme: AreaData["scheme"], dark: boolean) {
   const { key, token: name } = gradeOf(difficulty, scheme);
   const colour = token(name);
   if (!dark) return { colour, edge: colour };
@@ -67,6 +72,7 @@ export function areaFeatures({ geometry, lines, matching, scheme }: AreaData, da
   ];
 }
 type Feature = ReturnType<typeof areaFeatures>[number];
+type Tappable = { properties: { kind: string; key: string }; geometry: { coordinates: number[][] } };
 
 function distance(x: number, y: number, a: { x: number; y: number }, b: { x: number; y: number }) {
   const [dx, dy] = [b.x - a.x, b.y - a.y];
@@ -75,7 +81,7 @@ function distance(x: number, y: number, a: { x: number; y: number }, b: { x: num
 }
 
 /** The key of the line nearest to the point, if one is within reach. */
-export function nearest({ x, y }: { x: number; y: number }, features: Feature[], map: Pick<Map, "project" | "unproject">) {
+export function nearest({ x, y }: { x: number; y: number }, features: Tappable[], map: Pick<Map, "project" | "unproject">) {
   // Only ways whose box reaches the tap are projected: there are many
   const a = map.unproject([x - TAP, y - TAP]);
   const b = map.unproject([x + TAP, y + TAP]);
@@ -100,7 +106,7 @@ export function nearest({ x, y }: { x: number; y: number }, features: Feature[],
 }
 
 /** A width that grows with the zoom. */
-const widths = (from: number, to: number): ExpressionSpecification => ["interpolate", ["linear"], ["zoom"], 11, from, 14, to];
+export const widths = (from: number, to: number): ExpressionSpecification => ["interpolate", ["linear"], ["zoom"], 11, from, 14, to];
 
 const faded: ExpressionSpecification = ["case", ["get", "dim"], 0.2, 1];
 
