@@ -96,7 +96,7 @@ class AcceptedTests(ClientErrorTestCase):
         self.assertEqual(len(queued), 1)
         send_error_report(queued[0])
         message = mail.outbox[0]
-        self.assertEqual(message.subject, f"[SlopeLog] TypeError in static/app/assets/{ASSET}")
+        self.assertEqual(message.subject, f"[Slopelog] TypeError in static/app/assets/{ASSET}")
         for line in (
             "Exception: TypeError",
             "Page: /days/:id",
@@ -113,7 +113,7 @@ class AcceptedTests(ClientErrorTestCase):
         with self.queue() as queued:
             self.assertEqual(self.post(self.body(asset=f"de/{ASSET}")).status_code, 204)
         send_error_report(queued[0])
-        self.assertEqual(mail.outbox[0].subject, f"[SlopeLog] TypeError in static/app/assets/de/{ASSET}")
+        self.assertEqual(mail.outbox[0].subject, f"[Slopelog] TypeError in static/app/assets/de/{ASSET}")
         self.assertIn(f"  static/app/assets/de/{ASSET}:3:14\n", mail.outbox[0].body)
 
     def test_a_script_that_is_not_stored(self):

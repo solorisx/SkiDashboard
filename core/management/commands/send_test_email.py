@@ -28,9 +28,9 @@ class Command(BaseCommand):
 
         try:
             send_mail(
-                subject="Test Email from SlopeLog",
+                subject="Test Email from Slopelog",
                 message=(
-                    "This is a test email from your SlopeLog Django application.\n\n"
+                    "This is a test email from your Slopelog Django application.\n\n"
                     "If you received this email, your SMTP configuration is working correctly!\n\n"
                     "Email Configuration:\n"
                     f"- Backend: {settings.EMAIL_BACKEND}\n"
@@ -39,7 +39,7 @@ class Command(BaseCommand):
                     f'- TLS: {getattr(settings, "EMAIL_USE_TLS", "N/A")}\n'
                     f"- From: {settings.DEFAULT_FROM_EMAIL}\n\n"
                     "Best regards,\n"
-                    "SlopeLog Team"
+                    "Slopelog Team"
                 ),
                 from_email=settings.DEFAULT_FROM_EMAIL,
                 recipient_list=[recipient],

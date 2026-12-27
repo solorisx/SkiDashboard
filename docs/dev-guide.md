@@ -1,4 +1,4 @@
-# SlopeLog — Developer Guide
+# Slopelog — Developer Guide
 
 Setup, structure, configuration, deployment and troubleshooting reference. Moved out of `CLAUDE.md` (ADR-0007) so that agent sessions load less. `CLAUDE.md` keeps the rules and the architecture summary.
 

@@ -69,6 +69,10 @@ logger = logging.getLogger("core")
 # Raise on any change to how the lift graph is built, so graphs cached by the previous code are not used.
 LIFT_GRAPH_FORMAT = 5
 
+# How our block in a Strava description ends; the old spelling is only to find blocks written before
+BLOCK_END = "- tracked by Slopelog.com 🎿"
+OLD_BLOCK_END = "- tracked by SlopeLog.com 🎿"
+
 # A gone piste is not counted beside living ones of its type ridden on the same lap, if this share of it lies near
 # to them: then it is the same run, drawn again. A newer one, never in the map together with it, may be farther off
 REDRAWN_PISTE_METERS = 15
@@ -3441,7 +3445,7 @@ class ActivityParser:
         Generate a description for the Strava activity with lift ride information.
         Uses a regex-matchable pattern to identify and replace our generated content while preserving user content.
 
-        Pattern: 🎿 3x Tiefenbachbahn, 2x Schwarze Schneid, 1x Mutkogl - tracked by SlopeLog.com 🎿
+        Pattern: 🎿 3x Tiefenbachbahn, 2x Schwarze Schneid, 1x Mutkogl - tracked by Slopelog.com 🎿
         """
         self.profiler.start_operation("generate_strava_description")
 
@@ -3471,13 +3475,13 @@ class ActivityParser:
         lifts_string = ", ".join(lift_parts)
 
         # Create the marked content
-        marked_content = f"🎿 {lifts_string} - tracked by SlopeLog.com 🎿"
+        marked_content = f"🎿 {lifts_string} {BLOCK_END}"
 
-        # Remove any existing SlopeLog content from the description using regex
+        # Remove any existing Slopelog content from the description using regex
         import re
 
         # No other ski emoji inside the block, so that a user's own line above it is not taken for its start
-        pattern = r"🎿[^🎿]*- tracked by SlopeLog\.com 🎿"
+        pattern = rf"🎿[^🎿]*(?:{re.escape(BLOCK_END)}|{re.escape(OLD_BLOCK_END)})"
         cleaned_description = re.sub(pattern, "", existing_description).strip()
 
         # Combine: user content + our content
@@ -3518,6 +3522,13 @@ class ActivityParser:
 
             # An earlier try may have saved it although its answer got lost
             if new_description == existing_description:
+                return True
+
+            # An old spelling alone is not worth a write: it goes when the rides change. Both sides, as the user's
+            # own text may hold it too
+            if existing_description.replace(OLD_BLOCK_END, BLOCK_END) == new_description.replace(
+                OLD_BLOCK_END, BLOCK_END
+            ):
                 return True
 
             return update_activity_description(

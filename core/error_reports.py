@@ -388,7 +388,7 @@ def deliver(payload):
 
 def _mail(payload, last, last_client):
     innermost = payload["frames"][-1]
-    subject = f"[SlopeLog] {payload['exception'] or 'Error'} in {innermost['path']}"
+    subject = f"[Slopelog] {payload['exception'] or 'Error'} in {innermost['path']}"
     lines = [
         f"{label}: {payload[field]}"
         for label, field in (
