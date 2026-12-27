@@ -1,3 +1,4 @@
+import { readdirSync } from "node:fs";
 import { gunzipSync } from "node:zlib";
 import type { Locator, Page } from "@playwright/test";
 
@@ -2311,6 +2312,25 @@ test("piste-check: 150 pistes, ten at a time", async ({ page }) => {
   await expect(rows).toHaveCount(20);
   await expect(rows.nth(10)).toBeFocused();
   expect(await overflow(page)).toBeLessThanOrEqual(0);
+});
+
+test("piste-check: its files are apart, and without the page's a message and then the page", async ({ page }) => {
+  // The worker stores none of `online/`: in each language it holds this screen and nothing else
+  for (const language of ["", "de/", "fr/"]) {
+    const files = readdirSync(new URL(`../../static/app/assets/${language}online`, import.meta.url));
+    const names = files.filter((file) => !/\.(gz|br)$/.test(file)).map((file) => file.split("-")[0]);
+    expect(names.toSorted()).toEqual(["CheckPage", "drawCheck"]);
+  }
+  await mockCheck(page, "light", eachReason());
+  const file = "**/assets/online/CheckPage-*.js";
+  await page.route(file, (route) => route.abort());
+  await openDay(page);
+  await page.getByRole("link", { name: "Why is a piste missing?" }).click();
+  await expect(page.getByRole("alert")).toContainText("Something went wrong. Check your connection and try again.");
+  await page.unroute(file);
+  await page.getByRole("button", { name: "Try again" }).click();
+  await expect(page.getByRole("heading", { level: 1, name: "Why isn't it counted?" })).toBeVisible();
+  await expect(page.locator("[data-ready]")).toBeVisible();
 });
 
 test("piste-check: only for staff", async ({ page }) => {

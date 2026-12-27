@@ -216,9 +216,15 @@ test("a violation in a script of another language is sent too", async () => {
   expect(bodies()).toMatchObject([{ asset: "fr/maplibre-Ab_1.js" }]);
 });
 
+test.each(["online/CheckPage-Ab_1.js", "de/online/drawCheck-Ab_1.js"])("%s is reported with its name", async (name) => {
+  const { reportError } = await load();
+  reportError(failure([frame(1, 1, `${ORIGIN}/static/app/assets/${name}`)]));
+  expect(bodies()).toMatchObject([{ asset: name }]);
+});
+
 test("the scripts that are reported are those the API takes", async () => {
   const { pattern } = schema.components.schemas.ClientErrorIn.properties.asset;
-  const names = ["a.js", "de/a.mjs", "fr/a-B_1.2.js", "xx/a.js", "../a.js", "de/../a.js", "de/de/a.js", "de//a.js", "/a.js", "a.css"];
+  const names = ["a.js", "online/a.js", "de/online/a.js", "online/de/a.js", "online/online/a.js", "online/../a.js", "de/a.mjs", "fr/a-B_1.2.js", "xx/a.js", "../a.js", "de/../a.js", "de/de/a.js", "de//a.js", "/a.js", "a.css"];
   for (const name of names) {
     requests = [];
     const { reportError } = await load();

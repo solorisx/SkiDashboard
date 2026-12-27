@@ -23,8 +23,8 @@ const UNREACHABLE =
   /^(failed to fetch|networkerror when|load failed|cancelled$|the network connection was lost|the internet connection appears|error loading dynamically imported module|importing a module script failed|unable to preload css)/i;
 // A frame of a stack: "    at name (url:line:column)" in Chrome, "name@url:line:column" in Firefox and Safari
 const FRAME = /^(?:\s+at (?:async )?(?:.*\()?|[^@\n]*@)(\S+):(\d+):(\d+)\)?$/;
-/** A script below the asset folder, or below that of a language in it: the names the API takes (api/client_errors.py). */
-const ASSET = /^(?:(?:de|fr)\/)?[A-Za-z0-9_.-]+\.m?js$/;
+/** A script below the asset folder or that of a language in it, also in `online/`: the names the API takes (api/client_errors.py). */
+const ASSET = /^(?:(?:de|fr)\/)?(?:online\/)?[A-Za-z0-9_.-]+\.m?js$/;
 const PER_PAGE = 2;
 // The paths of routes.tsx that the API knows; a new route goes into api/client_errors.py too
 const PATTERNS: Record<string, Report["route"]> = {

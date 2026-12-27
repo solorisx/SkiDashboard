@@ -11,6 +11,9 @@ const django = process.env.DJANGO_ORIGIN ?? "http://localhost:8000";
 // Set by scripts/build.mjs, which makes one build per language
 const language = process.env.CLIENT_LANGUAGE ?? "en";
 const english = language === "en";
+const assets = english ? "assets" : `assets/${language}`;
+/** Sources whose screens nobody needs without a signal: their files go into a folder that the worker doesn't store. */
+const onlineOnly = fileURLToPath(new URL("src/check/", import.meta.url)).replaceAll("\\", "/");
 
 /** What a build in another language has of its own: the texts, `LANGUAGE`, and a page with `<html lang>` and a name. */
 function inLanguage(): Plugin {
@@ -50,9 +53,11 @@ export default defineConfig(({ command }) => ({
     outDir: "../static/app",
     // The English build comes first and starts from nothing
     emptyOutDir: english,
-    assetsDir: english ? "assets" : `assets/${language}`,
+    assetsDir: assets,
     rolldownOptions: {
       output: {
+        chunkFileNames: ({ facadeModuleId }) =>
+          `${assets}/${facadeModuleId?.startsWith(onlineOnly) ? "online/" : ""}[name]-[hash].js`,
         codeSplitting: {
           groups: [
             // The map library's script in a file of its own, which keeps its name while only our code or what is left out

@@ -116,6 +116,17 @@ class AcceptedTests(ClientErrorTestCase):
         self.assertEqual(mail.outbox[0].subject, f"[SlopeLog] TypeError in static/app/assets/de/{ASSET}")
         self.assertIn(f"  static/app/assets/de/{ASSET}:3:14\n", mail.outbox[0].body)
 
+    def test_a_script_that_is_not_stored(self):
+        for folder in ("", "de/"):
+            name = f"{folder}online/{ASSET}"
+            with self.subTest(name=name):
+                (self.assets / folder / "online").mkdir()
+                (self.assets / name).write_text("x")
+                with self.queue() as queued:
+                    self.assertEqual(self.post(self.body(asset=name)).status_code, 204)
+                send_error_report(queued[0])
+                self.assertEqual(mail.outbox[-1].subject, f"[SlopeLog] TypeError in static/app/assets/{name}")
+
     def test_every_name_route_and_script(self):
         fields = ClientErrorIn.model_json_schema()["properties"]
         with override_settings(ERROR_REPORT_EMAIL=""):
@@ -200,6 +211,10 @@ class RefusedTests(ClientErrorTestCase):
                 f"de/folder/{ASSET}",
                 f"de/../{ASSET}",
                 f"de/../de/{ASSET}",
+                f"online/../{ASSET}",
+                f"online/de/{ASSET}",
+                f"online/online/{ASSET}",
+                f"online/{ASSET}",
                 f"../assets/{ASSET}",
                 f"de\\{ASSET}",
                 "de/missing.js",

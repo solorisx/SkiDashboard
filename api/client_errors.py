@@ -67,8 +67,8 @@ class ClientErrorIn(Schema):
         "/settings/strava",
         "*",
     ]
-    # The folder of a language, and no other "/": the name cannot leave the asset folder
-    asset: str = Field(max_length=100, pattern=r"^(?:(?:de|fr)/)?[A-Za-z0-9_.-]+\.m?js$")
+    # The folders of a language and of what isn't stored, and no other "/": the name cannot leave the asset folder
+    asset: str = Field(max_length=100, pattern=r"^(?:(?:de|fr)/)?(?:online/)?[A-Za-z0-9_.-]+\.m?js$")
     line: int = Field(strict=True, ge=1, le=1_000_000)
     column: int = Field(strict=True, ge=1, le=10_000_000)
 
