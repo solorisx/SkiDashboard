@@ -173,7 +173,7 @@ NOT_MEMBERS = (
 )
 POLAR_STORED = (
     "Polar, if connected: access tokens and alpine ski and snowboard days with GPS track, times, heights, heart rate "
-    "and device. Also the numbers of recent ski sessions without a track.",
+    "and device. Also Polar's numbers for recent ski sessions without a track.",
     "Polar, falls verbunden: Zugriffstokens und Tage der Sportarten Ski alpin und Snowboard mit GPS-Spur, Zeiten, "
     "Höhen, Herzfrequenz und Gerät. Auch die Nummern der letzten Skitrainings ohne GPS-Spur.",
     "Polar, s’il est connecté : jetons d’accès et journées de ski alpin et de snowboard avec tracé GPS, heures, "
