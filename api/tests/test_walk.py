@@ -676,6 +676,10 @@ class RealApiWalk(TestCase):
         queue = patch("activities.strava_link.sync_user_activities_task.delay")
         queue.start()
         self.addCleanup(queue.stop)
+        # Nor Polar
+        look = patch("activities.tasks.look_at_polar_task.apply_async")
+        look.start()
+        self.addCleanup(look.stop)
         # A disconnect revokes nothing: there is no token, and no way out
         revoke = patch("activities.strava_link.disconnect_strava", return_value=True)
         revoke.start()
