@@ -9,7 +9,7 @@ Replaces two parts of [ADR-0019](0019-polar-as-a-provider.md): "Disconnecting โ€
 
 ## Context
 
-After disconnecting Strava, all its days stay; ADR-0019 planned the same for Polar, and a separate command to take Polar's data out if the agreement ends. The owner wants one function that removes what came from one source, offered as a question when disconnecting: for Polar yes by default, for the others no.
+After disconnecting Strava, all its days stay; ADR-0019 planned the same for Polar, and a separate command to take Polar's data out if the agreement ends. The owner wants one function that removes what came from one source, offered as a question when disconnecting.
 
 A day can have several sources: one it is made from, and others attached (ADR-0001 ยง3).
 
@@ -21,14 +21,14 @@ Simple for the user. Whoever wants the days gone deletes them one by one.
 ### B: Always delete them
 One rule, but a person who only changes the service loses names and corrections without being asked.
 
-### C: Ask, with a default per source; one function behind it
+### C: Ask, with yes as the default; one function behind it
 One more choice in the question. The command for all users becomes a loop over the same function.
 
 ## Decision
 
 **C.**
 
-**The question** when disconnecting has one more box: "Also delete the 42 ski days from Polar". It is ticked for Polar and not for Strava. It isn't there without such days. Files have no connection, so nothing changes for them. The text says what goes: names given, corrected rides, and that this can't be undone. Season passes and prices stay; badges, trips and totals are recalculated.
+**The question** when disconnecting has one more box: "Also delete the 42 ski days from Polar". It is ticked, for Polar and for Strava. It isn't there without such days. Files have no connection, so nothing changes for them. The text says what goes: names given, corrected rides, and that this can't be undone. Season passes and prices stay; badges, trips and totals are recalculated.
 
 **What goes** is every day made from this source, with its track and corrections, and every copy of this source attached to another day. That other day stays as it is.
 
@@ -42,7 +42,7 @@ One more choice in the question. The command for all users becomes a loop over t
 
 **If the agreement with Polar ends,** a command calls the same function for every user with Polar data, whatever they chose. It also removes the connections and the notes of deleted days. Without its flag it only counts. It can be repeated. Backups: as in ADR-0019.
 
-**The default for Strava** was decided by the owner, see solorisx/slopelog-planning#449.
+**The default** is the same for every service, decided by the owner on 2026-12-27. Whoever wants to keep the days unticks the box.
 
 ## Consequences
 
@@ -56,5 +56,7 @@ One more choice in the question. The command for all users becomes a loop over t
 
 ## Open questions
 
-1. Do days that the user deleted one by one stay away after connecting again? *Proposed: yes.*
-2. Is one more line on the page, for days that were kept, wanted? *Proposed: yes; it also replaces any bookkeeping for a removal that was lost.*
+None. Answered by the owner on 2026-12-27:
+
+1. Days that the user deleted one by one stay away after connecting again. *Yes.*
+2. One more line on the page, for days that were kept. *Yes; it also replaces any bookkeeping for a removal that was lost.*
