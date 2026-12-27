@@ -1,4 +1,4 @@
-"""Two new tables and two nullable columns for Polar (ADR-0019).
+"""Two new tables for Polar (ADR-0019).
 
 Both foreign keys are ON DELETE CASCADE in the database, so that a release that doesn't know the tables can delete
 accounts and days. As in core/0015: created without the constraints, which SQL adds and only the state then shows.
@@ -10,13 +10,14 @@ from django.conf import settings
 from django.db import migrations, models
 
 
+# The source table first: a long import can hold it, and logins must not wait for auth_user meanwhile
 ADD_CASCADES = """
-ALTER TABLE activities_polarconnection
-    ADD CONSTRAINT activities_polarconnection_user_id_fk_cascade FOREIGN KEY (user_id)
-    REFERENCES auth_user (id) ON DELETE CASCADE DEFERRABLE INITIALLY DEFERRED;
 ALTER TABLE activities_storedtrack
     ADD CONSTRAINT activities_storedtrack_source_id_fk_cascade FOREIGN KEY (source_id)
     REFERENCES activities_activitysource (id) ON DELETE CASCADE DEFERRABLE INITIALLY DEFERRED;
+ALTER TABLE activities_polarconnection
+    ADD CONSTRAINT activities_polarconnection_user_id_fk_cascade FOREIGN KEY (user_id)
+    REFERENCES auth_user (id) ON DELETE CASCADE DEFERRABLE INITIALLY DEFERRED;
 """
 DROP_CASCADES = """
 ALTER TABLE activities_storedtrack DROP CONSTRAINT activities_storedtrack_source_id_fk_cascade;
@@ -27,21 +28,11 @@ ALTER TABLE activities_polarconnection DROP CONSTRAINT activities_polarconnectio
 class Migration(migrations.Migration):
 
     dependencies = [
-        ("activities", "0038_area_badges"),
+        ("activities", "0039_ignored_source_times"),
         migrations.swappable_dependency(settings.AUTH_USER_MODEL),
     ]
 
     operations = [
-        migrations.AddField(
-            model_name="ignoredsource",
-            name="end",
-            field=models.DateTimeField(blank=True, null=True),
-        ),
-        migrations.AddField(
-            model_name="ignoredsource",
-            name="start",
-            field=models.DateTimeField(blank=True, null=True),
-        ),
         migrations.AlterField(
             model_name="activitysource",
             name="provider",

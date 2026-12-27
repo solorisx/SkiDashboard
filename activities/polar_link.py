@@ -2,6 +2,9 @@
 
 Polar replaces the refresh token at each refresh, so every write of tokens takes the lock of the row. Of an error only
 the type is logged: its attributes can hold what Polar sent.
+
+``arcticlink`` and ``httpx`` are imported where they are used: they take about 12 MB in each process, also while Polar
+is off.
 """
 
 import logging
@@ -9,17 +12,6 @@ import time
 from contextlib import contextmanager
 from datetime import timedelta
 
-import httpx
-from arcticlink import (
-    AccessLinkError,
-    OAuthClient,
-    OAuthError,
-    Scope,
-    Token,
-    build_authorization_url,
-    generate_state,
-    parse_authorization_response,
-)
 from django.conf import settings
 from django.db import transaction
 from django.urls import reverse
@@ -32,8 +24,6 @@ logger = logging.getLogger(__name__)
 # Session key: the state sent to Polar, the user's id and the time
 CONNECTING = "polar_connecting"
 CONNECT_SECONDS = 600
-# The row is locked while a token is refreshed, and an account deletion waits at most 5 s for its locks
-TIMEOUT = httpx.Timeout(3, connect=2)
 # An access token lasts an hour
 REFRESH_MARGIN = timedelta(minutes=5)
 
@@ -53,7 +43,11 @@ def _callback_url(request):
 
 @contextmanager
 def _oauth(redirect_uri=None):
-    with httpx.Client(timeout=TIMEOUT) as client:
+    import httpx
+    from arcticlink import OAuthClient
+
+    # The row is locked while a token is refreshed, and an account deletion waits at most 5 s for its locks
+    with httpx.Client(timeout=httpx.Timeout(3, connect=2)) as client:
         yield OAuthClient(
             settings.POLAR_CLIENT_ID, settings.POLAR_CLIENT_SECRET, redirect_uri=redirect_uri, http_client=client
         )
@@ -74,9 +68,14 @@ def _fields(token):
     }
 
 
+def _code(exc):
+    """The error code of an ``OAuthError``, None for any other error."""
+    return getattr(exc, "error", None)
+
+
 def _log(step, user, exc):
     # Refused credentials stop every user's imports: an ERROR, so it is mailed
-    refused = isinstance(exc, OAuthError) and exc.error == "invalid_client"
+    refused = _code(exc) == "invalid_client"
     logger.log(
         logging.ERROR if refused else logging.WARNING,
         "Polar: %s failed for user %s: %s%s",
@@ -89,6 +88,8 @@ def _log(step, user, exc):
 
 def start(request):
     """The address at Polar where the signed-in user allows the access."""
+    from arcticlink import Scope, build_authorization_url, generate_state
+
     state = generate_state()
     request.session[CONNECTING] = [state, request.user.pk, int(time.time())]
     return build_authorization_url(
@@ -105,10 +106,12 @@ def finish(request):
     user = request.user
     if not user.is_authenticated or user.pk != user_id or time.time() - started > CONNECT_SECONDS:
         return "failed"
+    from arcticlink import AccessLinkError, parse_authorization_response
+
     try:
         code = parse_authorization_response(request.get_full_path(), expected_state=state)
     except AccessLinkError as exc:
-        if isinstance(exc, OAuthError) and exc.error == "access_denied":
+        if _code(exc) == "access_denied":
             return "cancelled"
         _log("connecting", user, exc)
         return "failed"
@@ -138,6 +141,8 @@ def access_token(user):
     rows = PolarConnection.objects.filter(user=user)
     if token := _lasting_token(rows.first()):
         return token
+    from arcticlink import Token  # before the lock
+
     with transaction.atomic(durable=True):
         # Read again under the lock: another caller may have saved new tokens meanwhile
         connection = rows.select_for_update().first()
@@ -149,7 +154,7 @@ def access_token(user):
                 fields = _fields(oauth.refresh(old))
         except Exception as exc:
             _log("refresh", user, exc)
-            revoked = isinstance(exc, OAuthError) and exc.error == "invalid_grant"
+            revoked = _code(exc) == "invalid_grant"
             fields = {"reconnect": True} if revoked else {}
         if fields:
             rows.update(**fields)

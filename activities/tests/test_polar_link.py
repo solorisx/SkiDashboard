@@ -23,6 +23,7 @@ from activities.tests.helpers import make_activity
 from activities.tests.test_strava_token import WAIT_SECONDS, Call
 from core import account_deletion
 from core.export import _general
+from core.logging_filters import RedactSecretsFilter
 
 SECRET = "invented-client-secret"
 SECRETS = (SECRET, "access-", "refresh-", "code-", "foreign-text")
@@ -393,6 +394,8 @@ class AccessTokenTests(PolarMixin, TransactionTestCase):
         self.assertTrue(entered.wait(WAIT_SECONDS))
         deletion = Call(lambda: account_deletion.delete_account(self.user.pk))
         self.assertTrue(self.somebody_waits())
+        # Longer than DELETE_LOCK_TIMEOUT: only the lock taken before the rows are deleted waits this long
+        time.sleep(1.5)
         release.set()
         self.assertEqual((refresh.finish().result, refresh.error), ("access-1", None))
         self.assertIsNone(deletion.finish().error)
@@ -419,6 +422,11 @@ class PrivacyTests(PolarMixin, TestCase):
             },
         )
         self.assert_nothing_secret(json.dumps(data))
+
+    def test_the_log_filter_knows_the_client_secret(self):
+        record = logging.LogRecord("tests", logging.WARNING, "", 0, "sent %s", (SECRET,), None)
+        RedactSecretsFilter().filter(record)
+        self.assertEqual(record.getMessage(), "sent [redacted]")
 
     def test_the_http_client_does_not_log_addresses(self):
         for name in ("httpx", "httpcore.connection", "httpcore.http11"):
