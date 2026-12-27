@@ -459,7 +459,8 @@ test.each(["/", "/days/7", "/more", "/feedback", "/nowhere"])("%s: with a day fr
   await vi.waitFor(() => expect(credits()).toHaveLength(1));
   const feedback = screen.queryByRole("link", { name: t("feedback.link") });
   expect(feedback === null).toBe(path === "/feedback");
-  expect(credits()[0]!.nextElementSibling).toBe(feedback?.parentElement ?? document.querySelector("div.sticky[aria-live]"));
+  // In one paragraph, the credit first
+  expect(credits()[0]!.nextElementSibling).toBe(feedback);
 });
 
 test.each(["/", "/feedback"])("%s: without one Polar is nowhere named", async (path) => {
