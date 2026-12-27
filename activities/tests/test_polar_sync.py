@@ -32,18 +32,18 @@ from activities.models import (
     PolarConnection,
     StoredTrack,
 )
+from activities.sport_types import IMPORTED_TYPES
 from activities.sources import USER_IMPORT_LOCK_NAMESPACE, ensure_source, restore_ignored
 from core.models import UserProfile
 
 from .regression.resort import build_resort
 from .regression.tracks import day as invented_day
 from .test_ingest_uploads import imports_locked, make_activity
-from .test_polar_link import PolarMixin, polar_settings
+from .test_polar_link import PolarMixin
 from .test_strava_attach import strava_payload
 from .test_strava_token import WAIT_SECONDS, Call
 
-SKI, BOARD, RUN = "901", "902", "903"  # not Polar's numbers
-SPORTS = {SKI: "AlpineSki", BOARD: "Snowboard"}
+SKI, BOARD, TELEMARK, BACKCOUNTRY, RUN = "7", "22", "112", "113", "903"  # only the last is invented
 HOUR = timedelta(hours=1)
 DEVICE = "Invented Watch"
 
@@ -82,7 +82,7 @@ def make_exercise(track, sport=SKI, offset=None, **changes):
     return {**exercise, **changes}
 
 
-def make_session(number, *exercises, offset=None, **changes):
+def make_session(number, *exercises, offset=0, **changes):
     session = {
         "identifier": {"id": f"session-{number}"},
         "startTime": min(e["startTime"] for e in exercises),
@@ -107,7 +107,6 @@ def parsed(*sessions):
     return TrainingSessionListResponse.model_validate({"trainingSessions": list(sessions)}).training_sessions
 
 
-@mock.patch.dict(polar.SPORTS, SPORTS)
 class ReadTests(SimpleTestCase):
     """``ingest/polar.py``: from Polar's answer to a track."""
 
@@ -153,7 +152,7 @@ class ReadTests(SimpleTestCase):
         self.assertIsNone(track.avg_heart_rate, "it is of the run too")
 
     def test_offsets(self):
-        for own, of_session in ((60, None), (-420, None), (None, 60), (None, -420), (60, -420), (None, None), (0, 60)):
+        for own, of_session in ((60, None), (-420, None), (None, 60), (None, -420), (60, -420), (0, None), (0, 60)):
             with self.subTest(exercise=own, session=of_session):
                 offset = own if own is not None else of_session
                 exercise = make_exercise(make_track(self.start), offset=offset)
@@ -164,6 +163,46 @@ class ReadTests(SimpleTestCase):
                 if own is None or of_session is None:
                     (found,) = polar.listed(parsed(session))
                     self.assertEqual((found.start, found.end), (self.start, self.start + HOUR))
+
+    def test_no_offset_is_unknown(self):
+        exercise = make_exercise(make_track(self.start))
+        session = make_session(1, exercise, offset=None)
+        self.assertEqual(polar.listed(parsed(session)), [])
+        self.assertEqual(polar.listed(parsed({**session, "stopTime": None, "durationMillis": 1000})), [])
+        self.refused(session, files.MSG_TOO_FEW_POINTS)
+
+    def test_the_offset_of_another_exercise(self):
+        ski = make_exercise(make_track(self.start), offset=60)
+        run = make_exercise(make_track(self.start + HOUR), RUN, offset=60, timezoneOffsetMinutes=60)
+        session = make_session(1, ski, run, offset=None)
+        (found,) = polar.listed(parsed(session))
+        self.assertEqual((found.start, self.read(session).start_time), (self.start, self.start))
+
+    def test_a_route_that_starts_later(self):
+        exercise = make_exercise(make_track(self.start), offset=60)
+        exercise["routes"]["route"]["startTime"] = local(self.start + HOUR / 2, 60)
+        track = self.read(make_session(1, exercise, offset=60))
+        self.assertEqual(track.start_time, self.start + HOUR / 2)
+
+    def test_sports(self):
+        for sport, expected in ((SKI, "AlpineSki"), (BOARD, "Snowboard")):
+            session = make_session(1, make_exercise(make_track(self.start), sport))
+            self.assertEqual(len(polar.listed(parsed(session))), 1)
+            self.assertEqual(self.read(session).sport_type, expected)
+        self.assertEqual(set(polar.SPORTS.values()), set(IMPORTED_TYPES))
+        for sport in (TELEMARK, BACKCOUNTRY):
+            session = make_session(1, make_exercise(make_track(self.start), sport))
+            self.assertEqual(polar.listed(parsed(session)), [])
+
+    def test_the_sport_of_the_exercise_counts(self):
+        session = make_session(1, make_exercise(make_track(self.start), BOARD), sport={"id": SKI})
+        self.assertEqual(self.read(session).sport_type, "Snowboard")
+
+    def test_the_first_point_has_no_elapsed_time(self):
+        good = {"longitude": 8.0, "latitude": 46.0, "altitude": 1500.0}
+        points = [good, {**good, "elapsedMillis": 1000}, good, {**good, "elapsedMillis": 2000}]
+        track = self.read(self.with_points(points))
+        self.assertEqual([(p.time - self.start).total_seconds() for p in track.points], [0, 1, 2])
 
     def test_a_day_over_midnight_utc(self):
         start = datetime(2026, 1, 10, 22, tzinfo=timezone.utc)
@@ -262,7 +301,6 @@ class SyncTestCase(PolarMixin, TransactionTestCase):
     def setUp(self):
         super().setUp()
         cache.clear()
-        self.enterContext(mock.patch.dict(polar.SPORTS, SPORTS))
         self.queued = self.start_patch("activities.tasks.look_at_polar_task.apply_async")
         self.mail = self.start_patch("activities.tasks.send_activity_summary_email_task.delay")
         self.start_patch("activities.tasks.refresh_badges_task.delay")
@@ -423,6 +461,24 @@ class LookTests(SyncTestCase):
         self.assertIn(("polar", "session-4", False), self.sources())
         self.assertFalse(StoredTrack.objects.exists())
         self.assertEqual(self.row().tries, {})
+
+    def test_a_session_without_an_offset_is_passed_over(self):
+        unknown = make_session(1, make_exercise(make_track(self.start)), offset=None)
+        self.sessions = [unknown, simple_session(2, self.start - timedelta(days=1))]
+        with self.assertNoLogs("activities.polar_sync", "WARNING"):
+            self.assertIsNone(self.look())
+            self.assertEqual(self.asked(), [False, True])
+            self.assertIsNone(self.look())
+        self.assertEqual(self.asked(), [False])
+        self.assertEqual((self.sources(), self.row().tries), ([("polar", "session-2", True)], {}))
+        self.assertIsNotNone(self.row().last_looked_on)
+
+    def test_a_day_without_heart_rate(self):
+        self.sessions = [simple_session(1, self.start, hrAvg=None, hrMax=None)]
+        self.look()
+        activity, stored = Activity.objects.get(), StoredTrack.objects.get()
+        for day in (activity, stored):
+            self.assertEqual((day.avg_heart_rate, day.max_heart_rate), (None, None))
 
     def test_one_day_per_run_newest_first(self):
         days = [self.start - timedelta(days=n) for n in range(3)]
@@ -821,12 +877,11 @@ class WhenTests(SyncTestCase):
         self.look()
         self.assertEqual(len(self.requests), 1)
 
-    def test_not_set_up_or_sports_open(self):
+    def test_not_set_up(self):
         self.sessions = [simple_session(1, self.start)]
         for off in (
             override_settings(POLAR_CLIENT_ID=""),
             override_settings(POLAR_CLIENT_SECRET=""),
-            mock.patch.dict(polar.SPORTS, clear=True),
         ):
             with self.subTest(off), off:
                 self.assertEqual(self.tick(), [])
@@ -839,14 +894,6 @@ class WhenTests(SyncTestCase):
         PolarConnection.objects.all().delete()
         self.assertIsNone(self.look())
         self.assertEqual(self.requests, [])
-
-
-class SportsAreOpenTests(SimpleTestCase):
-    def test_nothing_runs_before_the_ids_are_known(self):
-        """Goes when solorisx/slopelog-planning#648 has given them."""
-        self.assertEqual(polar.SPORTS, {})
-        with polar_settings:
-            self.assertFalse(polar_sync.enabled())
 
 
 class ReprocessTests(SyncTestCase):

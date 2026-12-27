@@ -1,13 +1,13 @@
 """Polar's training sessions as ``Track`` (ADR-0019). No database, no requests.
 
-What Polar's answers look like is assumed here and nowhere else, from its documentation and not yet from a real account
-(solorisx/slopelog-planning#648):
+What Polar's answers look like is known here and nowhere else (tried in solorisx/slopelog-planning#648):
 
-- the sport ids (``SPORTS``), and that the plain list names the sport, of the session or of its exercises
-- start and stop, also of a route, are local time; UTC is that minus the offset in minutes, and no offset means 0
-- the feature ``routes`` brings the points, each with milliseconds since the start of its route
-- the session has the average and highest heart rate, also without another feature
-- the heights of the points are good enough to find lifts
+- the plain list names the sport, of the session and of its exercises. With several sports the two differ
+- start and stop, also of a route, are local time; UTC is that minus the offset in minutes. No offset means that it is
+  unknown, not zero: such a session is left out
+- the feature ``routes`` brings the points, each with milliseconds since the start of its route, the first without
+- heights are whole metres, without gaps. Not yet seen from a real watch (solorisx/slopelog-planning#656)
+- the average and highest heart rate can be missing at the session
 """
 
 from __future__ import annotations
@@ -17,6 +17,8 @@ import json
 import math
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
+
+from activities.sport_types import ALPINE_SKI, SNOWBOARD
 
 from .files import (
     CREATOR_MAX_LENGTH,
@@ -36,8 +38,8 @@ from .files import (
 from .track import Track, TrackPoint
 
 PROVIDER = "polar"
-# Polar's sport id, as text, to "AlpineSki" or "Snowboard". Empty: not known yet, so nothing is asked of Polar
-SPORTS: dict[str, str] = {}
+# Polar's sport id to the activity type. Telemark (112) and backcountry (113) stay out
+SPORTS = {"7": ALPINE_SKI, "22": SNOWBOARD}
 # What to ask for besides the plain list, to read a track
 FEATURES = ("routes",)
 
@@ -68,12 +70,14 @@ def _sport(exercise, session) -> str | None:
     return SPORTS.get(sport.id) if sport else None
 
 
-def _utc(local: datetime, *owners) -> datetime:
-    """``local`` in UTC, by the offset of the first of ``owners`` that has one."""
+def _utc(local: datetime, *owners) -> datetime | None:
+    """``local`` in UTC, by the offset of the first of ``owners`` that has one. None if none has."""
     if local.tzinfo is not None:
         return local.astimezone(timezone.utc)
     offsets = (owner.timezone_offset_minutes for owner in owners)
-    offset = next((offset for offset in offsets if offset is not None), 0)
+    offset = next((offset for offset in offsets if offset is not None), None)
+    if offset is None:
+        return None
     return local.replace(tzinfo=timezone.utc) - timedelta(minutes=offset)
 
 
@@ -88,10 +92,14 @@ def listed(sessions) -> list[Session]:
             continue
         try:
             start = _utc(session.start_time, session, *session.exercises)
+            if start is None:
+                continue
             if session.stop_time:
                 end = _utc(session.stop_time, session, *session.exercises)
             else:
                 end = start + timedelta(milliseconds=session.duration_millis or 0)
+            if end is None:
+                continue
         except OverflowError:
             continue
         if start.year not in YEARS or end - start > MAX_DURATION:
@@ -140,15 +148,18 @@ def _legs(session):
         route = exercise.routes.route if exercise.routes else None
         if sport and route and route.way_points:
             local = route.start_time or exercise.start_time or session.start_time
-            yield _utc(local, exercise, session), route.way_points, sport
+            # By any offset of the session, as ``listed``
+            if start := _utc(local, exercise, session, *session.exercises):
+                yield start, route.way_points, sport
 
 
 def _add_points(track: Track, start: datetime, points) -> None:
     """Add what has a position and a later time than the point before."""
     since = round((start - EPOCH) / MILLISECOND)  # whole milliseconds, as they are stored
-    for point in points:
+    for number, point in enumerate(points):
         lat, lon = point.latitude, point.longitude
-        if point.elapsed_millis is None or lat is None or lon is None or not (abs(lat) <= 90 and abs(lon) <= 180):
+        elapsed = 0 if number == 0 and point.elapsed_millis is None else point.elapsed_millis
+        if elapsed is None or lat is None or lon is None or not (abs(lat) <= 90 and abs(lon) <= 180):
             continue
         # To the centimetre: more digits are noise, and twice the size once stored
         lat, lon = round(lat, 7), round(lon, 7)
@@ -156,7 +167,7 @@ def _add_points(track: Track, start: datetime, points) -> None:
             continue
         height = point.altitude
         height = round(height, 2) if height is not None and math.isfinite(height) else None
-        time = EPOCH + (since + point.elapsed_millis) * MILLISECOND
+        time = EPOCH + (since + elapsed) * MILLISECOND
         if track.points and time - track.start_time > MAX_DURATION:
             raise FileParseError(MSG_TOO_LONG)
         track.extend([TrackPoint(time=time, lat=lat, lon=lon, altitude=height)])

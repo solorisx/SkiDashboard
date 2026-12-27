@@ -58,7 +58,7 @@ POLAR = ActivitySource.Provider.POLAR
 
 
 def enabled():
-    return polar_link.configured() and bool(polar.SPORTS)
+    return polar_link.configured()
 
 
 def paused():

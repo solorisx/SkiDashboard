@@ -897,7 +897,7 @@ A finding is an `ERROR`, so it is mailed with its class name, on the first day, 
 - Register `https://<host>/accounts/polar/callback/` as redirect address at Polar, for each host that users sign in on. It ends at `/app/settings?polar=` with `connected`, `cancelled` or `failed`
 - `access_token(user)` refreshes under a lock on the row, in a transaction of its own: call it outside any other. It raises `NoAccess`; `reconnect` on the row says that the user has to connect again
 - `refused` in an ERROR of `activities.polar_link`: Polar doesn't take the client id or secret, for anybody
-- **Sport ids:** `SPORTS` in `activities/ingest/polar.py`. While it is empty, no look is queued and nothing is asked. All that is assumed about Polar's answers stands at the top of that file
+- **Polar's answers:** what is known about them stands at the top of `activities/ingest/polar.py`, the sport ids in `SPORTS`. A session without a time offset is left out, as its time is unknown
 - **Looks:** `look_at_polar_task` lists the last 30 days and imports one new day; while more wait, it queues itself. The `scheduled_strava_sync` tick queues users not looked at for 3 hours (at most 50, 10 s apart), `POST /api/v1/polar/look` the user's own. A session that overlaps a day that is here is attached without a further request, one of a deleted day is left out
 - **Trouble:** a session without a usable track is tried in three looks (`tries`). A 429 stops all looks for 15 minutes (`zz-polar:pause`), a 403 sets `reconnect`, anything else waits for the next look. The log has the type of the error only
 - **Processing again** reads `StoredTrack` (format: `pack` in `activities/ingest/polar.py`), also after disconnecting or with empty settings

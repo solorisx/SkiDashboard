@@ -10,7 +10,6 @@ from django.test import Client, TestCase, override_settings
 from django.utils import timezone
 
 from activities import polar_sync
-from activities.ingest import polar
 from activities.models import Activity, PolarConnection
 
 from .support import make_activity
@@ -66,7 +65,6 @@ class PolarTests(TestCase):
 
     queue_error = None
 
-    @mock.patch.dict(polar.SPORTS, {"901": "AlpineSki"})
     def test_look(self):
         cache.clear()
         self.make_connection(self.other)
@@ -93,7 +91,6 @@ class PolarTests(TestCase):
         for reason in ("opened", "button"):
             self.assertEqual(self.look(reason), (409, []))
 
-    @mock.patch.dict(polar.SPORTS, {"901": "AlpineSki"})
     def test_look_while_polar_takes_no_requests(self):
         cache.clear()
         self.make_connection(self.user)
@@ -103,13 +100,6 @@ class PolarTests(TestCase):
         self.assertEqual(self.answer["Retry-After"], "900")
         cache.clear()
         self.assertEqual(self.look("button"), (204, [0]))
-
-    def test_look_while_the_sport_ids_are_open(self):
-        cache.clear()
-        self.make_connection(self.user)
-        with mock.patch.dict(polar.SPORTS, clear=True):
-            for reason in ("opened", "button"):
-                self.assertEqual(self.look(reason), (204, []))
 
     def test_connect_names_no_secret(self):
         self.assertNotIn(b"invented-secret", self.client.post(CONNECT).content)
