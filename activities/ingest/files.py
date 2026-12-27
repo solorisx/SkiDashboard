@@ -5,11 +5,10 @@ Everything here handles untrusted input. Pure functions only: no DB, no network,
 
 from __future__ import annotations
 
-import gzip
 import hashlib
-import io
 import logging
 import math
+import re
 import xml.etree.ElementTree as ET
 import zlib
 from dataclasses import replace
@@ -60,20 +59,30 @@ class FileParseError(ValueError):
     """An uploaded file could not be turned into a Track. The message is safe to show to the user."""
 
 
+ZEROS = re.compile(rb"\0*")
+
+
 def gunzip_capped(data: bytes) -> Optional[bytes]:
     """Decompress a gzip file, all its members, without ever holding more than the file limit.
 
     None if it is incomplete or too big; ``zlib.error`` if it is damaged or other bytes than zeros follow it.
     """
-    if not data:
-        return None
-    try:
-        raw = gzip.GzipFile(fileobj=io.BytesIO(data)).read(MAX_FILE_BYTES + 1)
-    except EOFError:
-        return None
-    except gzip.BadGzipFile:
-        raise zlib.error("Not a readable gzip file") from None
-    return raw if len(raw) <= MAX_FILE_BYTES else None
+    # Not gzip.GzipFile: since Python 3.12 it takes seconds for a file of very many small members
+    view, start, parts, room = memoryview(data), 0, [], MAX_FILE_BYTES + 1
+    while start == 0 or start < len(view):
+        member = zlib.decompressobj(wbits=31)
+        while not member.eof:
+            sent = view[start : start + 16384]
+            if not sent:
+                return None
+            part = member.decompress(sent, room)
+            start += len(sent) - len(member.unused_data)
+            room -= len(part)
+            if not room:
+                return None
+            parts.append(part)
+        start = ZEROS.match(data, start).end()  # padding after a member
+    return b"".join(parts)
 
 
 def _local(tag: str) -> str:
