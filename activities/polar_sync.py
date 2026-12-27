@@ -285,6 +285,8 @@ def _capped(parts, encoding):
             raise FileParseError from exc
         if len(body) > MAX_ANSWER_BYTES:
             raise FileParseError(MSG_TOO_LARGE)
+        if unpacker and unpacker.eof:  # zlib would keep whatever follows
+            break
     if body.count(b"{") + body.count(b"[") > MAX_ANSWER_OBJECTS:
         raise FileParseError(MSG_TOO_LARGE)
     return bytes(body)

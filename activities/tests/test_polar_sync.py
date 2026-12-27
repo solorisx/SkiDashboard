@@ -626,6 +626,12 @@ class ErrorTests(SyncTestCase):
                 polar_sync._capped([packed], "gzip")
             self.assertLess(tracemalloc.get_traced_memory()[1], 5_000_000)
 
+    def test_nothing_is_read_after_the_end_of_the_packed_data(self):
+        packed = gzip.compress(b"{}")
+        parts = iter([packed[:5], packed[5:] + b"more", b"more", b"more"])
+        self.assertEqual(polar_sync._capped(parts, "gzip"), b"{}")
+        self.assertEqual(list(parts), [b"more", b"more"])
+
     def test_too_many_objects(self):
         points = self.sessions[0]["exercises"][0]["routes"]["route"]["wayPoints"]
         points.extend([{}] * 1000)
