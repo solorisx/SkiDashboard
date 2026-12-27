@@ -623,6 +623,7 @@ class SlowBroker:
     """Enough of Redis to take a publish, answering each command after ``delay`` seconds."""
 
     REPLIES = {
+        "HELLO": b"%1\r\n$5\r\nproto\r\n:3\r\n",  # redis-py 8 asks for the newer protocol first
         "PING": b"+PONG\r\n",
         "LLEN": b":0\r\n",
         "SMEMBERS": b"*0\r\n",
