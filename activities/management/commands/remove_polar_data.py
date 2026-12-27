@@ -30,7 +30,7 @@ class Command(BaseCommand):
         self.show(
             {
                 "Files left": result.files_left,
-                "Files that could not be read, in this run": result.files_failed,
+                "Files that failed, in this run": result.files_failed,
                 "Strava days left": result.days_left,
                 "  of users without Strava": result.days_without_strava,
             }

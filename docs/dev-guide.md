@@ -906,7 +906,7 @@ A finding is an `ERROR`, so it is mailed with its class name, on the first day, 
 3. `--rebuild` imports the removed days that have a file or a copy at Strava, without mails and without their corrections. It stops at Strava's limit: repeat it on later days until the numbers stop falling. The Strava days that are left stand among the users' deleted days, as deleted on 1 January 2000, and can be restored there
 4. Make a new backup and delete the older ones that hold Polar data
 
-Until its import a file waits as a pending bulk file: with `BULK_IMPORT_ENABLED` the bulk import may take it first, and its user can cancel it. A file that can't be read is emptied, as with any upload, and counted. A day that Strava no longer has doesn't come back, and leaves no row.
+Until its import a file waits as a pending bulk file: with `BULK_IMPORT_ENABLED` the bulk import may take it first, and its user can cancel it. A file that can't be imported is emptied, as with any upload, and counted; if the day is also at Strava, it is then taken from there. A day with several Strava recordings and no file comes back as separate, overlapping days, as without Polar. A day that Strava no longer has doesn't come back, and leaves no row.
 
 ## Performance Optimization
 

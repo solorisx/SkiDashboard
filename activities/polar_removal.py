@@ -20,7 +20,7 @@ from . import strava_link, strava_quota
 from .ingest.uploads import import_upload
 from .models import Activity, ActivitySource, IgnoredSource, PolarConnection, StoredTrack, UploadedFile
 from .ride_edits import _lock_cache_version
-from .sources import ImportsRunning, lock_user_imports, overlapping_ignored, restore_ignored
+from .sources import ImportsRunning, find_strava_import, lock_user_imports, overlapping_ignored, restore_ignored
 from .tasks import recalculate_completeness_task, sync_strava_activity_task
 from .utils.data_processing import load_analysis_libraries
 
@@ -79,10 +79,11 @@ def remove() -> int:
     """Delete all of Polar's data. Returns for how many users that failed, mostly as an import was running."""
     cache.delete(PAUSE_KEY)
     # First of all, so that no look can write any more: it checks its connection under the import lock
-    for user_id in list(PolarConnection.objects.order_by("user_id").values_list("user_id", flat=True)):
+    connected = list(PolarConnection.objects.order_by("user_id").values_list("user_id", flat=True))
+    for user_id in connected:
         _tried(_forget, user_id)
     users = User.objects.filter(
-        Q(pk__in=PolarConnection.objects.values("user_id"))
+        Q(pk__in=connected)  # also without a day: a look may still be writing the first one
         | Q(pk__in=Activity.objects.filter(sources__provider=POLAR).values("user_id"))
         | Q(pk__in=IgnoredSource.objects.filter(provider=POLAR).values("user_id"))
     )
@@ -115,12 +116,12 @@ def _forget(user_id):
 
 
 def _remove_user(user_id):
-    # Locked in the order of ``delete_day``
+    # Locked in the order of ``delete_account``: the user's row, the import lock, the days
+    _forget(user_id)
     lock_user_imports(user_id)
     days = _polar_days().filter(user_id=user_id).select_for_update(of=("self",)).order_by("pk")
     days = list(days.values_list("pk", flat=True))
     _lock_cache_version(user_id)
-    _forget(user_id)
 
     ignored = IgnoredSource.objects.filter(user_id=user_id, provider=POLAR)
     for start, end in ignored.filter(start__isnull=False, end__isnull=False).values_list("start", "end"):
@@ -146,11 +147,7 @@ def _keep_other_copy(activity):
         strava_ids.insert(0, str(activity.strava_id))
     files = list(_files_of(activity).order_by("pk").values_list("pk", flat=True))
     if not files:
-        rows = [
-            IgnoredSource(user_id=activity.user_id, provider=STRAVA, external_id=external_id, ignored_on=KEPT_ON)
-            for external_id in strava_ids
-        ]
-        IgnoredSource.objects.bulk_create(rows, ignore_conflicts=True)
+        _note_strava_ids(activity.user_id, strava_ids)
         return
     files = UploadedFile.objects.filter(pk__in=files)
     # Without its source the row outlives the day. ``bulk``: it is imported without mail and never given up as lost
@@ -160,6 +157,15 @@ def _keep_other_copy(activity):
     if strava_ids and not files.filter(strava_id__isnull=False).exists():
         oldest = files.order_by("pk").values_list("pk", flat=True).first()
         UploadedFile.objects.filter(pk=oldest).update(strava_id=int(strava_ids[0]))
+
+
+def _note_strava_ids(user_id, strava_ids):
+    """Have these days come from Strava. An id that the user deleted stays deleted."""
+    rows = [
+        IgnoredSource(user_id=user_id, provider=STRAVA, external_id=str(strava_id), ignored_on=KEPT_ON)
+        for strava_id in strava_ids
+    ]
+    IgnoredSource.objects.bulk_create(rows, ignore_conflicts=True)
 
 
 def _recalculate(user_id):
@@ -203,14 +209,19 @@ def _waiting(user):
 
 
 def _import_files(user) -> int:
-    """Returns how many could not be read."""
+    """Returns how many failed. A failed file is empty: a day that is also at Strava is then noted to come from there."""
     failed = 0
     for pk in list(_kept_files().filter(user=user).order_by("pk").values_list("pk", flat=True)):
         try:
             import_upload(pk)
         except Exception as exc:  # also ``ImportsRunning``: the file stays for the next run
             logger.warning("A kept file of user %s not imported: %s", user.pk, type(exc).__name__)
-        failed += UploadedFile.objects.filter(pk=pk, status=UploadedFile.Status.FAILED).exists()
+        file = UploadedFile.objects.filter(pk=pk, status=UploadedFile.Status.FAILED).defer("data").first()
+        if file is None:
+            continue
+        failed += 1
+        if file.strava_id is not None and find_strava_import(user, file.strava_id) is None:
+            _note_strava_ids(user.pk, [file.strava_id])
     return failed
 
 

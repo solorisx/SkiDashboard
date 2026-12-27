@@ -2,6 +2,7 @@
 
 import gzip
 import hashlib
+import threading
 from datetime import timedelta
 from io import StringIO
 from unittest import mock
@@ -10,7 +11,8 @@ from django.contrib.auth import get_user_model
 from django.core import mail
 from django.core.cache import cache
 from django.core.management import CommandError, call_command
-from django.test import TestCase, override_settings
+from django.db import OperationalError, connection, transaction
+from django.test import TestCase, TransactionTestCase, override_settings
 from django.utils import timezone
 from stravalib.exc import ObjectNotFound
 
@@ -27,7 +29,8 @@ from activities.models import (
     Trip,
     UploadedFile,
 )
-from activities.sources import ensure_source, ignored_external_ids
+from activities.sources import ensure_source, ignored_external_ids, lock_user_imports
+from core.account_deletion import delete_account
 from core.models import DataDownload, DataDownloadPart, UserProfile
 
 from .test_badges import DAY, WHEN, RefreshTestCase, reassign_all_badges
@@ -65,7 +68,7 @@ def make_polar(activity, number=1):
     return activity
 
 
-class RemovalTestCase(QuotaTestMixin, StravaApiMixin, TestCase):
+class RemovalMixin(QuotaTestMixin, StravaApiMixin):
     def setUp(self):
         super().setUp()
         cache.clear()
@@ -134,7 +137,7 @@ class RemovalTestCase(QuotaTestMixin, StravaApiMixin, TestCase):
 
 
 @override_settings(CACHES=CACHES)
-class RemoveTests(RemovalTestCase):
+class RemoveTests(RemovalMixin, TestCase):
     def test_without_a_flag_it_only_counts_and_a_second_apply_finds_nothing(self):
         self.connect()
         self.polar_day(0)
@@ -261,7 +264,8 @@ class RemoveTests(RemovalTestCase):
 
     def test_all_connections_go_before_the_first_day(self):
         self.connect()
-        self.connect(self.make_user("b"))
+        connected = self.make_user("b")
+        self.connect(connected)
         self.polar_day()
         remove_user = polar_removal._remove_user
 
@@ -272,12 +276,14 @@ class RemoveTests(RemovalTestCase):
         with mock.patch.object(polar_removal, "_remove_user", side_effect=checked) as removed:
             self.command("--apply")
 
-        removed.assert_called_once_with(self.user.pk)
+        # The second one too: a look may still be writing its first day
+        self.assertEqual([call.args for call in removed.call_args_list], [(self.user.pk,), (connected.pk,)])
 
     def test_a_running_import_leaves_that_user_only(self):
         busy = self.make_user("b")
         kept = self.polar_day(user=busy, files=[None])
         self.connect(busy)
+        noted = IgnoredSource.objects.create(user=busy, provider="polar", external_id="deleted")
         self.polar_day()
 
         with imports_locked(busy.pk), mock.patch.object(polar_removal, "LOCK_TIMEOUT", "100ms"):
@@ -286,6 +292,7 @@ class RemoveTests(RemovalTestCase):
 
         self.assertEqual(raised.exception.returncode, 1)
         self.assertEqual(Activity.objects.get(), kept)
+        self.assertEqual(IgnoredSource.objects.get(), noted)
         self.assertEqual(UploadedFile.objects.get().status, "attached")
         self.assertFalse(PolarConnection.objects.exists())  # it needs no import lock
 
@@ -317,7 +324,7 @@ class RemoveTests(RemovalTestCase):
 
 
 @override_settings(CACHES=CACHES)
-class RebuildTests(RemovalTestCase):
+class RebuildTests(RemovalMixin, TestCase):
     def test_a_day_comes_back_from_its_files_with_its_strava_id_and_without_mail(self):
         old = self.polar_day(files=[None, None], strava=[42])
 
@@ -346,8 +353,21 @@ class RebuildTests(RemovalTestCase):
 
         numbers = self.numbers("--rebuild")
 
-        self.assertEqual((numbers["Files left"], numbers["Files that could not be read, in this run"]), (0, 1))
+        self.assertEqual((numbers["Files left"], numbers["Files that failed, in this run"]), (0, 1))
         self.assertFalse(Activity.objects.exists())
+
+    def test_a_day_whose_file_fails_comes_from_strava_instead(self):
+        self.polar_day(files=[None], strava=[42])
+        self.polar_day(9, files=[43], strava=[43])
+        self.command("--apply")
+        self.load.side_effect = [strava_payload(), fault(500)]
+
+        with mock.patch.object(uploads, "process_track", side_effect=OperationalError("lost")):
+            numbers = self.numbers("--rebuild")
+
+        self.assertEqual(numbers["Files that failed, in this run"], 2)
+        self.assertEqual(Activity.objects.get().strava_id, 42)
+        self.assertEqual(self.kept_rows(), ["43"])
 
     def test_a_day_with_only_strava_comes_back_quietly(self):
         self.polar_day(strava=[42])
@@ -356,13 +376,16 @@ class RebuildTests(RemovalTestCase):
         self.assertEqual(ignored_external_ids(self.user, "strava"), {"42"})
         self.completeness.reset_mock()
 
-        with mock.patch("activities.tasks.send_activity_summary_email_task.delay") as summary:
+        with (
+            mock.patch("activities.tasks.send_activity_summary_email_task.delay") as summary,
+            mock.patch("activities.tasks.update_strava_description_task.delay") as description,
+        ):
             numbers = self.numbers("--rebuild")
 
         self.assertEqual(Activity.objects.get().strava_id, 42)
         self.assertFalse(IgnoredSource.objects.exists())
         summary.assert_not_called()
-        self.describe.assert_not_called()
+        description.assert_not_called()
         self.assertEqual(set(numbers.values()), {0})
         self.completeness.assert_called_once_with(user_id=self.user.pk)
 
@@ -483,6 +506,64 @@ class RebuildTests(RemovalTestCase):
         self.assertEqual(self.waiting_files(), [waiting.pk])
         self.assertTrue(IgnoredSource.objects.exists())
         self.load.assert_not_called()
+
+
+@override_settings(CACHES=CACHES)
+class BesideOthersTests(RemovalMixin, TransactionTestCase):
+    def run_beside(self, target):
+        """Run ``target`` in a thread with a connection of its own. Its errors are added to the returned list."""
+        errors = []
+
+        def run():
+            try:
+                target()
+            except Exception as exc:
+                errors.append(exc)
+            finally:
+                connection.close()
+
+        thread = threading.Thread(target=run)
+        thread.start()
+        self.addCleanup(thread.join)
+        return thread, errors
+
+    def test_a_first_day_that_a_look_is_still_writing_goes_too(self):
+        self.connect()
+        written, release = threading.Event(), threading.Event()
+
+        def look():
+            with transaction.atomic():
+                lock_user_imports(self.user.pk)
+                self.polar_day()
+                written.set()
+                release.wait(10)
+
+        thread, errors = self.run_beside(look)
+        self.assertTrue(written.wait(10))
+        timer = threading.Timer(1, release.set)
+        timer.start()
+        self.addCleanup(timer.cancel)
+
+        left = polar_removal.remove()
+
+        thread.join()
+        self.assertEqual((left, errors, Activity.objects.count()), (0, [], 0))
+
+    def test_deleting_the_account_meanwhile_waits_and_succeeds(self):
+        self.polar_day()
+        beside = []
+
+        def locked(user_id):
+            lock_user_imports(user_id)
+            beside.append(self.run_beside(lambda: delete_account(user_id)))
+            beside[0][0].join(0.5)  # it waits by now
+
+        with mock.patch.object(polar_removal, "lock_user_imports", side_effect=locked):
+            left = polar_removal.remove()
+
+        thread, errors = beside[0]
+        thread.join()
+        self.assertEqual((left, errors, User.objects.count()), (0, [], 0))
 
 
 class BadgeTests(RefreshTestCase):
