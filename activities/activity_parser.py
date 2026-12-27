@@ -2036,6 +2036,8 @@ class ActivityParser:
         start_point = Point(lon, lat, srid=4326)
         speeds = [p.speed for p in track.points if p.speed is not None]
         heart_rates = [p.heart_rate for p in track.points if p.heart_rate is not None]
+        average = round(sum(heart_rates) / len(heart_rates)) if heart_rates else None
+        highest = max(heart_rates) if heart_rates else None
         device_name = track.device.get("creator")
 
         return {
@@ -2050,8 +2052,8 @@ class ActivityParser:
             # Whole track; split_activity narrows the figures to the laps
             **day_figures(streams, []),
             "max_speed": max(speeds) if speeds else None,
-            "avg_heart_rate": round(sum(heart_rates) / len(heart_rates)) if heart_rates else None,
-            "max_heart_rate": max(heart_rates) if heart_rates else None,
+            "avg_heart_rate": average if track.avg_heart_rate is None else track.avg_heart_rate,
+            "max_heart_rate": highest if track.max_heart_rate is None else track.max_heart_rate,
             "start_position": start_point,
             "ski_area": self._ski_area_of_day(activity, force, start_point, f"{track.provider}:{track.external_id}"),
             "device_name": str(device_name)[:255] if device_name else None,

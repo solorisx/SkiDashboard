@@ -346,15 +346,15 @@ def find_overlapping_activity(user, start: datetime, end: datetime, provider: st
     """The user's activity that a ``[start, end]`` import of ``provider`` duplicates (ADR-0001 §3).
 
     A match needs an intersection of at least half the shorter span; zero-length spans never match. The largest
-    intersection wins, then the lowest id. A ``file`` import also matches an activity that already has a ``file``
-    source, so one activity can hold several files of a day. For ``strava``, activities with a ``strava_id`` are
-    skipped, so one activity can hold several non-canonical Strava sources. Any other provider skips activities
-    that already have a source of it.
+    intersection wins, then the lowest id. A ``file`` or ``polar`` import also matches an activity that already has such
+    a source, so one activity can hold several files or Polar sessions of a day. For ``strava``, activities with a
+    ``strava_id`` are skipped, so one activity can hold several non-canonical Strava sources. Any other provider skips
+    activities that already have a source of it.
     """
     candidates = Activity.objects.filter(user=user, timestamp__gte=start - OVERLAP_PREFILTER_MARGIN, timestamp__lte=end)
     if provider == ActivitySource.Provider.STRAVA:
         candidates = candidates.filter(strava_id__isnull=True)
-    elif provider != ActivitySource.Provider.FILE:
+    elif provider not in (ActivitySource.Provider.FILE, ActivitySource.Provider.POLAR):
         candidates = candidates.exclude(sources__provider=provider)
 
     best_id, best_overlap = None, timedelta(0)

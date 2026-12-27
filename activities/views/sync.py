@@ -18,7 +18,7 @@ from .. import history_import, strava_link, sync_status as sync_state
 from ..batch import parse_strava_activity
 from ..forms import BadgeReassignmentForm, GlobalSyncForm, PerUserSyncForm, StravaSyncForm
 from ..models import Activity, ActivitySource, IgnoredSource
-from ..reprocess import reprocess_provider
+from ..reprocess import STORED_PROVIDERS, reprocess_provider
 from ..restore import Limited, restore_deleted
 from ..sources import ImportsRunning
 from ..tasks import (
@@ -280,8 +280,8 @@ def reprocess_activity(request, activity_id, background=True):
     activity = get_object_or_404(Activity, id=activity_id, user=request.user)
 
     provider = reprocess_provider(activity)
-    from_file = provider == ActivitySource.Provider.FILE
-    if not (from_file or (provider == ActivitySource.Provider.STRAVA and activity.strava_id)):
+    stored = provider in STORED_PROVIDERS
+    if not (stored or (provider == ActivitySource.Provider.STRAVA and activity.strava_id)):
         messages.error(request, f"Activity '{activity.name}' cannot be reprocessed.")
         return redirect("activity_detail", activity_id=activity_id)
 
@@ -310,7 +310,7 @@ def reprocess_activity(request, activity_id, background=True):
 
     try:
         # Queue the reprocessing task
-        if from_file:
+        if stored:
             reprocess_uploaded_activity_task.delay(activity.id, force=True)
         else:
             # The user asked for it, so manual corrections are replaced (the page says so first)

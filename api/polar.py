@@ -1,15 +1,20 @@
 """The user's connection to Polar (``activities.polar_link``). 404 while Polar isn't set up."""
 
+import logging
 from datetime import datetime
+from typing import Literal
 
 from django.http import Http404
 from ninja import Schema, Status
 
-from activities import polar_link
+from activities import polar_link, polar_sync
 from activities.models import PolarConnection
+from core.ratelimit import hit, refund
 
 from .base import ScopedRouter
+from .errors import ApiError, ErrorOut
 
+logger = logging.getLogger(__name__)
 router = ScopedRouter()
 
 
@@ -22,6 +27,10 @@ class PolarOut(Schema):
 
 class PolarAddress(Schema):
     url: str
+
+
+class PolarLook(Schema):
+    reason: Literal["opened", "button"]
 
 
 def own_connection(request):
@@ -43,6 +52,34 @@ def connect_polar(request):
     ``cancelled`` or ``failed``."""
     own_connection(request)
     return {"url": polar_link.start(request)}
+
+
+@router.post("/polar/look", response={204: None, 409: ErrorOut})
+def look_at_polar(request, body: PolarLook):
+    """Queue a look for new days. ``opened`` (the app): only if the last one is 30 minutes ago, else nothing happens.
+    ``button``: 429 above its limit or while Polar takes no requests. 409 ``not_connected``, also with ``reconnect``."""
+    row = own_connection(request).filter(reconnect=False).first()
+    if row is None:
+        raise ApiError(409, "not_connected")
+    if not polar_sync.enabled():
+        return Status(204, None)
+    limit, minutes = None, polar_sync.OPENED_MINUTES
+    if body.reason == "button":
+        if polar_sync.paused():
+            raise ApiError(429, headers={"Retry-After": str(polar_sync.PAUSE_SECONDS)})
+        limit, minutes = hit("polar_look", request.user), 0
+        if not limit.allowed:
+            raise ApiError(429, headers={"Retry-After": str(limit.retry_after)})
+    elif polar_sync.paused() or not polar_sync.is_due(row, minutes):
+        return Status(204, None)
+    try:
+        polar_sync.queue(request.user.pk, minutes)
+    except Exception as exc:
+        logger.error("Failed to queue a look at Polar for user %s: %s", request.user.pk, type(exc).__name__)
+        if limit:
+            refund(limit)
+        raise ApiError(500)
+    return Status(204, None)
 
 
 @router.delete("/polar", response={204: None})

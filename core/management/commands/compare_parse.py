@@ -145,7 +145,8 @@ def choose_track(activity, result, strava_cache=None, force=False):
     if track is None:
         result["reason"] = "strava_no_local_track" if attached and reason == NO_STORED_FILE else reason
         return None
-    result["track"] = "attached_file" if attached else "upload"
+    own = "polar" if provider == ActivitySource.Provider.POLAR else "upload"
+    result["track"] = "attached_file" if attached else own
     return partial(_reparse_file, activity, track, force)
 
 

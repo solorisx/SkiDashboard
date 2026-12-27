@@ -10,11 +10,15 @@ from django.db import transaction
 
 from activities.activity_parser import process_track
 from activities.ingest.files import gunzip_capped, parse_activity_file
+from activities.ingest.polar import unpack
 from activities.ingest.track import Track
-from activities.models import Activity, ActivitySource, UploadedFile
+from activities.models import Activity, ActivitySource, StoredTrack, UploadedFile
 from activities.sources import ImportsRunning, try_lock_user_imports
 
 logger = logging.getLogger(__name__)
+
+# Their days are reprocessed from what is stored here, without a request
+STORED_PROVIDERS = (ActivitySource.Provider.FILE, ActivitySource.Provider.POLAR)
 
 # Why there is no track to reprocess from
 NO_STORED_FILE = "no_stored_file"
@@ -31,11 +35,18 @@ def reprocess_provider(activity: Activity) -> Optional[str]:
 
 
 def load_stored_track(activity: Activity, canonical_only: bool = True) -> Tuple[Optional[Track], str]:
-    """The track of the activity's stored file, or ``(None, reason)`` if there is no usable one.
+    """The activity's stored track or that of its stored file, or ``(None, reason)`` if there is no usable one.
 
     ``canonical_only=False`` also accepts a file that is merely attached, e.g. to a Strava day.
     Errors from decompressing or parsing propagate.
     """
+    # Only a day made from such a source has one
+    stored = StoredTrack.objects.select_related("source").filter(
+        source__activity=activity, source__canonical=True, source__user=activity.user_id
+    )
+    if (track := stored.first()) is not None:
+        return unpack(track), ""
+
     sources = activity.sources.filter(provider=ActivitySource.Provider.FILE)
     if canonical_only:
         sources = sources.filter(canonical=True)
@@ -52,7 +63,7 @@ def load_stored_track(activity: Activity, canonical_only: bool = True) -> Tuple[
 
 
 def reprocess_from_upload(activity_id: int, force: bool = False, *, notify_admin: bool = True) -> None:
-    """Rebuild an activity from the stored file of its canonical ``file`` source.
+    """Rebuild an activity from the stored file or track of its canonical source.
 
     Errors from parsing or processing propagate, so the transaction is rolled back as a whole.
     Never waits for the user's import lock: raises ``ImportsRunning`` while it is taken.
@@ -70,7 +81,7 @@ def reprocess_from_upload(activity_id: int, force: bool = False, *, notify_admin
 
         track, reason = load_stored_track(activity)
         if track is None:
-            logger.warning("Reprocess: no usable stored file for activity %s (%s)", activity_id, reason)
+            logger.warning("Reprocess: no usable stored track for activity %s (%s)", activity_id, reason)
             return
 
         process_track(activity.user, track, activity=activity, force=force, notify=False, notify_admin=notify_admin)
