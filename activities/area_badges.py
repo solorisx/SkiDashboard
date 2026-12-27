@@ -6,9 +6,10 @@ reached on today's map, or without the lines stored after the award.
 
 A badge that counts pistes (of an area's pistes or a colour, and a network's half) is removed only if the change of the
 day is the reason: with the rides that the day had before, it would be reached, today or without what came later, and
-without them it isn't. So new names, grades or rules of grouping take none away, whatever is corrected later. Without
-those rides (a change queued by older code, a reassignment) it stays. An area of a network is missing by a correction
-only if its half is reached with them.
+without them it isn't. So new names, grades or rules of grouping take none away, whatever is corrected later. Those
+rides stand in place of what the changed days have now. Two days changed at the same time, whose tasks run after both
+writes, each know only their own rides; a badge then stays. Without those rides (a change queued by older code, a
+reassignment) it stays too. An area of a network is missing by a correction only if its half is reached with them.
 
 The lines of an area are read once per map version and kept: finding its lifts reads the nodes of the whole map.
 
@@ -346,7 +347,8 @@ def _badge(key, config):
 class _Rides:
     """The user's first rides on the lines of some areas.
 
-    With ``before``, [(start of the day, lift ids, way ids)], those rides count as if they were still there.
+    With ``before``, [(start of the day, lift ids, way ids, activity id)], those days have the rides on these lines
+    instead of those that they have now.
     """
 
     def __init__(self, user, areas, before=()):
@@ -358,12 +360,13 @@ class _Rides:
         self.found = {}  # the ways asked about: ``pistes`` of them
         self.imports = {}  # time: ``_last_import`` before it
         self.had_lifts, self.had_ways = {}, {}  # line: start of the earliest day of ``before`` on it
-        for start, lifts, ways in before:
+        self.changed = [activity for *_, activity in before]
+        for start, lifts, ways, _ in before:
             for had, lines in ((self.had_lifts, lifts), (self.had_ways, ways)):
                 for line in lines:
                     had[line] = min(start, had.get(line, start))
         rows = (
-            self.scope.mine(LiftRide)
+            self.mine(LiftRide)
             .filter(aerialway_id__in=list({pk for area in areas.values() for pk in area["lifts"]}))
             .order_by("aerialway_id", "lap__activity__start_time", "lap__activity_id")
             .distinct("aerialway_id")
@@ -379,7 +382,7 @@ class _Rides:
         # Gone ways join the pistes the user rode them on, as on the area page
         self.gone = []
         if self.cutoff and any(area["own"] for area in areas.values()):
-            gone = self.scope.mine(PisteRide).filter(piste__verified_on__lt=self.cutoff)
+            gone = self.mine(PisteRide).filter(piste__verified_on__lt=self.cutoff)
             self.gone = list(gone.values_list("piste_id", flat=True).distinct())
             if self.had_ways:
                 had = Piste.objects.filter(pk__in=list(self.had_ways), verified_on__lt=self.cutoff)
@@ -389,6 +392,11 @@ class _Rides:
         self.joined = piste_groups.lookup({*every, *self.gone}, self.cutoff)[1] if self.gone else {}
         self.ways = {pk: self._ways(area) for pk, area in areas.items()}
         self.ridden_pistes = self.pistes({way: key for ways in self.ways.values() for way, key in ways.items()})
+
+    def mine(self, model):
+        """The user's lift or piste rides, without those that the days of ``before`` have now."""
+        rides = self.scope.mine(model)
+        return rides.exclude(lap__activity_id__in=self.changed) if self.changed else rides
 
     def _ways(self, area):
         """{way: piste} with all parts of the area's pistes, as the user's rides join them."""
@@ -413,7 +421,7 @@ class _Rides:
         away = {old: [old, *new] for old, (_, new, seen) in there.items() if last and seen < last - history.SPREAD}
         ridden = set()
         if away:
-            rides = self.scope.mine(model).filter(**{f"{line}__in": [pk for asked in away.values() for pk in asked]})
+            rides = self.mine(model).filter(**{f"{line}__in": [pk for asked in away.values() for pk in asked]})
             ridden = set(rides.values_list(line, flat=True))
             ridden.update(self.had_lifts if model is LiftRide else self.had_ways)
         return {old: new for old, (_, new, _) in there.items() if old not in away or ridden & set(away[old])}
@@ -425,7 +433,7 @@ class _Rides:
         asked = frozenset(ways.items())
         if asked in self.found:
             return self.found[asked]
-        progress, metres = days.piste_lengths(self.scope.mine(PisteRide), ways, self.cutoff)
+        progress, metres = days.piste_lengths(self.mine(PisteRide), ways, self.cutoff)
         ridden = {key: piste.ridden for key, piste in progress.items() if piste.ridden}
         missing = set(ridden.values()) - set(self.starts)
         if missing:
@@ -442,7 +450,7 @@ class _Rides:
         had = [way for way in ways if way in self.had_ways]
         if not had:
             return {}
-        rode = set(self.scope.mine(PisteRide).filter(piste_id__in=had).values_list("piste_id", flat=True))
+        rode = set(self.mine(PisteRide).filter(piste_id__in=had).values_list("piste_id", flat=True))
         rows = Piste.objects.filter(days._counted_q(), pk__in=had).values_list("pk", "length", "verified_on")
         metres, starts = dict(metres), {}
         for way, length, verified in rows:
@@ -532,7 +540,7 @@ class _Area:
             created.update(Piste.objects.filter(pk__in=unknown).values_list("pk", "created_on"))
         later = [way for way in self.ways if created[way] > time]
         if later and ridden_by_then:
-            before = rides.scope.mine(PisteRide).filter(piste_id__in=later, lap__activity__start_time__lte=time)
+            before = rides.mine(PisteRide).filter(piste_id__in=later, lap__activity__start_time__lte=time)
             later = set(later) - set(before.values_list("piste_id", flat=True))
             later -= {way for way, start in rides.had_ways.items() if start <= time}
         later = {*later, *(in_place & set(self.ways))}
@@ -548,7 +556,7 @@ class _Area:
         if old_ways:
             ways, colours = self._with_old(ways, colours, old_ways)
             own += list(old_ways)
-            found = rides.scope.mine(PisteRide).filter(piste_id__in=list(in_place))
+            found = rides.mine(PisteRide).filter(piste_id__in=list(in_place))
             found = found.order_by("-lap__activity__start_time", "-lap__activity_id")
             rows = found.values_list("piste_id", "lap__activity__start_time", "lap__activity_id")
             first = {way: (start, activity) for way, start, activity in rows}  # the earliest one is kept
@@ -881,8 +889,8 @@ def _judge_networks(rides, areas, lines, held, networks, since, corrected, lines
                     missing = {area for area in missing if area not in seen}
                 if missing and kind == "HALF" and day is None:  # about to go
                     missing = {area for area in missing if lost_half(area, created, ridden_by_then)}
-                    if not missing:
-                        return holder
+                    if not missing:  # without the lines ridden by then there may be: ``then`` asks again
+                        return None if ridden_by_then else holder
                 changed = missing or set(moved)
                 if not was or (changed and not any(areas.get(a) or areas.get(moved.get(a)) for a in changed)):
                     return holder

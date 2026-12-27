@@ -1329,6 +1329,35 @@ class NetworkHalfRegrouped(NetworkTestCase):
         self.assertNotIn("HALF", self.network_held())
 
 
+class NetworkHalfJoinedSince(NetworkTestCase):
+    """A later way joins two pistes of the first area. Only as judged without it, although it was ridden by then, is
+    that area's half reached with the ride that is corrected away.
+    """
+
+    def test_the_second_view_is_asked_too(self):
+        Aerialway.objects.filter(pk=self.of[self.area.pk][1].pk).delete()
+        topology.bump()
+        ways = [run(self.area, None, (0, 0), (3, 0), piste_difficulty="easy")]
+        ways.append(run(self.area, None, (6, 0), (16, 0), piste_difficulty="easy"))
+        other = run(self.area, "Other", (0, 8), (5, 8), piste_difficulty="easy")
+        on_the_map(*ways, other)
+        lost = self.day(at(2026, 1, 1), ways[1:])
+        kept = self.day(at(2026, 1, 2), ways[:1])
+        self.visit(1, at(2026, 1, 3))
+        self.visit(2, at(2026, 1, 4))
+        self.judge_all()
+        self.assertIn("HALF", self.network_held())
+
+        joining = run(self.area, None, (3, 0), (6, 0), piste_difficulty="easy")  # stored after the award
+        topology.bump_map()
+        PisteRide.objects.create(lap=kept.laps.get(), piste=joining, timestamp=kept.start_time)
+        before = self.rides_of(lost)
+        PisteRide.objects.filter(lap__activity=lost).delete()
+        self.judge(self.area, removing=True, before=before)
+
+        self.assertNotIn("HALF", self.network_held())
+
+
 class PlaceTestCase(AreaBadgesTestCase):
     """Areas of one lift each in the Valais; a visit is all that counts."""
 

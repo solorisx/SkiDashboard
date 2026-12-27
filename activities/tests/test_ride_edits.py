@@ -2,17 +2,18 @@
 
 import json
 from contextlib import contextmanager
+from itertools import product
 from unittest.mock import patch
 
 from django.db import connection, transaction
 from django.test.utils import CaptureQueriesContext
 
-from activities import ride_edits, tasks
+from activities import area_badges, ride_edits, tasks
 from activities.activity_parser import process_track, sync_strava_activity
 from activities.badges import reassign_all_badges, refresh_badges, ridden_lines
 from activities.ingest.track import track_to_streams
 from activities.models import Activity, LiftRide, PisteRide
-from activities.tests.test_area_badges import CHAIN, AreaBadgesTestCase, on_the_map
+from activities.tests.test_area_badges import CHAIN, AreaBadgesTestCase, on_the_map, redrawn
 from activities.tests.test_process_track import make_track, strava_day
 from api.tests.test_areas import at, make_covered_area
 from api.tests.test_gone import import_without, run
@@ -130,7 +131,7 @@ class LostRides(QueuedTestCase):
 
     def test_the_rides_are_read_in_two_queries_and_cost_nothing_while_no_badge_goes(self):
         change = ["2026-01-02T12:00:00+00:00", "UTC", [-(2 * self.area.pk + 1)]]
-        rides = [[], [way.pk for way in self.ways]]
+        rides = [[], [way.pk for way in self.ways], self.lost.pk]
 
         def queries(entry):
             with CaptureQueriesContext(connection) as context:
@@ -158,6 +159,72 @@ class TwoChanges(QueuedTestCase):
             Activity.objects.get(pk=second.pk).delete()
 
         self.assertNotIn("PISTES:100", self.held())
+
+
+class OtherRidesInstead(QueuedTestCase):
+    """Four chained ways were one piste, ridden; named they are four. A change that leaves as many of them ridden takes
+    nothing away: the changed day counts with the rides that it had, not with those and the new ones.
+    """
+
+    def setUp(self):
+        super().setUp()
+        self.ways = [run(self.area, None, start, end, piste_difficulty="easy") for start, end in CHAIN]
+        on_the_map(*self.ways)
+        first = self.day(at(2026, 1, 1), self.ways[:1])
+        self.changed = self.day(at(2026, 1, 2), self.ways[1:3])
+        self.judge()
+        self.assertEqual(self.held()["PISTES:100"], first.pk)
+        for way in self.ways:
+            Piste.objects.filter(pk=way.pk).update(name=f"Piste {way.pk}")
+        topology.bump_map()
+
+    def test_a_swapped_piste(self):
+        lap = self.changed.laps.get()
+        with self.queued():
+            ride_edits.swap_piste(self.user, self.changed.pk, lap.pk, self.ways[2].pk, [self.ways[3]], None)
+        self.assertEqual(
+            set(PisteRide.objects.filter(lap=lap).values_list("piste", flat=True)), {self.ways[1].pk, self.ways[3].pk}
+        )
+        self.assertIn("PISTES:100", self.held())
+
+    def test_a_read_that_finds_other_ways(self):
+        # As the parser queues it: the rides read before, and the day with other ones now
+        rides = ridden_lines(self.changed.pk)
+        PisteRide.objects.filter(lap__activity=self.changed, piste=self.ways[2]).update(piste=self.ways[3])
+        change = [self.changed.start_time.isoformat(), rides, [-(2 * self.area.pk + 1)]]
+        refresh_badges(self.user.pk, [change])
+        self.assertIn("PISTES:100", self.held())
+
+    def test_of_two_changes_of_a_day_the_first_has_its_rides(self):
+        way = self.ways[3]
+        ride = PisteRide.objects.create(lap=self.changed.laps.get(), piste=way, timestamp=self.changed.start_time)
+        change = [self.changed.start_time.isoformat(), ridden_lines(self.changed.pk), [-(2 * self.area.pk + 1)]]
+        ride.delete()  # all four were ridden, three are
+        later = [change[0], ridden_lines(self.changed.pk), change[2]]
+        PisteRide.objects.filter(lap__activity=self.changed).delete()
+        refresh_badges(self.user.pk, [change, later])
+        self.assertNotIn("PISTES:100", self.held())
+
+
+class HalfRule(QueuedTestCase):
+    def test_the_rides_from_before_pass_half_a_piste_as_stored_ones_do(self):
+        # A piste of two equal ways, and one of three with one that left the map
+        ways = [self.way(0, 0, 2, "A"), self.way(0, 2, 4, "A"), self.way(1, 0, 1, "B")]
+        ways += [self.way(1, 1, 5, "B"), self.way(1, 5, 6, "B")]
+        redrawn(ways[-1])
+        found = area_badges._areas([self.area.pk])
+        stored, changed = self.day(at(2026, 1, 1), []), self.day(at(2026, 1, 2), [])
+        # Each way ridden not at all, on a day that stays, or on the changed day
+        for places in product((None, stored, changed), repeat=len(ways)):
+            with self.subTest(places=[day and day.pk for day in places]), transaction.atomic():
+                for way, day in zip(ways, places):
+                    if day:
+                        PisteRide.objects.create(lap=day.laps.get(), piste=way, timestamp=day.start_time)
+                expected = set(area_badges._Rides(self.user, found).ridden_pistes)
+                before = [(changed.start_time, *ridden_lines(changed.pk))]
+                PisteRide.objects.filter(lap__activity=changed).delete()
+                self.assertEqual(set(area_badges._Rides(self.user, found, before).ridden_pistes), expected)
+                transaction.set_rollback(True)
 
 
 class LinesSinceRedrawn(QueuedTestCase):
@@ -218,4 +285,4 @@ class StravaReread(QueuedTestCase):
                 sync_strava_activity(self.user, "42", update=True)
 
         (_, changes), _ = delay.call_args
-        self.assertEqual([change[1] for change in changes], [[[], [way.pk]]] * len(changes))
+        self.assertEqual([change[1] for change in changes], [[[], [way.pk], activity.pk]] * len(changes))

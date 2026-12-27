@@ -337,13 +337,14 @@ def _area_code(area_id, removing):
 
 
 def ridden_lines(activity_id):
-    """[ids of the lifts, ids of the piste ways] that the day has rides on. To be read before a change takes rides away:
-    a badge of counted pistes goes only if it would be reached with them (``area_badges``).
+    """[ids of the lifts, ids of the piste ways, ``activity_id``] of the day's rides. To be read before a change takes
+    rides away: a badge of counted pistes goes only if it would be reached with them (``area_badges``).
     """
-    return [
+    lines = [
         list(model.objects.filter(lap__activity_id=activity_id).values_list(line, flat=True).distinct())
         for model, line in ((LiftRide, "aerialway_id"), (PisteRide, "piste_id"))
     ]
+    return [*lines, activity_id]
 
 
 def schedule_badge_refresh(user_id, start_time, timezone, area_ids, line=None, removing=False, ridden=None):
@@ -387,11 +388,14 @@ def refresh_badges(user_id, changes):
     first_visits = set()  # area ids
     areas = {}  # area id: whether removing is allowed
     starts = []
-    before = []  # (start of the day, lift ids, way ids): the rides that the changed days had
+    had = {}  # activity id: (start of the day, lift ids, way ids), the rides that a changed day had
     for start_time, ridden, area_ids in changes:
         starts.append(datetime.fromisoformat(start_time))
         if isinstance(ridden, list):  # else a time zone or nothing: no rides known
-            before.append((starts[-1], *ridden))
+            lifts, ways, activity = ridden
+            # Of several changes of a day the first has what it had before them all
+            start, lifts, ways = had.get(activity, (starts[-1], lifts, ways))
+            had[activity] = (min(start, starts[-1]), lifts, ways)
         for area_id in area_ids:
             removing = False  # a change queued by older code names its days' areas only
             if area_id < 0:
@@ -409,4 +413,5 @@ def refresh_badges(user_id, changes):
     for activity in activities.filter(pk__in=target_ids).select_related("ski_area").order_by("start_time"):
         activity.user = user
         assign_badges(activity)
+    before = [(*rides, activity) for activity, rides in had.items()]
     area_badges.refresh(user, areas, since=min(starts), before=before)
