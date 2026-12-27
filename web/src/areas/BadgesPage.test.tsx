@@ -35,7 +35,7 @@ const near = (count: number) =>
   Array.from({ length: count }, (_, i) => nextBadge("lifts", 7, 9, { area: badgeArea(i + 1, `Area ${i + 1}`) }));
 /** Every link but the one a level up. */
 const linksOfList = () =>
-  screen.queryAllByRole("link").filter((link) => link.getAttribute("href") !== "/areas").map((link) => link.textContent);
+  screen.queryAllByRole("link").filter((link) => !link.closest("nav")).map((link) => link.textContent);
 const section = async (name: RegExp) => screen.findByRole("region", { name });
 const rows = (region: HTMLElement) => within(region).queryAllByRole("listitem");
 
