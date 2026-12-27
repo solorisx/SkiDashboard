@@ -99,6 +99,7 @@ urlpatterns = [
     path("accounts/export/delete/", views.data_export_delete, name="data_export_delete"),
     path("accounts/export/parts/<int:number>/", views.data_export_part, name="data_export_part"),
     path("accounts/export/files/<int:first>-<int:last>/", views.data_export_files, name="data_export_files"),
+    path("accounts/export/polar/<int:first>-<int:last>/", views.data_export_polar, name="data_export_polar"),
     path("accounts/strava/connection/", moved(views.strava_connection_view), name="strava-connection"),
     path("accounts/strava/unlink/", views.strava_unlink_view, name="strava-unlink"),
     path("cost/", include("cost.urls")),

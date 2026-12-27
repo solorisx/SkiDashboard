@@ -49,13 +49,21 @@
             <li><a href="{% url 'data_export_files' part.first part.last %}">{% blocktrans with number=forloop.counter %}Files, part {{ number }}{% endblocktrans %}</a> <span class="help">{% blocktrans count files=part.files %}{{ files }} file{% plural %}{{ files }} files{% endblocktrans %}, {{ part.size_bytes|filesizeformat }}</span></li>
           {% endfor %}
         </ul>
-        <p>{% trans "Deleted a day since? Download all file parts again." %}</p>
       {% endif %}
       {% if not_offered %}
         <p>{% blocktrans %}Files above {{ upload_limit }} MB (compressed) can't be downloaded here. Write to <a href="mailto:{{ contact }}">{{ contact }}</a> for:{% endblocktrans %}</p>
         <ul>{% for name in not_offered %}<li>{{ name }}</li>{% endfor %}</ul>
       {% endif %}
     {% endif %}
+    {% if track_parts %}
+      <h2 id="polar">{% trans "Your tracks from Polar" %}</h2>
+      <ul class="parts" aria-labelledby="polar">
+        {% for part in track_parts %}
+          <li><a href="{% url 'data_export_polar' part.first part.last %}">{% blocktrans with number=forloop.counter %}Files, part {{ number }}{% endblocktrans %}</a> <span class="help">{% blocktrans count files=part.files %}{{ files }} file{% plural %}{{ files }} files{% endblocktrans %}, {{ part.size_bytes|filesizeformat }}</span></li>
+        {% endfor %}
+      </ul>
+    {% endif %}
+    {% if upload_parts or track_parts %}<p>{% trans "Deleted a day since? Download all file parts again." %}</p>{% endif %}
     <p>{% trans "One part at a time. After an hour we ask for your password or a code by email again." %}</p>
     <div class="actions">
       <form method="post" action="{% url 'data_export' %}">
@@ -75,7 +83,7 @@
     </form>
   {% else %}
     <p>{% trans "ZIP files with your account, Strava profile, ski days, trips, season passes, ticket prices, a GPX file for each GPS track and your original uploads." %}</p>
-    <p>{% trans "Not in it: some recording details, such as the time and height of each point of a track." %} {% blocktrans %}Uploads above {{ upload_limit }} MB (compressed) are not in it either: write to <a href="mailto:{{ contact }}">{{ contact }}</a>.{% endblocktrans %}</p>
+    <p>{% trans "Not in it: some recording details, such as the time and height of each point of a track for days from Strava." %} {% blocktrans %}Uploads above {{ upload_limit }} MB (compressed) are not in it either: write to <a href="mailto:{{ contact }}">{{ contact }}</a>.{% endblocktrans %}</p>
     <p>{% trans "First you confirm with your password or a code by email. Then we prepare your data, which can take some minutes, and keep it here for 24 hours." %}</p>
     <form method="post" action="{% url 'data_export' %}">
       {% csrf_token %}
