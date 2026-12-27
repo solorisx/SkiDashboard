@@ -133,6 +133,13 @@ test("the colours of the grades are those of the place", async () => {
   expect(groups()).toEqual(["Green pistes 1"]);
 });
 
+test("pistes called after a lift are listed under that with their length; the count is of the rest", async () => {
+  const unnamed = { place: { kind: "from" as const, lift: "Sonnbahn" }, length: 2100 };
+  show({ map: json(areaMap([], [[11, 11, null, "easy", unnamed], [12, 12, null, "easy", { length: 800 }]])), all: json(ridden({}, {})) });
+  await loaded();
+  expect(listed()).toEqual(["Blue pistes 2Piste from Sonnbahn2.1 kmand 1 without a name"]);
+});
+
 test("lists what is left, lifts by type and pistes by grade, by name inside, unnamed ones at the end", async () => {
   show();
   await loaded();

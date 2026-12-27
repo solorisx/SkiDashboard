@@ -17,7 +17,7 @@ from django.core.cache.backends.db import DatabaseCache
 from django.db import OperationalError, connection, transaction
 from django.db.models import DateTimeField, ExpressionWrapper, F, Prefetch
 
-from osm import area_map, history
+from osm import area_map, history, piste_places
 from osm.models import Aerialway, Piste, Station
 from osm.nearby import along, gone_parts, pistes_from, pistes_near
 
@@ -206,8 +206,13 @@ def _whole_pistes_found(activity, find, line, start):
         groups[whole.get(piste.pk, piste.pk)].append(piste)
     # A piste can have two names: that of its longest way, of two as long that of the lowest, as on the day's page
     longest = {key: sorted(ways, key=lambda piste: (-(piste.length or 0), piste.pk)) for key, ways in groups.items()}
+    unnamed = {
+        key for key, ways in groups.items() if key in keys and not any(_text(p.name) or _text(p.ref) for p in ways)
+    }
+    places = piste_places.of_ways({**{piste.pk: piste.pk for piste in near}, **whole}, unnamed, cutoff)
     result = [
         {
+            **piste_places.fields(places.get(key)),
             "piste_ids": [piste.pk for piste in ways],
             "name": next(filter(None, (_text(piste.name) for piste in longest[key])), None),
             "ref": next(filter(None, (_text(piste.ref) for piste in longest[key])), None),

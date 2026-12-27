@@ -1,5 +1,5 @@
 import type { AreaMap, Ridden } from "../api/areas";
-import { gradeOf, liftKind, schemeAt } from "../lines/signs";
+import { gradeOf, liftKind, type Piste, schemeAt } from "../lines/signs";
 
 /**
  * A lift or a whole piste of an area, ridden in the period if it has a date. A piste of which something was ridden
@@ -11,7 +11,7 @@ export type Line = {
   firstRidden: string | null;
   started?: string;
   share?: number;
-} & ({ lift: { type: string } } | { piste: { name: string | null; ref: string | null; difficulty: string | null } });
+} & ({ lift: { type: string } } | { piste: Pick<Piste, "name" | "ref" | "difficulty" | "place" | "length"> });
 
 /** One name for a lift or a whole piste: their ids can be the same. */
 export const keyOf = (line: Line) => `${"lift" in line ? "lift" : "piste"}-${line.id}`;
@@ -56,10 +56,10 @@ export function joinLines(map: AreaMap, ridden: Ridden): Line[] {
   const pistes = new Map<number, Extract<Line, { piste: object }>>();
   const listed = new Set<number>();
   for (const { properties } of map.pistes.features) {
-    const { piste, name, ref, counted } = properties;
+    const { piste, name, ref, counted, place, length } = properties;
     // A document stored for offline use may lack the whole piste's grade
     const difficulty = properties.piste_difficulty !== undefined ? properties.piste_difficulty : properties.difficulty;
-    const found = pistes.get(piste) ?? { id: piste, name: null, firstRidden: null, piste: { name: null, ref: null, difficulty } };
+    const found = pistes.get(piste) ?? { id: piste, name: null, firstRidden: null, piste: { name: null, ref: null, difficulty, ...(place && { place }), ...(length != null && { length }) } };
     pistes.set(piste, found);
     // A part may carry only the number: the name is the piste's. An empty name or number is none
     found.name = found.piste.name ||= name || null;

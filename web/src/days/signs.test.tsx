@@ -2,7 +2,7 @@ import { cleanup, render } from "@testing-library/react";
 import { afterEach, expect, test } from "vitest";
 
 import type { Day } from "../api/days";
-import { gradeOf, type Lift, LiftSign, type Piste, PisteSign, schemeAt, schemeOf, signElement } from "../lines/signs";
+import { beside, gradeOf, type Lift, LiftSign, type Piste, pisteName, PisteSign, schemeAt, schemeOf, signElement } from "../lines/signs";
 import { LiftRow, NewList, PisteRow } from "./signs";
 
 afterEach(cleanup);
@@ -185,4 +185,27 @@ test.each([
   expect(element.classList.contains(colour)).toBe(true);
   expect(element.textContent).toBe(text);
   expect(element.querySelectorAll("svg path[d]")).toHaveLength(drawings);
+});
+
+test.each([
+  ["from", "Piste from Sonnbahn"],
+  ["to", "Piste to Sonnbahn"],
+  ["near", "Piste near Sonnbahn"],
+] as const)("a piste without name and number is called after its lift: %s", (kind, text) => {
+  expect(pisteName({ name: null, ref: null, place: { kind, lift: "Sonnbahn" } })).toBe(text);
+});
+
+test("without a lift, and in an answer stored before there were any, it is unnamed; a name or number goes first", () => {
+  const place = { kind: "from", lift: "Sonnbahn" } as const;
+  expect([{ name: null, ref: null }, { name: null, ref: null, place: null }].map(pisteName)).toEqual(["Unnamed piste", "Unnamed piste"]);
+  expect(pisteName({ name: "Egg", ref: null, place })).toBe("Egg");
+  expect(pisteName({ name: null, ref: "4", place })).toBe("Piste 4");
+});
+
+test("the length stands beside the colour only without name and number, and not where it would read as zero", () => {
+  expect(beside("red", { name: null, ref: null, length: 2100 })).toBe("red · 2.1 km");
+  expect(beside("", { name: null, ref: null, length: 130 })).toBe("0.1 km");
+  for (const other of [{ name: "Egg", ref: null, length: 2100 }, { name: null, ref: "4", length: 2100 }, { name: null, ref: null, length: 30 }, { name: null, ref: null }]) {
+    expect(beside("red", other)).toBe("red");
+  }
 });

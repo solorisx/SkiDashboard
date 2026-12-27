@@ -16,9 +16,9 @@ from osm.models import Aerialway, LiftFilterConfig, Piste
 from osm.nearby import lifts_near
 
 from .base import ScopedRouter
-from .days import PisteRideOut, StartPoint, _day
+from .days import PisteRideOut, PlaceOut, StartPoint, _day
 from .errors import ApiError, ErrorOut
-from .schemas import Instant
+from .schemas import Instant, Metres
 
 router = ScopedRouter()
 
@@ -102,7 +102,9 @@ class NearbyPisteOut(Schema):
     name: str | None
     ref: str | None
     difficulty: str | None
-    metres: int
+    place: PlaceOut | None = None  # as ``PisteRideOut``
+    length: Metres | None = None
+    metres: int  # from the run
 
 
 class AddPisteIn(Schema):
@@ -140,7 +142,8 @@ def _rides(request, activity):
     # Read before the rides: a change in between makes the revision old, never the rides
     revision = ride_edits.revision(activity)
     bounds = days.season_of(activity)[1]
-    found = days.day_rides(request.scope, request.user, [activity.pk], bounds)[activity.pk]
+    rides = days.day_rides(request.scope, request.user, [activity.pk], bounds, place_names=True)
+    found = rides[activity.pk]
     laps = request.scope.mine(Lap).filter(activity=activity).order_by("lap_index")
     lift_ids = {lift["lift_id"] for lap in found.values() for lift in lap["lifts"]}
     minutes = dict(request.scope.shared(Aerialway).filter(pk__in=lift_ids).values_list("pk", "aerialway_duration"))

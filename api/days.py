@@ -70,11 +70,20 @@ class LiftRideOut(Schema):
     is_new_season: bool
 
 
+class PlaceOut(Schema):
+    """The lift that a piste without name and number is called after (``osm.piste_places``)."""
+
+    kind: Literal["from", "to", "near"]
+    lift: str
+
+
 class PisteRideOut(Schema):
     piste_ids: list[int]
     name: str | None
     ref: str | None
     difficulty: str | None
+    place: PlaceOut | None = None  # only of a piste without name and number; optional for stored answers
+    length: Metres | None = None  # of such a piste, the whole of it
     is_new_ever: bool
     is_new_season: bool
     listed: bool  # false: a short piece beside another piste, drawn on the map but not named on the day
@@ -215,6 +224,8 @@ class CheckedPiste(Schema):
     name: str | None
     ref: str | None
     difficulty: str | None
+    place: PlaceOut | None = None
+    length: Metres | None = None
     counted: bool  # listed on the day
     reason: Literal[piste_check.REASONS] | None  # null if it is counted, also if some of its ways are not
     ways: list[CheckedWay]
@@ -465,7 +476,7 @@ def _badges(scope, activity, day_area):
 def day_figures(scope, user, activity):
     """What was ridden, what was new and the figures of a day, of any season: for its page and its picture."""
     bounds = days.season_of(activity)[1]
-    rides = days.day_rides(scope, user, [activity.pk], bounds)[activity.pk]
+    rides = days.day_rides(scope, user, [activity.pk], bounds, place_names=True)[activity.pk]
     laps = list(
         scope.mine(Lap)
         .filter(activity=activity)

@@ -9,7 +9,7 @@ import { NotFoundPage } from "../app/NotFoundPage";
 import { Failed, Heading, Loading, Page } from "../app/ui";
 import { Up } from "../app/up";
 import { Boxes } from "../lines/Boxes";
-import { gradeOf, LiftSign, pisteName, PisteSign, schemeAt } from "../lines/signs";
+import { beside, gradeOf, LiftSign, pisteName, PisteSign, schemeAt } from "../lines/signs";
 import { textBleed, textPane } from "../map/panes";
 import { t, tn } from "../messages";
 import { DaysRow } from "./AreaDaysPage";
@@ -28,7 +28,7 @@ const GROUPS = [...LIFT_GROUPS, ...GRADE_GROUPS];
 
 const isLift = (line: Line) => "lift" in line;
 const isRidden = (line: Line) => line.firstRidden !== null;
-const nameOf = (line: Line) => ("lift" in line ? line.name : line.name || line.piste.ref ? pisteName(line.piste) : null);
+const nameOf = (line: Line) => ("lift" in line ? line.name : line.name || line.piste.ref || line.piste.place ? pisteName(line.piste) : null);
 const riddenOf = (lines: Line[]) => lines.filter(isRidden).length;
 const byName = (a: Line, b: Line) => (nameOf(a) ?? "").localeCompare(nameOf(b) ?? "", "en", { numeric: true }) || a.id - b.id;
 
@@ -117,8 +117,7 @@ function Share({ share }: { share: number }) {
 
 function Row({ line, scheme, period }: { line: Line; scheme: Scheme; period: Period }) {
   // The group's heading says the type or the colour; a number too long for the sign stands beside the name
-  const number =
-    "piste" in line && line.name && line.piste.ref && line.piste.ref.length > 3 ? t("day.pisteNumber", { ref: line.piste.ref }) : "";
+  const extra = "piste" in line ? beside("", line.piste) : "";
   // A started piste that isn't ridden says how far it got
   const part = line.firstRidden ? undefined : line.share;
   const date = line.firstRidden
@@ -136,7 +135,7 @@ function Row({ line, scheme, period }: { line: Line; scheme: Scheme; period: Per
         {"lift" in line ? <LiftSign lift={line.lift} /> : <PisteSign piste={line.piste} scheme={scheme} />}
         <span className="min-w-0 flex-1 @max-[14rem]:order-last @max-[14rem]:basis-full">
           <span className="block font-semibold">{nameOf(line)}</span>
-          {(number || date) && <span className="block text-xs text-text-muted">{[number, date].filter(Boolean).join(" · ")}</span>}
+          {(extra || date) && <span className="block text-xs text-text-muted">{[extra, date].filter(Boolean).join(" · ")}</span>}
           {part && <Share share={part} />}
         </span>
         {/* Says that the row opens a page */}

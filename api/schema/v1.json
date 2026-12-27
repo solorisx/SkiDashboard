@@ -623,6 +623,17 @@
             ],
             "title": "Difficulty"
           },
+          "length": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Length"
+          },
           "name": {
             "anyOf": [
               {
@@ -640,6 +651,16 @@
             },
             "title": "Piste Ids",
             "type": "array"
+          },
+          "place": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PlaceOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "reason": {
             "anyOf": [
@@ -2865,6 +2886,17 @@
             "title": "Lat",
             "type": "number"
           },
+          "length": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Length"
+          },
           "lon": {
             "title": "Lon",
             "type": "number"
@@ -2883,6 +2915,16 @@
               }
             ],
             "title": "Name"
+          },
+          "place": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PlaceOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "ref": {
             "anyOf": [
@@ -3103,6 +3145,17 @@
             ],
             "title": "Difficulty"
           },
+          "length": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Length"
+          },
           "metres": {
             "title": "Metres",
             "type": "integer"
@@ -3124,6 +3177,16 @@
             },
             "title": "Piste Ids",
             "type": "array"
+          },
+          "place": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PlaceOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "ref": {
             "anyOf": [
@@ -4015,6 +4078,17 @@
             ],
             "title": "Difficulty"
           },
+          "length": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Length"
+          },
           "name": {
             "anyOf": [
               {
@@ -4051,6 +4125,16 @@
               }
             ],
             "title": "Piste Difficulty"
+          },
+          "place": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PlaceOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "ref": {
             "anyOf": [
@@ -4097,6 +4181,17 @@
             "title": "Is New Season",
             "type": "boolean"
           },
+          "length": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Length"
+          },
           "listed": {
             "title": "Listed",
             "type": "boolean"
@@ -4118,6 +4213,16 @@
             },
             "title": "Piste Ids",
             "type": "array"
+          },
+          "place": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PlaceOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "ref": {
             "anyOf": [
@@ -4141,6 +4246,30 @@
           "listed"
         ],
         "title": "PisteRideOut",
+        "type": "object"
+      },
+      "PlaceOut": {
+        "description": "The lift that a piste without name and number is called after (``osm.piste_places``).",
+        "properties": {
+          "kind": {
+            "enum": [
+              "from",
+              "to",
+              "near"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "lift": {
+            "title": "Lift",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "lift"
+        ],
+        "title": "PlaceOut",
         "type": "object"
       },
       "PlannedArea": {
@@ -4775,6 +4904,17 @@
             "title": "Is New Season",
             "type": "boolean"
           },
+          "length": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Length"
+          },
           "listed": {
             "title": "Listed",
             "type": "boolean"
@@ -4796,6 +4936,16 @@
             },
             "title": "Piste Ids",
             "type": "array"
+          },
+          "place": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PlaceOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "ref": {
             "anyOf": [

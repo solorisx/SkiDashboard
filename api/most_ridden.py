@@ -15,11 +15,13 @@ from ninja import Schema
 from activities import days
 from activities.models import LiftRide, PisteRide
 from osm import area_map as area_maps
+from osm import piste_places
 from osm.models import Aerialway, LiftFilterConfig, Piste
 
 from .areas import _period, _pistes, _rides
 from .base import ScopedRouter
-from .schemas import NamedArea
+from .days import PlaceOut
+from .schemas import Metres, NamedArea
 
 router = ScopedRouter()
 
@@ -44,6 +46,8 @@ class MostPiste(MostLine):
     name: str | None
     ref: str | None
     difficulty: str | None
+    place: PlaceOut | None = None  # only of a piste without name and number (``osm.piste_places``)
+    length: Metres | None = None  # of such a piste, the whole of it
     lon: float  # roughly where it is, for the colour of its grade
     lat: float
 
@@ -55,7 +59,7 @@ class MostLifts(Schema):
 
 class MostPistes(Schema):
     items: list[MostPiste]
-    unnamed: bool  # one without a name and a number would be among them
+    unnamed: bool  # one without a name, a number and a place would be among them
 
 
 class MostRiddenOut(Schema):
@@ -158,6 +162,7 @@ class _Piste(NamedTuple):
     living: list  # ways on the map today; none: the piste is gone
     ways: list  # all ways of the piste, the living ones first, the longest first
     info: dict  # {way id: _Way}, at least of ``ways``
+    place: piste_places.Place | None = None  # only without name and number
 
 
 def _describe(members, ways):
@@ -176,7 +181,8 @@ def _describe(members, ways):
 
 
 def _labelled(piste):
-    return piste if piste.name or piste.ref else None
+    """The piste if something tells it from others: a name, a number, or a lift."""
+    return piste if piste.name or piste.ref or (piste.place and piste.place.kind) else None
 
 
 def _pistes_ridden(request, period, cutoff):
@@ -206,6 +212,9 @@ def _pistes_ridden(request, period, cutoff):
             members[key].add(way)
     ways = _piste_ways(request, set().union(*members.values()), cutoff) if members else {}
     pistes = {key: _describe(members[key], ways) for key in found}
+    unnamed = {key: members[key] for key, piste in pistes.items() if not (piste.name or piste.ref)}
+    for key, place in piste_places.places(unnamed, cutoff).items():
+        pistes[key] = pistes[key]._replace(place=place)
     return _top(found.values(), lambda ridden: _labelled(pistes[ridden.key]))
 
 
@@ -312,6 +321,7 @@ def most_ridden(request, season: str = ""):
                 "name": name,
                 "ref": ref,
                 "difficulty": piste.difficulty,
+                **piste_places.fields(piste.place),
                 "lon": round(lon, 1),
                 "lat": round(lat, 1),
             }

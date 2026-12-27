@@ -13,7 +13,7 @@ from django.db.models import Q
 from activities.added_laps import added_pistes, lap_keys
 from activities.models import Activity, LiftRide, PisteRide, RideCorrection
 from activities.utils.seasons import get_season_bounds, local_date
-from osm import area_map, history
+from osm import area_map, history, piste_places
 from osm.models import LiftFilterConfig, Piste, WayNode
 from osm.piste_groups import whole_pistes as _whole_pistes
 
@@ -200,8 +200,10 @@ def _list_pistes(items):
     return [item for item, _ in items]
 
 
-def _piste_items(rides, pistes, borrowed, ever, season, changed):
-    """One item per whole piste of a lap. ``borrowed`` are the labels of ``_borrowed_labels``."""
+def _piste_items(rides, pistes, borrowed, places, ever, season, changed):
+    """One item per whole piste of a lap. ``borrowed`` are the labels of ``_borrowed_labels``, ``places`` those of
+    ``osm.piste_places``.
+    """
     items = []
     groups = defaultdict(list)
     for ride in rides:
@@ -226,6 +228,7 @@ def _piste_items(rides, pistes, borrowed, ever, season, changed):
             "ride_ids": [ride["id"] for ride in parts],
             "name": name,
             "ref": ref,
+            **piste_places.fields(None if labelled else places.get(key)),
             "difficulty": area_map.shown_grade(
                 [(ride["piste__length"], ride["piste__piste_difficulty"]) for ride in parts]
             ),
@@ -243,13 +246,19 @@ def _of_run(ride):
     return tuple(ride[field] for field in fields)
 
 
-def day_rides(scope, user, activity_ids, bounds=None):
+def _unnamed_keys(rides, pistes, borrowed):
+    """The pistes of which neither a ridden way nor another one has a name or number."""
+    labelled = {pistes[ride["piste_id"]] for ride in rides if any(_label(ride["piste__name"], ride["piste__ref"]))}
+    return {pistes[ride["piste_id"]] for ride in rides} - labelled - borrowed.keys()
+
+
+def day_rides(scope, user, activity_ids, bounds=None, place_names=False):
     """{activity id: {lap id: {"lifts": [...], "pistes": [...]}}} of the rides in the given activities.
 
     A lap that the user added (``added_laps``) has an entry of its own, with (lap id, minute) in place of the lap id.
 
     The number of queries does not depend on the number of days or rides. Without ``bounds`` (the season),
-    nothing is new this season.
+    nothing is new this season. With ``place_names``, a piste without name and number has its ``place`` and ``length``.
     """
     lift_rides = list(
         scope.mine(LiftRide)
@@ -305,12 +314,13 @@ def day_rides(scope, user, activity_ids, bounds=None):
             }
         )
     borrowed = _borrowed_labels(piste_rides, pistes)
+    places = piste_places.of_ways(pistes, _unnamed_keys(piste_rides, pistes, borrowed), cutoff) if place_names else {}
     changed = {ride_id for _, kind, ride_id, _ in corrected if kind in piste_kinds}
     by_lap = defaultdict(list)
     for ride in piste_rides:
         by_lap[ride["lap__activity_id"], ride["lap_id"]].append(ride)
     for (activity_id, lap_id), rides in by_lap.items():
-        items = _piste_items(rides, pistes, borrowed, pistes_ever, pistes_season, changed)
+        items = _piste_items(rides, pistes, borrowed, places, pistes_ever, pistes_season, changed)
         days[activity_id][lap_id]["pistes"] = items
     return days
 

@@ -23,7 +23,7 @@ from .models import LiftFilterConfig, SkiArea
 
 logger = logging.getLogger(__name__)
 
-FORMAT = 10  # raise when the document changes
+FORMAT = 11  # raise when the document changes
 CACHE_SECONDS = 24 * 3600
 MEMBERS_FORMAT = 1  # raise when the rule of the members or their kept shape changes
 MEMBERS_KEY = "zz-area-members:{}"  # "zz-": culled last, as the other entries of the map version
@@ -482,7 +482,7 @@ def _collection(features):
 
 def _build(area_id, name, tolerance):
     """The document as JSON bytes."""
-    from . import piste_groups  # as in whole_pistes
+    from . import piste_groups, piste_places  # as in whole_pistes; piste_places builds on this module
 
     cutoff = history.cutoff()
     found = members([area_id], cutoff)
@@ -506,6 +506,10 @@ def _build(area_id, name, tolerance):
         cursor.execute(PISTE_LINES_SQL, [tolerance, DECIMALS, list(counted)])
         rows = cursor.fetchall()
     grades = _grades(rows, whole, cutoff)
+    # A name or number outside the area counts too: ``of_ways`` looks at all ways of each
+    named = {whole.get(row[0], row[0]) for row in rows if (row[1] or "").strip(" ") or (row[2] or "").strip(" ")}
+    unnamed = {whole.get(row[0], row[0]) for row in rows} - named
+    places = {key: piste_places.fields(place) for key, place in piste_places.of_ways(whole, unnamed, cutoff).items()}
     pistes = [
         _feature(
             piste_id,
@@ -517,6 +521,7 @@ def _build(area_id, name, tolerance):
             piste=piste_of.get(piste_id, piste_id),
             piste_difficulty=grades[whole.get(piste_id, piste_id)],
             osm_way=osm_way,
+            **places.get(whole.get(piste_id, piste_id), {}),
         )
         for piste_id, piste_name, ref, difficulty, _, osm_way, line in rows
     ]

@@ -12,7 +12,7 @@ import shapely
 from django.contrib.gis.geos import LineString, MultiLineString
 from django.db.models import Q
 
-from osm import area_map
+from osm import area_map, piste_places
 from osm.geodesy import line_length_m, metric_buffer, utm_srid
 from osm.models import Piste
 
@@ -286,7 +286,7 @@ def _whole_pistes(scope, checked, rides, items):
     # Not on the page: the label it would have there, that of its nearest ways, else of another way of it
     others = [_as_ride(way) for key, ways in groups.items() if key not in shown for way, *_ in ways]
     borrowed = days._borrowed_labels(others, whole)
-    pistes = []
+    pistes, unnamed = [], {}
     for key, ways in groups.items():
         item = min(shown[key], key=lambda found: not found["listed"]) if key in shown else None
         if item is None:
@@ -297,6 +297,8 @@ def _whole_pistes(scope, checked, rides, items):
                 name, ref = borrowed.get(key, (None, None))
             grade = area_map.shown_grade([(way.length, way.piste_difficulty) for way in longest])
             item = {"name": name, "ref": ref, "difficulty": grade, "listed": False}
+        if not (item["name"] or item["ref"]):
+            unnamed[len(pistes)] = key
         pistes.append(
             {
                 "piste_ids": [way.pk for way, *_ in ways],
@@ -306,6 +308,10 @@ def _whole_pistes(scope, checked, rides, items):
                 "ways": [answer for _, answer, _ in ways],
             }
         )
+    # One look for all of them: those of the day's page too, which was read without
+    places = piste_places.of_ways(whole, set(unnamed.values()), cutoff)
+    for index, piste in enumerate(pistes):
+        piste.update(piste_places.fields(places.get(unnamed.get(index))))
     return pistes
 
 
