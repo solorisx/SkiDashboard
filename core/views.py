@@ -25,7 +25,7 @@ from activities.utils.seasons import _user_timezone, get_season_dates_containing
 from activities.models import Activity
 from activities.views import home_stats, season_stats
 
-from activities import strava_link
+from activities import polar_link, strava_link
 from cost import calculator
 
 from django.contrib.auth.mixins import LoginRequiredMixin
@@ -471,6 +471,7 @@ def privacy_policy(request):
         "tile_host": tile_host,
         "tiles_are_osm": tile_host == "openstreetmap.org" or tile_host.endswith(".openstreetmap.org"),
         "turnstile_on": turnstile_enabled(),
+        "polar": polar_link.configured(),
         "bulk_import": settings.BULK_IMPORT_ENABLED,
         "error_reports": bool(settings.ERROR_REPORT_EMAIL),
         "upload_limit": MAX_UPLOAD_MB,

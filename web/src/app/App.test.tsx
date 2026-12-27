@@ -14,7 +14,7 @@ import { navigation as page } from "./worker";
 
 vi.mock("../days/DayMap", () => ({ DayMap: () => null }));
 
-const me = { id: 1, display_name: "Lea", theme: "dark", time_zone: "Europe/Zurich", flags: { beta_tester: false } };
+const me = { id: 1, display_name: "Lea", theme: "dark", time_zone: "Europe/Zurich", flags: { beta_tester: false, staff: true } };
 
 const row = {
   id: 7,
@@ -310,6 +310,7 @@ describe.each([
   test.each([
     "/days/7",
     "/days/7/fix",
+    "/days/7/pistes",
     "/season",
     "/areas/most-ridden",
     "/areas/3",

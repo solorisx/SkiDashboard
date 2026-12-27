@@ -40,6 +40,7 @@ class ClientErrorIn(Schema):
         "/",
         "/days/:id",
         "/days/:id/fix",
+        "/days/:id/pistes",
         "/season",
         "/areas",
         "/areas/badges",

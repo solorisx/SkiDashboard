@@ -1078,3 +1078,24 @@ test.describe("the screen of a day comes late", () => {
     await expect(page.locator("main h1")).toHaveText(headline);
   });
 });
+
+test.describe("on Android", () => {
+  test.use({ userAgent: "Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 Chrome/142.0.0.0 Mobile Safari/537.36" });
+
+  test("a page laid out 980 px wide ends at the phone's width", async ({ page, isMobile }) => {
+    test.skip(!isMobile, "a desktop takes no viewport tag");
+    await page.route("**/app/", async (route) => {
+      const response = await route.fetch();
+      await route.fulfill({ response, body: (await response.text()).replace("width=device-width", "width=980") });
+    });
+    // A device that holds this user's data already, as after Strava: on a new one that is cleared first
+    await page.goto("/app/more");
+    await expect.poll(() => page.evaluate(() => localStorage.getItem("slopelog-owner"))).not.toBeNull();
+    await page.goto("/app/");
+    await expect.poll(() => page.evaluate(() => [document.documentElement.clientWidth, screen.width])).toEqual([360, 360]);
+    // More reads it as it opens, and it is noted a few frames after the width
+    await expect.poll(() => page.evaluate(() => localStorage.getItem("slopelog-width"))).toContain('"tag"');
+    await page.getByRole("link", { name: "More", exact: true }).click();
+    await expect(page.getByText("Page width corrected: by the tag")).toBeAttached();
+  });
+});

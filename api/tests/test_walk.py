@@ -170,6 +170,19 @@ def own_day(owner, shared):
     return {"path.day_id": ridden_day(owner, area, [make_lift(area), make_piste(area)]).pk}
 
 
+def all_staff():
+    User.objects.update(is_staff=True)
+    return {}
+
+
+def own_checked_day(owner, shared):
+    """A day with a run along its piste."""
+    activity = own_day(owner, shared)["path.day_id"]
+    piste = PisteRide.objects.get(lap__activity=activity).piste
+    Lap.objects.filter(activity=activity).update(geom=piste.geom, total_descent=300)
+    return {"path.day_id": activity}
+
+
 def own_trip(owner, shared):
     trip = Trip.objects.create(user=owner, name="T", auto_name="T", **trip_dates())
     make_activity(owner, trip=trip)
@@ -552,6 +565,9 @@ CASES = {
     ),
     ("GET", "/api/v1/days/{day_id}"): Case(make=own_day, owned=frozenset({"path.day_id"})),
     ("GET", "/api/v1/days/{day_id}/map"): Case(make=own_day, owned=frozenset({"path.day_id"})),
+    ("GET", "/api/v1/days/{day_id}/piste-check"): Case(
+        make=own_checked_day, shared_setup=all_staff, owned=frozenset({"path.day_id"})
+    ),
     ("GET", "/api/v1/days/{day_id}/rides"): ride_case("path.day_id"),
     ("GET", "/api/v1/days/{day_id}/runs/{run_id}/lifts"): ride_case("path.day_id", "path.run_id"),
     ("POST", "/api/v1/days/{day_id}/rides/lifts"): ride_case(

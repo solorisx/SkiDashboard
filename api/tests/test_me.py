@@ -23,7 +23,7 @@ class Me(TestCase):
         return response
 
     def test_own_values_only(self):
-        a = User.objects.create_user("a@example.com", "a@example.com", first_name="Ann", last_name="Ski")
+        a = User.objects.create_user("a@example.com", "a@example.com", first_name="Ann", last_name="Ski", is_staff=True)
         UserProfile.objects.create(user=a, dark_mode=True, timezone="Europe/Zurich", beta_tester=True, is_premium=True)
         b = User.objects.create_user("bee", "b@example.com")
         UserProfile.objects.create(user=b)
@@ -32,7 +32,7 @@ class Me(TestCase):
             "display_name": "Ann Ski",
             "theme": "dark",
             "time_zone": "Europe/Zurich",
-            "flags": {"beta_tester": True},
+            "flags": {"beta_tester": True, "staff": True},
             "current_season": "2025-2026",
             "read_again": False,
         }
@@ -41,7 +41,7 @@ class Me(TestCase):
             "display_name": "bee",
             "theme": "light",
             "time_zone": "UTC",
-            "flags": {"beta_tester": False},
+            "flags": {"beta_tester": False, "staff": False},
             "current_season": "2025-2026",
             "read_again": False,
         }
