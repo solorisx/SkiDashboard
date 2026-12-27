@@ -1256,7 +1256,7 @@ class TrackPartsTests(PageMixin, TestCase):
         readme = " ".join(days.read("README.txt").decode().split())
         self.assertIn('Format: {"version": 1, "points": [[time, lat, lon, height], ...]}', readme)
         self.assertIn("time is in milliseconds since 1970-01-01 00:00 UTC, lat and lon in degrees (WGS84)", readme)
-        self.assertIn("height in metres", readme)
+        self.assertIn("height in metres. Where Polar sends no height, it is copied from another point", readme)
 
     def test_every_day_is_in_one_part_as_stored(self):
         self.ready()
@@ -1273,6 +1273,15 @@ class TrackPartsTests(PageMixin, TestCase):
             found = self.contents(addresses)
         self.assertEqual(len(found), 12)
         self.assertTrue(found == self.stored())
+
+    def test_a_track_above_the_limit_is_a_part_of_its_own(self):
+        self.ready()
+        before, large, after = (self.track(data=bytes(size)).source_id for size in (900, 3000, 900))
+        with patch("core.data_download.MAX_ZIP_BYTES", 2000):
+            parts = [(part["first"], part["last"]) for part in track_parts(self.user)]
+            self.assertEqual(parts, [(before, before), (large, large), (after, after)])
+            self.assertTrue(self.contents(self.addresses()) == self.stored())
+            self.assertEqual(self.tracks(before, large).status_code, 404)
 
     def test_never_more_than_ten_megabytes(self):
         self.ready()

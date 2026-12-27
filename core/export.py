@@ -78,6 +78,7 @@ README_POLAR_FOLDER = """polar/         The track of each day from Polar with th
                compressed with gzip, named after the same id. The data comes from Polar.
                Format: {"version": 1, "points": [[time, lat, lon, height], ...]}
                time is in milliseconds since 1970-01-01 00:00 UTC, lat and lon in degrees (WGS84), height in metres.
+               Where Polar sends no height, it is copied from another point, usually the one before.
 """
 README_POLAR_DAYS = "  Days from Polar: both are in polar/.\n"
 
