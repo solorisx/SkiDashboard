@@ -100,6 +100,7 @@ test.each([
   ["/passes/compare", ["Passes"]],
   ["/passes/next", ["Passes"]],
   ["/settings/strava", ["More"]],
+  ["/settings/polar", ["More"]],
   ["/passes/x", []],
   ["/more", ["More"]],
   ["/more/", ["More"]],

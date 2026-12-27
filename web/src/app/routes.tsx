@@ -41,6 +41,8 @@ export const routes: RouteObject[] = [
       { path: "settings", element: <OnDemand part="settings" title={t("more.settings")} show={(screen) => <screen.SettingsPage />} /> },
       { path: "settings/deleted-days", element: <OnDemand part="settings" title={t("deleted.title")} show={(screen) => <screen.DeletedDaysPage />} /> },
       { path: "settings/strava", element: <OnDemand part="settings" title={t("strava.title")} show={(screen) => <screen.StravaPage />} /> },
+      // No title: nothing is said of Polar before the screen knows that it is set up
+      { path: "settings/polar", element: <OnDemand part="settings" show={(screen) => <screen.PolarPage />} /> },
       { path: "*", element: <NotFoundPage /> },
     ],
   },

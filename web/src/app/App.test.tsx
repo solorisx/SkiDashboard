@@ -14,7 +14,7 @@ import { navigation as page } from "./worker";
 
 vi.mock("../days/DayMap", () => ({ DayMap: () => null }));
 
-const me = { id: 1, display_name: "Lea", theme: "dark", time_zone: "Europe/Zurich", flags: { beta_tester: false, staff: true } };
+const me = { id: 1, display_name: "Lea", theme: "dark", time_zone: "Europe/Zurich", flags: { beta_tester: false, staff: true }, polar: "available" };
 
 const row = {
   id: 7,
@@ -327,6 +327,7 @@ describe.each([
     "/settings",
     "/settings/deleted-days",
     "/settings/strava",
+    "/settings/polar",
   ])("%s starts with its link one level up", async (path) => {
     vi.stubGlobal("fetch", async (request: Request) => (new URL(request.url).pathname === "/api/v1/me" ? Response.json(me) : answer()));
     client = createQueryClient();

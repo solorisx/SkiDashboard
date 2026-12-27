@@ -5,6 +5,8 @@ from typing import Literal
 from django.middleware.csrf import get_token
 from ninja import Schema
 
+from activities import polar_link
+from activities.models import PolarConnection
 from activities.reprocess_campaign import read_again
 from core.models import UserProfile
 from core.premium import get_current_season_label
@@ -27,11 +29,18 @@ class MeOut(Schema):
     current_season: str  # YYYY-YYYY, by the profile's season start
     flags: Flags
     read_again: bool  # tell the user once that older days were read again
+    polar: Literal["off", "available", "connected"]  # off: not set up, and the client shows nothing of it
 
 
 def _display_name(user):
     """Full name, else the username unless it looks like an email address."""
     return user.get_full_name() or ("" if "@" in user.username else user.username)
+
+
+def _polar(request):
+    if not polar_link.configured():
+        return "off"
+    return "connected" if request.scope.mine(PolarConnection).exists() else "available"
 
 
 @router.get("/me", response=MeOut)
@@ -48,4 +57,5 @@ def me(request):
         "current_season": get_current_season_label(user),
         "flags": {"beta_tester": profile.beta_tester, "staff": user.is_staff},
         "read_again": read_again(user),
+        "polar": _polar(request),
     }

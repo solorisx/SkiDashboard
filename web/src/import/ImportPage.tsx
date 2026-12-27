@@ -5,6 +5,7 @@ import { Link, useLocation } from "react-router";
 import { ApiError } from "../api/client";
 import { cancelWaiting, type ImportRow, importsQuery, type Imports } from "../api/imports";
 import { meQuery } from "../api/me";
+import { offersPolar, polarQuery } from "../api/polar";
 import { stravaQuery } from "../api/strava";
 import { action, Failed, Heading, link, Loading, Page } from "../app/ui";
 import { deviceZone, formatDate, formatNumber, formatTime } from "../format";
@@ -15,6 +16,7 @@ import { FileRows, type Row, Sign } from "./FileRows";
 import { chosen, end, useFirstDay } from "./firstRun";
 import { add, forget, type Item, MAX_FILES, recall, remove, sendAgain, sendRest, useSending, watch } from "./send";
 import { SharedFiles, useShared } from "./SharedFiles";
+import { PolarCard } from "./PolarCard";
 import { StravaCard } from "./StravaCard";
 import { WatchHelp } from "./WatchHelp";
 
@@ -204,6 +206,9 @@ export function ImportPage() {
   /** Goes up with every choice. */
   const choices = useRef(0);
   const strava = useQuery(stravaQuery);
+  // Only with Polar set up: else nothing is asked about it
+  const hasPolar = offersPolar(me);
+  const polar = useQuery({ ...polarQuery, enabled: hasPolar });
   const bulk = useBulk();
   const data: (Imports & { asked: number }) | undefined = list.data;
   const items = me && sending.owner === me.id ? sending.items : [];
@@ -300,7 +305,7 @@ export function ImportPage() {
   // A day this file has made: neither one the server had before nor another file's
   const made = new Map(mine.flatMap(({ item, row }) => (row?.state === "done" ? [[item.key, row.dayId!] as const] : [])));
   useFirstDay(user, made);
-  useHelpLink(!!me && !list.isPending && !strava.isPending);
+  useHelpLink(!!me && !list.isPending && !strava.isPending && !(hasPolar && polar.isPending));
 
   const singles = items.some((item) => item.step === "waiting" || item.step === "sending");
   // What waits on the server beyond the files sent one by one here
@@ -466,6 +471,7 @@ export function ImportPage() {
         quiet={running || queued > 0}
       />
       <StravaCard />
+      {hasPolar && <PolarCard />}
       <WatchHelp />
       {bulkOn && <ExportHelp />}
     </Page>

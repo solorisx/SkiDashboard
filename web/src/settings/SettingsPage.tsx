@@ -13,9 +13,11 @@ import { LIFT_GROUPS } from "../areas/pistes";
 import { formatDateTime, formatMonthName } from "../format";
 import { LiftSign } from "../lines/signs";
 import { t } from "../messages/settings";
+import { PolarRow } from "./PolarPage";
 import { StravaRow } from "./StravaPage";
 
 // Its own address, in the same part
+export { PolarPage } from "./PolarPage";
 export { StravaPage } from "./StravaPage";
 
 const card = "mt-3 rounded-xl border border-border bg-bg-card px-[min(1rem,4vw)] py-4";
@@ -553,6 +555,7 @@ function Cards({ settings }: { settings: Settings }) {
         </Card>
         <DeletedDays />
         <StravaRow />
+        <PolarRow />
         <Account />
       </div>
     </div>

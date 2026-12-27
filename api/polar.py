@@ -73,7 +73,7 @@ def polar(request):
 
 @router.post("/polar/connect", response=PolarAddress)
 def connect_polar(request):
-    """The address at Polar to send the browser to. It comes back to ``/app/settings?polar=``: ``connected``,
+    """The address at Polar to send the browser to. It comes back to ``/app/settings/polar?polar=``: ``connected``,
     ``cancelled`` or ``failed``."""
     own_connection(request)
     return {"url": polar_link.start(request)}
