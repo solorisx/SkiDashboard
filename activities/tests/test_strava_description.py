@@ -140,7 +140,7 @@ class DescriptionBase(TestCase):
         return self.run_task(**kwargs)
 
     def assert_one_block(self):
-        self.assertEqual(self.strava.description.count("tracked by SlopeLog.com"), 1)
+        self.assertEqual(self.strava.description.count("tracked by Slopelog.com"), 1)
 
     def levels(self, logs):
         return [record.levelname for record in logs.records if record.name == "activities.tasks"]
@@ -382,7 +382,7 @@ class RepeatTests(DescriptionBase):
 
 
 class BlockTests(DescriptionBase):
-    BLOCK = "🎿 1x Gondola - tracked by SlopeLog.com 🎿"
+    BLOCK = "🎿 1x Gondola - tracked by Slopelog.com 🎿"
 
     def generate(self, existing):
         return ActivityParser().generate_strava_description(self.activity, existing)
@@ -398,6 +398,9 @@ class BlockTests(DescriptionBase):
             "doubled emoji next to it": (f"🎿🎿{old}🎿", "🎿🎿🎿"),
             "two blocks": (f"{old}\n\n{old}\n\nGreat day", "Great day"),
             "line break and dash in a name": ("🎿 2x Alp-Express\nII - tracked by SlopeLog.com 🎿\n\nOK", "OK"),
+            "new block": (f"{self.BLOCK}\n\nGreat day", "Great day"),
+            "old and new block": (f"{old}\n\n{self.BLOCK}\n\nGreat day", "Great day"),
+            "the user names the old spelling": (f"{old}\n\nsee SlopeLog.com", "see SlopeLog.com"),
         }
         for name, (existing, kept) in cases.items():
             with self.subTest(name):
@@ -408,6 +411,55 @@ class BlockTests(DescriptionBase):
     def test_alone(self):
         self.assertEqual(self.generate(""), self.BLOCK)
         self.assertEqual(self.generate(self.BLOCK), self.BLOCK)
+
+
+class SpellingTests(DescriptionBase):
+    OLD = "🎿 1x Gondola - tracked by SlopeLog.com 🎿"
+    NEW = "🎿 1x Gondola - tracked by Slopelog.com 🎿"
+
+    def assert_read_only(self, description):
+        self.strava.description = description
+        self.strava.calls.clear()
+        self.assertIs(ActivityParser().update_strava_description(self.activity), True)
+        self.assertEqual(self.strava.calls, ["get"])
+        self.assertEqual(self.strava.description, description)
+
+    def assert_written_once(self, description, expected):
+        self.strava.description = description
+        self.strava.puts.clear()
+        self.assertIsNone(self.run_task())
+        self.assertEqual(self.strava.puts, [expected])
+
+    def test_old_block_with_the_same_rides_is_left(self):
+        for text in (self.OLD, f"{self.OLD}\n\nMy day"):
+            with self.subTest(text):
+                self.assert_read_only(text)
+
+    def test_old_block_with_other_rides_gets_the_new_spelling(self):
+        self.ride("T-bar")
+        self.strava.description = f"{self.OLD}\n\nMy day"
+        self.assertIsNone(self.run_task())
+        self.assertEqual(len(self.strava.puts), 1)
+        self.assertIn("T-bar", self.strava.description)
+        self.assertTrue(self.strava.description.endswith("My day"))
+        self.assertNotIn("SlopeLog", self.strava.description)
+        self.assert_one_block()
+
+    def test_more_than_one_block_becomes_one(self):
+        for blocks in (f"{self.OLD}\n\n{self.NEW}", f"{self.NEW}\n\n{self.OLD}", f"{self.OLD}\n\n{self.OLD}"):
+            with self.subTest(blocks):
+                self.assert_written_once(f"{blocks}\n\nMy day", f"{self.NEW}\n\nMy day")
+
+    def test_new_block_with_the_same_rides_is_left(self):
+        self.assert_read_only(f"{self.NEW}\n\nMy day")
+
+    def test_the_users_own_old_spelling_stays(self):
+        own_texts = ("SlopeLog.com is great", "Mine - tracked by SlopeLog.com 🎿")
+        for own in own_texts:
+            with self.subTest(own):
+                self.assert_written_once(own, f"{self.NEW}\n\n{own}")
+                self.assert_read_only(f"{self.NEW}\n\n{own}")
+                self.assert_read_only(f"{self.OLD}\n\n{own}")
 
 
 class TimeoutTests(DescriptionBase):

@@ -2,16 +2,20 @@ import hashlib
 import json
 import re
 from datetime import timedelta
+from io import StringIO
 from pathlib import Path
 from unittest import mock
 
 from django.conf import settings
 from django.contrib.auth.models import User
+from django.core import mail
+from django.core.management import call_command
 from django.template.loader import render_to_string
 from django.test import SimpleTestCase, TestCase, override_settings
 from django.utils import timezone
 from PIL import Image, ImageChops, ImageDraw
 
+from core import signals
 from core.account_adapter import AsyncEmailAccountAdapter
 from core.models import UserProfile
 from core.tasks import send_premium_expiry_reminders
@@ -97,6 +101,37 @@ class NameSpellingTests(SimpleTestCase):
         templates = [path for path in ROOT.glob("*/templates/**/*") if path.is_file()]
         self.assertGreater(len(templates), 50)
         self.assertEqual([str(p.relative_to(ROOT)) for p in templates if "SlopeLog" in p.read_text()], [])
+
+    def test_python_writes_it_only_to_find_the_old_block(self):
+        skipped = {"tests", "venv", "node_modules", "staticfiles"}
+        found = [
+            (str(path.relative_to(ROOT)), line)
+            for path in ROOT.rglob("*.py")
+            if not path.name.startswith("test")
+            and not any(part in skipped or part.startswith(".") for part in path.relative_to(ROOT).parts)
+            for line in path.read_text().splitlines()
+            if "SlopeLog" in line
+        ]
+        self.assertEqual(found, [("activities/activity_parser.py", 'OLD_BLOCK_END = "- tracked by SlopeLog.com 🎿"')])
+
+
+class MailSpellingTests(TestCase):
+    def test_test_mail(self):
+        call_command("send_test_email", to="a@example.test", stdout=StringIO())
+        [message] = mail.outbox
+        self.assertEqual(message.subject, "Test Email from Slopelog")
+        self.assertIn("your Slopelog Django application", message.body)
+        self.assertIn("Slopelog Team", message.body)
+        self.assertNotIn("SlopeLog", message.body)
+
+    def test_new_user_mail(self):
+        user = User.objects.create_user("new", "new@example.test", "pw-not-a-secret")
+        UserProfile.objects.get_or_create(user=user)
+        mail.outbox.clear()
+        signals.notify_admin_new_user(None, user)
+        [message] = mail.outbox
+        self.assertEqual(message.subject, f"New Slopelog User: {user.id}")
+        self.assertIn("A new user has joined Slopelog!", message.body)
 
 
 class MarkOnPagesTests(TestCase):
