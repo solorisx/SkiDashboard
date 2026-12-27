@@ -76,6 +76,16 @@ class StartMemoryTests(SimpleTestCase):
 
         self.assertEqual(loaded, [])
 
+    def test_loading_the_app_leaves_the_polar_client_out(self):
+        loaded = self.run_python(
+            "import core.wsgi, core.urls\n"
+            "from activities.celery import app\n"
+            "app.loader.import_default_modules()\n"
+            "print(json.dumps([name for name in ('activities.polar_link', 'arcticlink', 'httpx') if name in sys.modules]))"
+        )
+
+        self.assertEqual(loaded, ["activities.polar_link"])
+
     def test_a_starting_worker_freezes_what_it_loaded(self):
         frozen, connected, threads = self.run_python(
             "import django\n"

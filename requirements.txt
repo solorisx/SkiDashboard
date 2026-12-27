@@ -59,6 +59,8 @@ requests==2.34.2
 requests-oauthlib==2.0.0
 oauthlib==4.0.1
 stravalib==2.6.0
+arcticlink==0.1.0
+httpx==0.29.0
 polyline==2.0.5
 PyJWT==2.15.1
 

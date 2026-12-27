@@ -29,6 +29,7 @@ from activities.models import (
     Lap,
     LiftRide,
     PisteRide,
+    PolarConnection,
     RideCorrection,
     Trip,
     UploadedFile,
@@ -286,6 +287,20 @@ def _strava(user):
     }
 
 
+def _polar(user):
+    """The dates of the connection. Without one, nothing in the download names Polar."""
+    dates = PolarConnection.objects.filter(user=user).values("connected_on", "last_looked_on", "history_from").first()
+    if dates is None:
+        return {}
+    return {
+        "polar": {
+            "connected_on": _time(dates["connected_on"]),
+            "last_looked_on": _time(dates["last_looked_on"]),
+            "history_from": _day(dates["history_from"]),
+        }
+    }
+
+
 def _general(user):
     """Everything but the days."""
     passes = (
@@ -313,6 +328,7 @@ def _general(user):
         "account": _account(user),
         "profile": _profile(user),
         "strava": _strava(user),
+        **_polar(user),
         "trips": [
             {"id": t.pk, "name": t.name, "start_date": _day(t.start_date), "end_date": _day(t.end_date)}
             for t in Trip.objects.filter(user=user).order_by("start_date", "pk")

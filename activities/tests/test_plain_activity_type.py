@@ -24,6 +24,10 @@ CORRECTED = {"root='AlpineSki'": "AlpineSki", "root='Snowboard'": "Snowboard"}
 KEPT = (None, "", "AlpineSki", "Snowboard", "Ski Touring", "root=''", "root='Snowboard' x", "xroot='Snowboard'")
 
 
+def leaf_nodes():
+    return MigrationExecutor(connection).loader.graph.leaf_nodes()
+
+
 def run_update():
     """The number of rows the migration says it changed."""
     output = io.StringIO()
@@ -48,7 +52,8 @@ class PlainActivityTypeMigrationTests(TransactionTestCase):
 
     def test_applying_the_migration_corrects_old_rows_only(self):
         MigrationExecutor(connection).migrate([BEFORE])
-        self.addCleanup(lambda: MigrationExecutor(connection).migrate([AFTER]))
+        # To the newest, not to AFTER: later tests need the tables of today
+        self.addCleanup(lambda: MigrationExecutor(connection).migrate(leaf_nodes()))
         ids = self.create(*CORRECTED, *KEPT)
 
         with redirect_stdout(io.StringIO()):
