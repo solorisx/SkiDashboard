@@ -22,7 +22,7 @@ from activities.ingest import files, uploads
 from activities.ingest.bulk import REMOVED, cancel_waiting, progress, remove_upload
 from activities.ingest.uploads import BulkDetails, import_upload, store_upload
 from activities.models import Activity, ActivitySource, IgnoredSource, UploadedFile
-from activities.sources import delete_strava_import, ensure_source, ignore_strava_ids, lock_user_imports
+from activities.sources import delete_strava_import, ensure_source, ignore_day, lock_user_imports
 from activities.tasks import import_bulk_file_task, send_activity_summary_email_task
 from activities.views.sync import MSG_IMPORT_RUNNING
 from core.models import UserProfile
@@ -374,7 +374,7 @@ class KeptDeletedTests(BulkTestCase):
 
         self.delete_day(activity)
 
-        self.assertEqual(ignored_ids(self.user), [])
+        self.assertEqual(ignored_ids(self.user), [("file", upload.sha256)])
 
     def test_another_users_file_is_not_read(self):
         upload = self.import_day(bulk=BulkDetails())
@@ -385,7 +385,7 @@ class KeptDeletedTests(BulkTestCase):
 
         self.delete_day(Activity.objects.get())
 
-        self.assertEqual(ignored_ids(self.user), [])
+        self.assertEqual(ignored_ids(self.user), [("file", upload.sha256)])
 
     def test_another_days_file_is_not_read(self):
         self.import_day()
@@ -689,7 +689,7 @@ class KeptDeletedTests(BulkTestCase):
         self.user.socialaccount_set.create(provider="strava", uid="111")
         with patch("activities.views.sync.sync_strava_activity_task") as task:
             self.restored_day_is_imported_again()
-        task.delay.assert_called_once_with(self.user.id, 42, restored=ANY)
+        task.delay.assert_called_once_with(self.user.id, 42, restored=ANY, span=ANY)
 
 
 class BusyTests(TransactionTestCase):
@@ -852,7 +852,7 @@ class BusyTests(TransactionTestCase):
         note = self.failed_note(43)
 
         with self.held(self.lock_row(note.pk)), self.no_waiting():
-            ignore_strava_ids(activity)
+            ignore_day(activity)
 
         self.assertEqual(ignored_ids(self.user), [("strava", "43")])
         self.assertTrue(UploadedFile.objects.filter(pk=note.pk).exists())

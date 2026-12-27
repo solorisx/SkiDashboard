@@ -1,6 +1,7 @@
 """A deleted activity stays deleted until its owner restores it (ADR-0009)."""
 
-from datetime import timedelta
+from datetime import datetime, timedelta
+from datetime import timezone as dt_timezone
 from types import SimpleNamespace
 from unittest import mock
 
@@ -13,10 +14,12 @@ from django.test import TestCase, override_settings
 from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 from django.utils import timezone
+from django.utils.html import strip_tags
 from stravalib.exc import ObjectNotFound
 
 from activities.models import Activity, IgnoredSource
-from activities.sources import ensure_source, lock_user_imports
+from activities.restore import restore_deleted
+from activities.sources import ensure_source, is_deleted_day, is_ignored, lock_user_imports
 from activities.tasks import (
     _list_and_queue_strava_activities,
     delete_strava_activity_task,
@@ -28,6 +31,17 @@ from activities.tests.test_strava_webhook import WebhookBase, event
 from core.models import UserProfile
 
 User = get_user_model()
+
+START = datetime(2026, 1, 10, 9, 0, tzinfo=dt_timezone.utc)
+
+
+def deleted(user, external_id="42", provider="strava", offset=0, minutes=100, **fields):
+    """A deleted day of ``minutes`` that began ``offset`` minutes after ``START``."""
+    start = START + timedelta(minutes=offset)
+    end = start + timedelta(minutes=minutes)
+    return IgnoredSource.objects.create(
+        user=user, provider=provider, external_id=external_id, start=start, end=end, **fields
+    )
 
 
 def listed(user, *ids, update=False, all=False):
@@ -131,6 +145,42 @@ class DeleteTests(TestCase):
         self.delete(make_activity(self.user, strava_id=42))
         self.user.delete()
         self.assertEqual(IgnoredSource.objects.count(), 0)
+
+
+class IsDeletedDayTests(TestCase):
+    def setUp(self):
+        self.user = User.objects.create_user("a", "a@example.com")
+
+    def asked(self, offset=0, minutes=100, user=None):
+        start = START + timedelta(minutes=offset)
+        return is_deleted_day(user or self.user, start, start + timedelta(minutes=minutes))
+
+    def test_half_of_the_span_asked_about_from_any_provider(self):
+        for provider in ("strava", "file", "polar"):
+            with self.subTest(provider):
+                IgnoredSource.objects.all().delete()
+                deleted(self.user, provider=provider)
+                self.assertTrue(self.asked())
+                self.assertTrue(self.asked(offset=50))
+                self.assertFalse(self.asked(offset=51))
+                self.assertTrue(self.asked(offset=-50))
+                self.assertFalse(self.asked(offset=-51))
+                self.assertTrue(self.asked(offset=40, minutes=10))
+                self.assertTrue(self.asked(minutes=200))
+                self.assertFalse(self.asked(minutes=201))
+                self.assertFalse(self.asked(offset=100))
+
+    def test_a_short_deleted_recording_does_not_keep_the_day_away(self):
+        deleted(self.user, offset=20, minutes=10)
+        self.assertFalse(self.asked())
+
+    def test_no_length_no_times_and_another_user_never_match(self):
+        IgnoredSource.objects.create(user=self.user, provider="strava", external_id="1")
+        deleted(self.user, "2", offset=10, minutes=0)
+        self.assertFalse(self.asked())
+        deleted(self.user, "3")
+        self.assertFalse(self.asked(offset=10, minutes=0))
+        self.assertFalse(self.asked(user=User.objects.create_user("b", "b@example.com")))
 
 
 @override_settings(CACHES=CACHES)
@@ -255,6 +305,77 @@ class RestoreTests(TestCase):
             [str(m) for m in get_messages(response.wsgi_request)],
             ["Import the archive or the file again to bring the day back."],
         )
+
+    def test_a_file_or_polar_day_queues_nothing_and_uses_no_allowance(self):
+        for linked in (True, False):
+            if not linked:
+                self.user.socialaccount_set.all().delete()
+            for provider, external_id in (("file", "ab" * 32), ("polar", "p-1")):
+                with self.subTest(provider, linked=linked), mock.patch("activities.restore.hit") as hit:
+                    row = deleted(self.user, external_id, provider)
+                    response = self.restore(row.pk)
+
+                    self.assertFalse(IgnoredSource.objects.filter(pk=row.pk).exists())
+                    self.assertFalse(is_deleted_day(self.user, row.start, row.end))
+                    self.task.delay.assert_not_called()
+                    hit.assert_not_called()
+                    said = [str(m) for m in get_messages(response.wsgi_request)]
+                    self.assertEqual(said[-1], "Import the archive or the file again to bring the day back.")
+
+    def test_one_of_two_rows_of_a_day_frees_the_day_but_not_the_other_id(self):
+        # The last one is only a part of the day
+        for provider, minutes in (("strava", 100), ("polar", 100), ("strava", 30)):
+            with self.subTest(provider, minutes=minutes):
+                cache.clear()
+                IgnoredSource.objects.all().delete()
+                row, other = deleted(self.user), deleted(self.user, "43", provider, minutes=minutes)
+                far = deleted(self.user, "44", offset=60)  # less than half of either
+                theirs = deleted(User.objects.create_user(f"{provider}{minutes}"))
+
+                restore_deleted(self.user, row.pk, delay=mock.Mock())
+
+                self.assertFalse(is_deleted_day(self.user, row.start, row.end))
+                self.assertTrue(is_ignored(self.user, provider, "43"))
+                other.refresh_from_db()
+                self.assertEqual((other.start, other.end), (None, None))
+                for untouched in (far, theirs):
+                    untouched.refresh_from_db()
+                    self.assertIsNotNone(untouched.start)
+
+    def test_the_strava_page_says_where_each_day_is_from(self):
+        IgnoredSource.objects.all().delete()
+        SocialApp.objects.create(provider="strava", name="strava", client_id="1", secret="s")
+        on = {"ignored_on": START + timedelta(days=4)}
+
+        def shown(**fields):
+            row = IgnoredSource.objects.create(user=self.user, **fields, **on)
+            page = self.client.get(reverse("strava-connection")).content.decode()
+            row.delete()
+            item = page.split('<ul class="list-group">')[1].split("</ul>")[0]
+            return " ".join(strip_tags(item).split()), "https://www.strava.com" in item
+
+        times = {"start": START, "end": START + timedelta(hours=5)}
+        self.assertEqual(
+            [
+                shown(provider="strava", external_id="7", **times),
+                shown(provider="file", external_id="ab" * 32, **times),
+                shown(provider="strava", external_id="7"),
+                shown(provider="polar", external_id="p-1", **times),
+            ],
+            [
+                ("Day of 10 Jan 2026 View on Strava Deleted on 14 Jan 2026 Restore", True),
+                ("Day of 10 Jan 2026 From a file Deleted on 14 Jan 2026 Restore", False),
+                ("View on Strava Deleted on 14 Jan 2026 Restore", True),
+                ("Day of 10 Jan 2026 Deleted on 14 Jan 2026 Restore", False),
+            ],
+        )
+
+    def test_the_strava_page_says_how_a_day_comes_back_with_a_link(self):
+        SocialApp.objects.create(provider="strava", name="strava", client_id="1", secret="s")
+
+        response = self.client.get(reverse("strava-connection"))
+
+        self.assertContains(response, "For a day from a file, import the file again after that.")
 
     def test_the_strava_page_offers_restore_without_a_link(self):
         SocialApp.objects.create(provider="strava", name="strava", client_id="1", secret="s")

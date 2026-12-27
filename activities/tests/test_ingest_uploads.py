@@ -17,10 +17,11 @@ from django.test import TestCase, TransactionTestCase, override_settings
 from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 
+from activities.delete_day import delete_day
 from activities.ingest import files, fit, uploads
 from activities.ingest.uploads import import_upload, store_upload
-from activities.models import Activity, ActivitySource, LiftRide, UploadedFile
-from activities.sources import USER_IMPORT_LOCK_NAMESPACE, ensure_source, find_overlapping_activity
+from activities.models import Activity, ActivitySource, IgnoredSource, LiftRide, UploadedFile
+from activities.sources import USER_IMPORT_LOCK_NAMESPACE, ensure_source, find_overlapping_activity, is_deleted_day
 from activities.tasks import import_uploaded_file_task, reprocess_uploaded_activity_task
 
 from . import fit_builder as fb
@@ -700,6 +701,97 @@ class SecondFileTests(UploadTestCase):
 
         self.assertEqual(again.status, "done")
         self.assertEqual(again.source.activity.total_elapsed_time, timedelta(minutes=100))
+
+
+class DeletedFileTests(UploadTestCase):
+    """A deleted day from a file never blocks a file, and its row goes once the day is here again."""
+
+    def setUp(self):
+        super().setUp()
+        self.patch_process_track()
+        patcher = patch("activities.tasks.recalculate_completeness_task")
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def upload(self, **kwargs):
+        upload = self.store(make_gpx(**kwargs)).upload
+        import_upload(upload.pk)
+        upload.refresh_from_db()
+        return upload
+
+    def delete_it(self, **kwargs):
+        upload = self.upload(**kwargs)
+        self.assertTrue(delete_day(self.user, upload.source.activity_id))
+        self.assertEqual(self.rows(), [("file", upload.sha256)])
+        return upload.sha256
+
+    def rows(self):
+        return list(IgnoredSource.objects.order_by("pk").values_list("provider", "external_id"))
+
+    def test_the_same_file_again_brings_the_day_back_and_its_row_goes(self):
+        self.delete_it()
+        self.assertTrue(is_deleted_day(self.user, START, START + timedelta(minutes=100)))
+
+        self.assertEqual(self.upload().status, "done")
+
+        self.assertEqual((Activity.objects.count(), self.rows()), (1, []))
+
+    def test_also_when_the_row_has_lost_its_times(self):
+        self.delete_it()
+        IgnoredSource.objects.update(start=None, end=None)
+
+        self.upload()
+
+        self.assertEqual(self.rows(), [])
+
+    def test_another_file_of_the_day_and_one_that_is_attached(self):
+        for attached in (False, True):
+            with self.subTest(attached=attached):
+                Activity.objects.all().delete()
+                self.delete_it()
+                if attached:
+                    make_activity(self.user)
+
+                upload = self.upload(start=START + timedelta(minutes=10), name="Longer", minutes=120 + attached)
+
+                self.assertEqual((upload.status, self.rows()), ("attached" if attached else "done", []))
+
+    def test_other_days_providers_and_users_keep_theirs(self):
+        self.delete_it()
+        times = {"start": START, "end": START + timedelta(minutes=100)}
+        other = User.objects.create_user("b", "b@example.com")
+        IgnoredSource.objects.create(user=self.user, provider="strava", external_id="42", **times)
+        IgnoredSource.objects.create(user=self.user, provider="polar", external_id="p-1", **times)
+        IgnoredSource.objects.create(user=other, provider="file", external_id="theirs", **times)
+        late = {key: value + timedelta(minutes=60) for key, value in times.items()}
+        IgnoredSource.objects.create(user=self.user, provider="file", external_id="afternoon", **late)
+
+        self.upload()
+
+        self.assertEqual(self.rows(), [("strava", "42"), ("polar", "p-1"), ("file", "theirs"), ("file", "afternoon")])
+
+    def test_a_failed_import_leaves_the_row(self):
+        sha256 = self.delete_it()
+        with (
+            patch.object(uploads, "ensure_source", side_effect=ValueError("broken")),
+            patch.object(uploads, "find_overlapping_activity", return_value=make_activity(self.user)),
+        ):
+            self.assertEqual(self.upload().status, "failed")
+        self.assertEqual(self.rows(), [("file", sha256)])
+
+        with patch.object(UploadedFile, "save", autospec=True, side_effect=self.fails_when_finished(UploadedFile.save)):
+            self.assertEqual(self.upload().status, "failed")  # after the row had gone
+        self.assertEqual(self.rows(), [("file", sha256)])
+
+    def fails_when_finished(self, save):
+        """``save`` that breaks when the finished file is written, but not when it is marked failed."""
+
+        def saved(upload, *args, **kwargs):
+            if upload.status in ("done", "attached"):
+                raise ValueError("broken")
+            return save(upload, *args, **kwargs)
+
+        return saved
 
 
 class FindOverlappingActivityTests(TestCase):

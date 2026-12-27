@@ -117,7 +117,7 @@ def delete_strava_import(user, strava_id) -> int:
     """Remove Strava activity ``strava_id`` from the user's data and return the number of rows deleted.
 
     An activity imported from Strava is deleted. An activity the Strava data is only attached to stays and loses
-    just that source; the id is kept for a later ``ignore_strava_ids``, on one of its uploaded files or, when none
+    just that source; the id is kept for a later ``ignore_day``, on one of its uploaded files or, when none
     is free, on an id note: a failed ``UploadedFile`` without data or ``processed_on``. Takes the user's import lock,
     so it cannot run beside an import of the same id.
     """
@@ -200,8 +200,9 @@ def delete_failed_uploads(**filters) -> None:
     UploadedFile.objects.filter(pk__in=list(rows.values_list("pk", flat=True))).delete()
 
 
-def ignore_strava_ids(activity: Activity) -> None:
-    """Record every Strava id ``activity`` holds, canonical or attached, so no sync imports it again (ADR-0009).
+def ignore_day(activity: Activity) -> None:
+    """Record every Strava and Polar id ``activity`` holds, canonical or attached, with the day's start and end, so
+    nothing imports it again by itself (ADR-0009, ADR-0019). Without such an id: one row for its oldest file.
 
     Also records the ids its uploaded files came with or were kept with, unless another activity holds them, and then
     deletes the notes of those files (failed rows with ``compressed_bytes`` 0, which no real file has).
@@ -219,12 +220,23 @@ def ignore_strava_ids(activity: Activity) -> None:
     } - ids
     # What is left is not held by this activity, so a hit is another one's: never both imported and ignored
     ids |= file_ids - set(find_strava_imports(activity.user_id, file_ids))
+    polar = activity.sources.filter(provider=ActivitySource.Provider.POLAR).values_list("external_id", flat=True)
+    keys = [(ActivitySource.Provider.STRAVA, i) for i in ids] + [(ActivitySource.Provider.POLAR, i) for i in polar]
+    keys = keys or [(ActivitySource.Provider.FILE, sha256) for sha256 in checksums[:1]]
     IgnoredSource.objects.bulk_create(
         [
-            IgnoredSource(user_id=activity.user_id, provider=ActivitySource.Provider.STRAVA, external_id=external_id)
-            for external_id in ids
+            IgnoredSource(
+                user_id=activity.user_id,
+                provider=provider,
+                external_id=external_id,
+                start=activity.start_time,
+                end=activity.start_time + activity.total_elapsed_time,
+            )
+            for provider, external_id in keys
         ],
-        ignore_conflicts=True,
+        update_conflicts=True,
+        unique_fields=["user", "provider", "external_id"],
+        update_fields=["ignored_on", "start", "end"],
     )
     delete_failed_uploads(user_id=activity.user_id, sha256__in=checksums, compressed_bytes=0)
 
@@ -239,13 +251,32 @@ def ignored_external_ids(user, provider: str) -> set[str]:
     return set(IgnoredSource.objects.filter(user=user, provider=provider).values_list("external_id", flat=True))
 
 
+def is_deleted_day(user, start: datetime, end: datetime) -> bool:
+    """Whether one day the user deleted, from any provider, covers at least half of ``[start, end]``.
+
+    Not half of the shorter span: a short deleted recording doesn't keep the whole day away. Days without times never
+    match. Takes no lock; look for an existing activity first, as a day can be here again.
+    """
+    rows = IgnoredSource.objects.filter(user=user, start__lt=end, end__gt=start).values_list("start", "end")
+    needed = (end - start) * MIN_OVERLAP_RATIO
+    return end > start and any(min(end, until) - max(start, since) >= needed for since, until in rows)
+
+
+def overlapping_ignored(user, start: datetime, end: datetime) -> list[int]:
+    """The ids of the user's ignore rows that are the same day as ``[start, end]``, by the rule for activities."""
+    rows = IgnoredSource.objects.filter(user=user, start__lt=end, end__gt=start).values_list("pk", "start", "end")
+    return [pk for pk, since, until in rows if _shared(start, end, since, until)]
+
+
 @transaction.atomic
-def ignore_again_unless_imported(user_id: int, strava_id, ignored_on) -> None:
-    """Put a restored Strava id back among the deleted ones, with its old date, unless the user holds it by now.
+def ignore_again_unless_imported(user_id: int, strava_id, ignored_on, span=None) -> None:
+    """Put a restored Strava id back among the deleted ones, with its old date and its start and end (``span``, if
+    known), unless the user holds it by now.
 
     Takes the user's import lock, so no import of the id can run beside it. Call with no lock held.
     """
     lock_user_imports(user_id)
+    start, end = span or (None, None)
     if find_strava_import(user_id, strava_id) is None:
         IgnoredSource.objects.bulk_create(
             [
@@ -254,6 +285,8 @@ def ignore_again_unless_imported(user_id: int, strava_id, ignored_on) -> None:
                     provider=ActivitySource.Provider.STRAVA,
                     external_id=str(strava_id),
                     ignored_on=ignored_on,
+                    start=start,
+                    end=end,
                 )
             ],
             ignore_conflicts=True,
@@ -268,6 +301,7 @@ class ImportsRunning(Exception):
 def restore_ignored(user, pk: int) -> Optional[IgnoredSource]:
     """Remove the user's ignore row ``pk`` and return it; ``None`` when the user has no such row.
 
+    Other rows of the same day lose their times, else they would still keep it away. They still block their own id.
     Never waits: raises ``ImportsRunning`` while the user's import lock is taken.
     """
     if not try_lock_user_imports(user.id):
@@ -275,6 +309,9 @@ def restore_ignored(user, pk: int) -> Optional[IgnoredSource]:
     ignored = IgnoredSource.objects.filter(user=user, pk=pk).first()
     if ignored is not None:
         IgnoredSource.objects.filter(pk=ignored.pk).delete()
+        if ignored.start and ignored.end:
+            same_day = overlapping_ignored(user, ignored.start, ignored.end)
+            IgnoredSource.objects.filter(pk__in=same_day).update(start=None, end=None)
     return ignored
 
 
@@ -298,6 +335,13 @@ def try_lock_user_imports(user_id: int) -> bool:
         return cursor.fetchone()[0]
 
 
+def _shared(start: datetime, end: datetime, other_start: datetime, other_end: datetime) -> timedelta:
+    """How much two spans share; zero if that is less than half of the shorter one, or one has no length."""
+    shorter = min(end - start, other_end - other_start)
+    shared = min(end, other_end) - max(start, other_start)
+    return shared if shorter > timedelta(0) and shared >= shorter * MIN_OVERLAP_RATIO else timedelta(0)
+
+
 def find_overlapping_activity(user, start: datetime, end: datetime, provider: str) -> Optional[Activity]:
     """The user's activity that a ``[start, end]`` import of ``provider`` duplicates (ADR-0001 §3).
 
@@ -315,8 +359,7 @@ def find_overlapping_activity(user, start: datetime, end: datetime, provider: st
 
     best_id, best_overlap = None, timedelta(0)
     for pk, other_start, elapsed in candidates.order_by("pk").values_list("pk", "start_time", "total_elapsed_time"):
-        shorter = min(end - start, elapsed)
-        overlap = min(end, other_start + elapsed) - max(start, other_start)
-        if shorter > timedelta(0) and overlap >= shorter * MIN_OVERLAP_RATIO and overlap > best_overlap:
+        overlap = _shared(start, end, other_start, other_start + elapsed)
+        if overlap > best_overlap:
             best_id, best_overlap = pk, overlap
     return Activity.objects.get(pk=best_id) if best_id is not None else None

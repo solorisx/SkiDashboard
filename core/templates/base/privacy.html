@@ -8,7 +8,7 @@
 {% block main %}
 <article id="privacy-text" class="card">
     <h1>Privacy</h1>
-    <p class="help">Last changed: 26 December 2026</p>
+    <p class="help">Last changed: 27 December 2026</p>
 
     <p>Slopelog is a ski tracking service run from Switzerland, hosted on <a href="https://railway.com/">Railway</a>.</p>
 
@@ -42,7 +42,7 @@
     <ul>
         <li>A prepared download is kept for 24 hours and then deleted. Until then it holds what you had when you prepared it, even if you delete a day. Backups made in that time can contain it.</li>
         <li>Disconnecting deletes the Strava link and tokens. Imported activities stay.</li>
-        <li>Deleting an activity deletes its uploaded file. Its Strava number is kept to prevent a new import.</li>
+        <li>Deleting an activity deletes its uploaded file. Its number at the service it came from, or a checksum of its file, is kept with its start and end until you restore it, so that it doesn't come back by itself.</li>
         <li>Deleting your account deletes everything under "What is stored". Server logs, any backups, feedback you sent and the operator's sign-up notice (account and profile number, date and way of sign-up) stay.</li>
         <li>Accounts with no confirmed email, Strava link or activities are deleted after {{ retention_days }} days. This doesn't apply to accounts with a membership.</li>
     </ul>

@@ -11,7 +11,7 @@ from stravalib.model import SummaryActivity
 from activities.activity_parser import process_track, sync_strava_activity
 from activities.ingest.files import parse_activity_file
 from activities.models import Activity
-from activities.sources import ignore_strava_ids
+from activities.sources import ignore_day
 from activities.sport_types import is_imported_type, plain_type, type_from_file
 from activities.tasks import (
     parse_strava_activities_task,
@@ -144,7 +144,7 @@ class StravaImportTests(StravaApiMixin, TestCase):
         self.load.return_value = payload("Snowboard")
         sync_strava_activity_task(self.user.id, 2)
         activity = Activity.objects.get()
-        ignore_strava_ids(activity)
+        ignore_day(activity)
         activity.delete()
         self.load.reset_mock()
 

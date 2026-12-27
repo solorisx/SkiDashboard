@@ -6,6 +6,7 @@ import { ApiError } from "../api/client";
 import { deletedDaysQuery, type Restored, restoreDeletedDay } from "../api/settings";
 import { action, Failed, Heading, link, Loading, Page } from "../app/ui";
 import { deviceZone, formatDate, formatTime } from "../format";
+import type { components } from "../generated/api";
 import { t, tn } from "../messages/settings";
 
 const card = "mt-3 rounded-xl border border-border bg-bg-card px-[min(1rem,4vw)] py-4";
@@ -22,12 +23,13 @@ function said(restored: Restored | undefined, error: unknown): string {
   return t(error.status === 404 ? "deleted.gone" : "deleted.failed");
 }
 
-function Row({ id, url, date }: { id: number; url: string; date: string }) {
+function Row({ day }: { day: components["schemas"]["DeletedDay"] }) {
+  const date = formatDate(day.deleted_on, deviceZone());
   const client = useQueryClient();
   // Set at once, so that a second click doesn't send again before the page has shown the first
   const sending = useRef(false);
   const restore = useMutation({
-    mutationFn: () => restoreDeletedDay(id),
+    mutationFn: () => restoreDeletedDay(day.id),
     // Offline it fails at once instead of waiting for a connection
     networkMode: "always",
     onSettled: (answer, error) => {
@@ -47,11 +49,15 @@ function Row({ id, url, date }: { id: number; url: string; date: string }) {
   };
   return (
     <li className={card}>
-      <p className="font-semibold">{t("deleted.on", { date })}</p>
+      {day.start && <p className="font-semibold">{t("deleted.day", { date: formatDate(day.start, deviceZone()) })}</p>}
+      <p className={day.start ? "" : "font-semibold"}>{t("deleted.on", { date })}</p>
       <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 pt-2">
-        <a className={link} href={url} target="_blank" rel="noopener noreferrer">
-          {t("deleted.strava")}
-        </a>
+        {day.strava_url && (
+          <a className={link} href={day.strava_url} target="_blank" rel="noopener noreferrer">
+            {t("deleted.strava")}
+          </a>
+        )}
+        {day.provider === "file" && <p>{t("deleted.file")}</p>}
         {/* Stays after it has worked, with the focus on it */}
         <button
           type="button"
@@ -90,7 +96,7 @@ export function DeletedDaysPage() {
             <p className="pt-1 text-text-secondary">{t("deleted.intro")}</p>
             <ul>
               {days.data.items.map((day) => (
-                <Row key={day.id} id={day.id} url={day.strava_url} date={formatDate(day.deleted_on, deviceZone())} />
+                <Row key={day.id} day={day} />
               ))}
             </ul>
             {older > 0 && <p className="pt-3 text-sm text-text-muted">{tn("deleted.older", older)}</p>}
