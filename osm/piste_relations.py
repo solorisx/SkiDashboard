@@ -197,7 +197,8 @@ def _write_labels(relations, piste_ids):
 def label_ways(file_path, piste_ids):
     """Read the relations of the file and label the pistes among ``piste_ids``, the OSM ids of those in the file.
 
-    An error leaves the labels as they are and is only logged, so that the import goes on.
+    An error is only logged, so that the import goes on. The labels stay, but a piste on a street, whose label the import
+    has just emptied, has none until the next import that succeeds.
     """
     try:
         handler = RelationLabelHandler()
