@@ -23,7 +23,7 @@ from osm.nearby import along, gone_parts, pistes_from, pistes_near
 
 from .activity_parser import NEWER_PISTE_METERS, REDRAWN_PISTE_SHARE, _leg_uphill, _stations_along_lifts
 from .added_laps import added_pistes, lap_keys, minute_of
-from .badges import assign_badges, schedule_badge_refresh
+from .badges import assign_badges, ridden_lines, schedule_badge_refresh
 from .corrections import record, snapshot
 from .days import _counted_q, _day_piste_rides, _text, _whole_pistes
 from .models import Activity, Lap, LiftRide, PisteRide, RideCorrection
@@ -404,8 +404,9 @@ def _correction(user, activity_id, seen):
                 if seen != revision(activity):
                     raise Changed
             _lock_cache_version(user.pk)
+            ridden = ridden_lines(activity.pk)
             yield activity
-            _finish(activity)
+            _finish(activity, ridden)
     # Outside the transaction: inside, it is broken by then
     except OperationalError as error:
         if getattr(error.__cause__, "sqlstate", None) in LOCK_ERRORS:
@@ -413,14 +414,14 @@ def _correction(user, activity_id, seen):
         raise
 
 
-def _finish(activity):
-    """What follows from any change of the rides."""
+def _finish(activity, ridden):
+    """What follows from any change of the rides. ``ridden`` is ``ridden_lines`` from before it."""
     activity.manually_modified = True
     # Saves the whole row, so it must be the locked one
     activity.set_num_lift_rides()
     assign_badges(activity)
     areas = [activity.ski_area_id]
-    schedule_badge_refresh(activity.user_id, activity.start_time, activity.timezone, areas, activity.geom, True)
+    schedule_badge_refresh(activity.user_id, activity.start_time, activity.timezone, areas, activity.geom, True, ridden)
 
 
 def _ride_of(ride_id, activity):
