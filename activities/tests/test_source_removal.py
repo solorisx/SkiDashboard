@@ -9,15 +9,15 @@ from unittest import mock
 
 from django.contrib.auth import get_user_model
 from django.core import mail
-from django.core.cache import cache
+from django.core.cache import cache, caches
 from django.core.management import CommandError, call_command
-from django.db import OperationalError
+from django.db import OperationalError, connection
 from django.test import TestCase, TransactionTestCase, override_settings
 from django.utils import timezone
 
 from activities import polar_history, polar_sync, source_removal, tasks
 from activities.delete_day import delete_day
-from activities.ingest import uploads
+from activities.ingest import bulk, uploads
 from activities.models import (
     Activity,
     ActivitySource,
@@ -34,10 +34,15 @@ from activities.models import (
 from activities.sources import ensure_source, ignored_external_ids
 from activities.utils import completeness_cache
 from api.tests.support import make_lap
-from api.tests.test_areas import make_covered_area, make_lift, make_piste
+from api.tests.test_areas import at, make_covered_area, make_lift, make_piste
+from api.tests.test_gone import run
 from core.models import DataDownload, DataDownloadPart, UserProfile
+from osm import topology
+from osm.models import Piste
 
+from .test_area_badges import CHAIN, on_the_map
 from .test_badges import DAY, WHEN, RefreshTestCase, reassign_all_badges
+from .test_ride_edits import QueuedTestCase
 from .test_ingest_uploads import START, imports_locked, make_activity, make_gpx, run_as_worker
 from .test_polar_sync import HOUR, SyncTestCase, simple_session
 from .test_process_track import admin_email_on
@@ -586,6 +591,7 @@ class TaskTests(RemovalMixin, TransactionTestCase):
         self.assertIn("OperationalError", logs.output[0])
         self.assertEqual(snapshot(), before)
         self.assertFalse(source_removal.is_removing(self.user.pk, "polar"))
+        source_removal.queue(self.user.pk, "polar")  # asked for again
         self.assertIsNone(self.run_task())
         self.assertFalse(Activity.objects.exists())
 
@@ -615,6 +621,98 @@ class TaskTests(RemovalMixin, TransactionTestCase):
         run_as_worker(tasks.import_uploaded_file_task, file.pk)
 
         self.assertEqual(Activity.objects.get().sources.get().provider, "file")
+
+
+@override_settings(CACHES=CACHES)
+class KeptFileTests(RemovalMixin, TestCase):
+    """A file of a removed day can be its only copy: a failure of ours never empties it."""
+
+    def setUp(self):
+        cache.clear()
+        self.patch_queues()
+        self.start_patch("activities.tasks.refresh_badges_task.delay")
+        self.again = self.start_patch("activities.tasks.import_uploaded_file_task.delay")
+        self.user = make_user("a")
+        day = make_day(self.user, 1, "polar")
+        self.file = add_file(day)
+        self.data = bytes(self.file.data)
+
+    def remove(self):
+        with self.captureOnCommitCallbacks(execute=True):
+            source_removal.remove(self.user.pk, "polar")
+
+    def row(self):
+        self.file.refresh_from_db()
+        return self.file.status, bytes(self.file.data)
+
+    def later(self, hours):
+        UploadedFile.objects.update(processed_on=timezone.now() - timedelta(hours=hours))
+        uploads.requeue_lost()
+
+    def test_a_failure_of_ours_keeps_the_file_and_it_is_tried_again_a_day_later(self):
+        failures = (
+            ("parse_activity_file", MemoryError),
+            ("parse_activity_file", uploads.SoftTimeLimitExceeded),
+            ("process_track", OSError),
+        )
+        for name, error in failures:
+            with self.subTest(name=name, error=error.__name__):
+                with mock.patch.object(uploads, name, side_effect=error):
+                    if not Activity.objects.exists():
+                        uploads.import_upload(self.file.pk)
+                    else:
+                        self.remove()
+                self.assertEqual(self.row(), ("failed", self.data))
+                self.assertFalse(Activity.objects.exists())
+                self.assertEqual(bulk.progress(self.user)["failed"], 1)
+
+                self.again.reset_mock()
+                self.later(23)
+                self.again.assert_not_called()
+                self.later(25)
+                self.again.assert_called_once_with(self.file.pk)
+                self.assertEqual(self.row(), ("pending", self.data))
+
+        uploads.import_upload(self.file.pk)
+        self.assertEqual(self.row()[0], "done")
+        self.assertEqual(Activity.objects.get().sources.get().provider, "file")
+
+    def test_a_file_that_cannot_be_read_is_emptied(self):
+        with mock.patch.object(uploads, "parse_activity_file", side_effect=uploads.FileParseError("made up")):
+            self.remove()
+        self.assertEqual(self.row(), ("failed", b""))
+        self.later(25)
+        self.again.assert_not_called()
+
+    def test_a_new_upload_that_fails_is_emptied_as_before(self):
+        self.remove()
+        UploadedFile.objects.update(status="pending", processed_on=None, source=None)
+        with mock.patch.object(uploads, "parse_activity_file", side_effect=MemoryError):
+            uploads.import_upload(self.file.pk)
+        self.assertEqual(self.row(), ("failed", b""))
+
+    def test_a_lost_import_is_queued_again_after_an_hour(self):
+        with mock.patch.object(source_removal, "bring_back"):
+            self.remove()
+        uploads.requeue_lost()
+        self.again.assert_not_called()
+
+        self.later(2)
+
+        self.again.assert_called_once_with(self.file.pk)
+        self.assertEqual(self.row(), ("pending", self.data))
+
+    @override_settings(BULK_IMPORT_ENABLED=True)
+    def test_the_bulk_import_gives_up_without_emptying_it(self):
+        with mock.patch.object(source_removal, "bring_back"):
+            self.remove()
+        new = add_file(make_day(self.user, 2, "polar"))
+        UploadedFile.objects.filter(pk=new.pk).update(status="pending", bulk=True, source=None, processed_on=None)
+        for pk, kept in ((self.file.pk, self.data), (new.pk, b"")):
+            cache.set(bulk.ATTEMPT_KEY, {"pk": pk, "tries": bulk.MAX_TRIES, "held": {}})
+            bulk._import_next(0)
+            row = UploadedFile.objects.get(pk=pk)
+            self.assertEqual((row.status, bytes(row.data)), ("failed", kept))
 
 
 @override_settings(CACHES=CACHES)
@@ -778,3 +876,77 @@ class BadgeTests(RefreshTestCase):
         self.assertEqual(Activity.objects.get(), second)
         self.assertIn("FIRST_SKI_AREA", self._keys(second))
         self._assert_settled()
+
+
+class CacheRowTests(RemovalMixin, TransactionTestCase):
+    """With the database cache of production, which the other tests here replace."""
+
+    def test_an_import_that_holds_the_users_cached_results_is_waited_for_before_anything_goes(self):
+        cache.clear()
+        self.patch_queues()
+        self.start_patch("activities.tasks.refresh_badges_task.delay")
+        user = make_user("a")
+        make_day(user, 1, "polar")
+        completeness_cache.bump(user.pk)
+        before = snapshot()
+        other = connection.copy()
+        self.addCleanup(other.close)
+        other.set_autocommit(False)
+        key = caches["default"].make_key(completeness_cache._version_key(user.pk))
+        with other.cursor() as cursor:
+            cursor.execute(f"SELECT 1 FROM {caches['default']._table} WHERE cache_key = %s FOR UPDATE", [key])
+            self.assertIsNotNone(cursor.fetchone())
+        with connection.cursor() as cursor:
+            cursor.execute("SET lock_timeout = '5s'")  # so that this can't hang without the lock
+        try:
+            with mock.patch.object(source_removal, "LOCK_TIMEOUT", "100ms"):
+                with self.assertRaises(OperationalError):
+                    source_removal.remove(user.pk, "polar")
+        finally:
+            other.rollback()
+            with connection.cursor() as cursor:
+                cursor.execute("RESET lock_timeout")
+
+        self.assertEqual(snapshot(), before)
+
+
+class PisteBadgeTests(QueuedTestCase):
+    """Badges of counted pistes of a day that stays, after the days of a source are removed."""
+
+    def removed(self, day):
+        ensure_source(day, "polar", f"invented-{day.pk}", canonical=True)
+        with (
+            self.queued(),
+            mock.patch("activities.source_removal.recalculate_completeness_task.delay"),
+        ):
+            source_removal.remove(self.user.pk, "polar")
+
+    def test_a_badge_that_the_removed_rides_were_needed_for_goes(self):
+        ways = [self.way(number) for number in range(3)]
+        lost = self.day(at(2026, 1, 1), ways[:2])
+        holder = self.day(at(2026, 1, 2), ways[2:])
+        self.judge()
+        self.assertEqual(self.held()["PISTES:100"], holder.pk)
+
+        self.removed(lost)
+
+        self.assertNotIn("PISTES:100", self.held())
+        self.assertNotIn("BLUE", self.held())
+
+    def test_a_badge_that_the_removed_rides_would_not_keep_today_stays(self):
+        ways = [run(self.area, None, start, end, piste_difficulty="easy") for start, end in CHAIN]
+        on_the_map(*ways)
+        holder = self.day(at(2026, 1, 1), ways[:1])
+        lost = self.day(at(2026, 1, 2), ways[1:2])
+        self.judge()
+        self.assertEqual(self.held()["PISTES:100"], holder.pk)
+        # One piste, ridden, becomes four, of which the two days rode two
+        for way in ways:
+            Piste.objects.filter(pk=way.pk).update(name=f"Piste {way.pk}")
+        topology.bump_map()
+
+        self.removed(lost)
+
+        held = self.held()
+        self.assertEqual(held["PISTES:100"], holder.pk)
+        self.assertNotIn("PISTES:50", held)

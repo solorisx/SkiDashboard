@@ -9,12 +9,13 @@ import requests
 
 from allauth.account.models import EmailAddress
 from allauth.socialaccount.models import SocialAccount, SocialApp, SocialToken
+from allauth.socialaccount.signals import social_account_removed
 from django.contrib.auth.models import User
 from django.core.cache import cache
 from django.test import Client, TestCase, override_settings
 from django.urls import reverse
 
-from activities import strava_link, sync_status, write_access
+from activities import strava_link, sync_status, tasks, write_access
 from activities.models import Activity
 from core.models import UserProfile
 
@@ -400,6 +401,27 @@ class StravaApiTests(TestCase):
         queued.assert_not_called()
         busy.assert_not_called()
         self.assertEqual(SocialAccount.objects.count(), 1)
+
+    def test_disconnecting_again_and_keeping_the_days_ends_a_removal_that_waits(self):
+        self.confirm()
+        make_activity(self.user, strava_id=1)
+
+        def on_allauths_page():
+            account = self.user.socialaccount_set.get(provider="strava")
+            account.delete()
+            social_account_removed.send(sender=SocialAccount, request=None, socialaccount=account)
+
+        for how in (self.disconnect, on_allauths_page):
+            with self.subTest(how=how.__name__):
+                self.link()
+                self.disconnect_with_days()
+                self.link()
+                how()
+                self.assertEqual(self.state(), (1, False))
+
+                tasks.remove_source_task(self.user.pk, "strava")
+
+                self.assertEqual((self.state(), Activity.objects.count()), ((1, False), 1))
 
     def test_a_removal_that_cannot_be_queued(self):
         self.link()

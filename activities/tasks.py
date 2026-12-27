@@ -27,6 +27,7 @@ import time
 from datetime import timedelta, datetime
 from django.db import DatabaseError, OperationalError, transaction
 from django.db.models import F
+from django.core.cache import cache
 from django.utils import timezone
 from allauth.socialaccount.models import SocialAccount, SocialToken
 from stravalib.exc import AccessUnauthorized, Fault, ObjectNotFound
@@ -730,6 +731,9 @@ def remove_source_task(self, user_id, provider):
     from . import source_removal
 
     try:
+        # Gone: the user has since disconnected again and kept the days
+        if not cache.get(source_removal.REMOVING_KEY % (user_id, provider)):
+            return
         source_removal.remove(user_id, provider)
     except Exception as exc:
         locked = isinstance(exc, OperationalError) and getattr(exc.__cause__, "sqlstate", None) in LOCK_ERRORS

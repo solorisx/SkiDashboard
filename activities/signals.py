@@ -2,7 +2,12 @@ import logging
 import threading
 
 from allauth.account.signals import user_signed_up
-from allauth.socialaccount.signals import pre_social_login, social_account_added, social_account_updated
+from allauth.socialaccount.signals import (
+    pre_social_login,
+    social_account_added,
+    social_account_removed,
+    social_account_updated,
+)
 from celery.exceptions import SoftTimeLimitExceeded
 from django.contrib.auth import get_user_model
 from django.db import connection, transaction
@@ -88,7 +93,8 @@ def invalidate_activity_cache_on_delete(sender, instance, origin=None, **kwargs)
 @receiver(pre_delete, sender=Activity)
 def note_rides_before_delete(sender, instance, origin=None, **kwargs):
     """The rides of the day, for ``refresh_badges_on_delete``: after the delete they are gone."""
-    if not _deleting_account(origin):
+    # ``_rides_gone``: the caller deleted the rides already and has set ``_ridden_before`` from before that
+    if not _deleting_account(origin) and not getattr(instance, "_rides_gone", False):
         instance._ridden_before = ridden_lines(instance.pk)
 
 
@@ -125,6 +131,15 @@ def invalidate_completeness_cache_on_ride_change(sender, instance, origin=None, 
     if _deleting_account(origin):
         return
     completeness_cache.bump(instance.lap.activity.user_id)
+
+
+@receiver(social_account_removed)
+def keep_days_on_strava_disconnect(sender, request, socialaccount, **kwargs):
+    """A removal of the days that still waits is off: disconnected on allauth's page, which keeps them."""
+    if socialaccount.provider == "strava":
+        from . import source_removal  # it imports the tasks, which import this module's senders
+
+        source_removal.done_removing(socialaccount.user_id, "strava")
 
 
 @receiver(social_account_added)

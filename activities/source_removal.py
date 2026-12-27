@@ -12,7 +12,6 @@ from django.contrib.auth.models import User
 from django.core.cache import cache
 from django.db import connection, transaction
 from django.db.models import Exists, OuterRef, Q
-from django.db.models.functions import Coalesce
 from django.utils import timezone
 
 from allauth.socialaccount.models import SocialAccount
@@ -20,7 +19,8 @@ from allauth.socialaccount.models import SocialAccount
 from core.models import DataDownload
 
 from . import polar_history, polar_sync
-from .ingest.uploads import import_upload
+from .badges import ridden_lines
+from .ingest.uploads import import_upload, kept_files
 from .models import (
     Activity,
     ActivitySource,
@@ -39,10 +39,10 @@ logger = logging.getLogger(__name__)
 
 POLAR = ActivitySource.Provider.POLAR.value
 STRAVA = ActivitySource.Provider.STRAVA.value
-LOCK_TIMEOUT = "30s"
-# Set from the queuing of a removal to its end, and gone after an hour. "zz-" keys are culled last
+LOCK_TIMEOUT = "2s"
+# Set from the queuing of a removal to its end, at most 6 hours: without it the task deletes nothing. "zz-" is culled last
 REMOVING_KEY = "zz-source-removal:%s:%s"
-REMOVING_SECONDS = 3600
+REMOVING_SECONDS = 6 * 3600
 # What the cache holds of one user's Polar
 POLAR_USER_KEYS = (polar_sync.LEASE_KEY, polar_sync.MORE_KEY, "zz-polar:history:%s")
 
@@ -181,6 +181,8 @@ def _remove(user_id, provider, everything):
         _forget_ignored(user_id, provider)
 
     removed = Removed(user_id, len(days))
+    # What each day had, for the badges, which the signal of its deletion can't read any more
+    ridden = {pk: ridden_lines(pk) for pk in days}
     _delete_rides(days)
     strava_ids, polar = [], False  # of the days without a file
     for pk in days:
@@ -191,6 +193,7 @@ def _remove(user_id, provider, everything):
         else:
             strava_ids += copies.strava_ids
             polar = polar or copies.polar
+        activity._ridden_before, activity._rides_gone = ridden[pk], True
         activity.delete()
 
     ActivitySource.objects.filter(user_id=user_id, provider=provider).delete()
@@ -244,7 +247,7 @@ def _keep_other_copy(activity, provider) -> Copies:
             source=None,
             bulk=True,
             status=UploadedFile.Status.PENDING,
-            processed_on=Coalesce("processed_on", timezone.now()),
+            processed_on=timezone.now(),
         )
         # An id that another day holds, or that the user deleted, would keep the file from becoming this day again.
         # Of Strava's days no id is handed over
@@ -283,9 +286,7 @@ def _start_polar_history():
 
 def waiting_files():
     """The files of removed days that wait for their import."""
-    return UploadedFile.objects.filter(
-        status=UploadedFile.Status.PENDING, bulk=True, source=None, processed_on__isnull=False
-    )
+    return kept_files(UploadedFile.Status.PENDING)
 
 
 def bring_back(removed):

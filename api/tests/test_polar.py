@@ -9,7 +9,7 @@ from django.core.cache import cache
 from django.test import Client, TestCase, override_settings
 from django.utils import timezone
 
-from activities import polar_history, polar_sync
+from activities import polar_history, polar_sync, tasks
 from activities.models import Activity, PolarConnection
 from activities.sources import ensure_source
 
@@ -113,6 +113,19 @@ class PolarTests(TestCase):
             self.assertEqual(self.client.delete(f"{URL}?days=true").status_code, 204)
         queued.assert_called_once_with(self.user.pk, "polar")
         self.assertEqual(self.removal(), (False, 1, True))
+
+    def test_disconnecting_again_and_keeping_the_days_ends_a_removal_that_waits(self):
+        self.make_connection(self.user)
+        self.make_polar_day(self.user)
+        with mock.patch("activities.tasks.remove_source_task.delay"):
+            self.client.delete(f"{URL}?days=true")
+        self.make_connection(self.user)
+        self.assertEqual(self.client.delete(URL).status_code, 204)
+        self.assertEqual(self.removal(), (False, 1, False))
+
+        tasks.remove_source_task(self.user.pk, "polar")
+
+        self.assertEqual(self.removal(), (False, 1, False))
 
     def test_a_removal_that_cannot_be_queued(self):
         self.make_connection(self.user)

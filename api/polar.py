@@ -118,4 +118,6 @@ def disconnect_polar(request, days: bool = False):
     polar_history.forget(request.user.pk)
     if days:
         remove_days(request.user, "polar")
+    else:  # a removal that still waits is off
+        source_removal.done_removing(request.user.pk, "polar")
     return Status(204, None)

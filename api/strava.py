@@ -135,6 +135,8 @@ def disconnect_strava(request, days: bool = False):
     strava_link.forget_marks(request)
     if days:
         remove_days(request.user, "strava")
+    else:  # a removal that still waits is off
+        source_removal.done_removing(request.user.pk, "strava")
     return {"revoked": revoked}
 
 
