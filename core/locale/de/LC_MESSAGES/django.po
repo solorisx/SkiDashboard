@@ -861,6 +861,9 @@ msgstr "%(amount)s pro Skitag"
 msgid "At least %(amount)s a ski day"
 msgstr "Mindestens %(amount)s pro Skitag"
 
+msgid "With data from Polar."
+msgstr "Mit Daten von Polar."
+
 # Mail: the code that confirms who you are
 msgid "Enter this code in Slopelog to confirm it's you:"
 msgstr "Gib diesen Code in Slopelog ein, um zu bestätigen, dass du es bist:"

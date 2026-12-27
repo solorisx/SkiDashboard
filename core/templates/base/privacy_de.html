@@ -1,6 +1,6 @@
 {% extends "base/public.html" %}
 {# A translation of privacy.html. Who changes one changes all three: docs/dev-guide.md #}
-{# English text: 468f55057ea49ca834966a1318ae8d00a4c50c26fa293da4fa979e836147d1a2 #}
+{# English text: f67b8712bad7713fbe61eb2200d782b5622d245231b8b8ebc64c2800987f3e8f #}
 
 {% block title %}Slopelog — Datenschutz{% endblock %}
 
@@ -18,6 +18,9 @@
     <ul>
         <li>Konto: Name, E-Mail-Adresse, Hash des Passworts, Einstellungen und Stand der Mitgliedschaft.</li>
         <li>Strava, falls verbunden: Profil, Zugriffstokens und Aktivitäten der Sportarten Ski alpin und Snowboard mit GPS-Spur, Zeiten, Herzfrequenz, Kalorien und Gerät.</li>
+        {% if polar %}
+        <li>Polar, falls verbunden: Zugriffstokens und Tage der Sportarten Ski alpin und Snowboard mit GPS-Spur, Zeiten, Höhen, Herzfrequenz und Gerät. Auch die Nummern der letzten Skitrainings ohne GPS-Spur.</li>
+        {% endif %}
         <li>Hochgeladene Dateien: die Originaldatei, bis du die Aktivität oder dein Konto löschst. Schlägt ein Import fehl, werden nur die Angaben zur Datei und der Fehler behalten.{% if bulk_import %} Aus einem Strava-Export werden nur Dateien gesendet, die als Ski- oder Snowboardtage zählen, mit ihrem Namen, ihrem Typ und ihrer Strava-Nummer. Private Aktivitäten sind dabei. Ohne die Aktivitätenliste des Exports werden alle gewählten GPX- und FIT-Dateien gesendet.{% endif %}</li>
         <li>Bahnen, Pisten, Skireisen, Abzeichen, deine Korrekturen, Saisonabos und Preise von Tageskarten.</li>
     </ul>
@@ -26,6 +29,11 @@
     <h2>Strava</h2>
     <p>Slopelog liest deine Aktivitätenliste und importiert nur Ski alpin und Snowboard. Aktivitäten, die nur du sehen kannst, werden nur angefordert, wenn du das einschaltest. Aufzeichnungen enthalten dann auch Anfang und Ende, die du auf Strava verbirgst, selbst nach dem Ausschalten, bis du Strava neu verbindest. Aufzeichnungen, die schon hier sind, behalten sie. Wenn du eine importierte Aktivität auf Strava löschst oder dort auf privat stellst, wird sie auch hier gelöscht. Sind private Aktivitäten eingeschaltet, und nach dem Ausschalten, bis du Strava neu verbindest, bleiben jene, die auf privat gestellt werden. Tage, die aus deiner eigenen Datei importiert wurden, bleiben. Ist der Schreibzugriff eingeschaltet, kann Slopelog deine Bahnen in eine Beschreibung auf Strava schreiben.</p>
 
+    {% if polar %}
+    <h2>Polar</h2>
+    <p>Slopelog liest die Liste deiner Trainings, bis zu zehn Jahre zurück. Polar sendet darin alle Sportarten, mit Herzfrequenz und Notizen. Importiert werden nur Ski alpin und Snowboard; der Rest wird nicht gespeichert. Wenn du ein Training bei Polar löschst, bleibt sein Tag hier, bis du ihn hier löschst. Ein Tag, den du auf Strava gelöscht hast, kann von Polar kommen, wenn er dort noch vorhanden ist.</p>
+
+    {% endif %}
     <h2>Andere Dienste</h2>
     <p>Ein E-Mail-Dienst erhält deine Adresse, die Nachrichten an dich und das Feedback, das du sendest.{% if error_reports %} Er sendet dem Betreiber auch Fehlerberichte: Art, Stelle im Code, Seite oder Hintergrundaufgabe.{% endif %}</p>
     <p>Die alte App lädt Dateien von Google Fonts, jsDelivr, cdnjs, unpkg, jQuery und Font Awesome. Karten laden Kacheln von {% if tiles_are_osm %}<a href="https://wiki.osmfoundation.org/wiki/Privacy_Policy">OpenStreetMap</a>{% else %}{{ tile_host }}{% endif %}. Diese Dienste erhalten deine IP-Adresse, die Browserkennung (User-Agent) und manchmal die Adresse dieser Website, aber keine Kontodaten. Die Anfragen nach Kacheln verraten, welches Gebiet du ansiehst. Für das Bild eines Skitags lädt Slopelog die Kacheln selbst: Der Kartendienst erfährt das Gebiet, aber nicht deine IP-Adresse.</p>
@@ -44,6 +52,9 @@
     <ul>
         <li>Ein vorbereiteter Download wird 24 Stunden behalten und dann gelöscht. Bis dahin enthält er, was du beim Vorbereiten hattest, auch wenn du einen Tag löschst. Backups aus dieser Zeit können ihn enthalten.</li>
         <li>Das Trennen löscht die Verbindung zu Strava und die Tokens. Importierte Aktivitäten bleiben.</li>
+        {% if polar %}
+        <li>Das Trennen von Polar löscht hier die Verbindung und die Tokens. Importierte Tage bleiben. Um den Zugriff auch bei Polar zu entziehen, verwende dein Polar-Konto.</li>
+        {% endif %}
         <li>Das Löschen einer Aktivität löscht die dafür hochgeladene Datei. Ihre Nummer beim Dienst, von dem sie kam, oder eine Prüfsumme ihrer Datei wird mit ihrem Anfang und Ende behalten, bis du sie wiederherstellst, damit sie nicht von selbst zurückkommt.</li>
         <li>Das Löschen deines Kontos löscht alles, was unter «Was gespeichert wird» steht. Serverprotokolle, allfällige Backups, Feedback, das du gesendet hast, und die Meldung deiner Registrierung an den Betreiber (Benutzer- und Profilnummer, Datum und Art der Registrierung) bleiben.</li>
         <li>Konten ohne bestätigte E-Mail-Adresse, ohne Verbindung zu Strava und ohne Aktivitäten werden nach {{ retention_days }} Tagen gelöscht. Das gilt nicht für Konten mit einer Mitgliedschaft.</li>

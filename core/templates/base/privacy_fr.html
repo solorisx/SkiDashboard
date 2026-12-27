@@ -1,6 +1,6 @@
 {% extends "base/public.html" %}
 {# A translation of privacy.html. Who changes one changes all three: docs/dev-guide.md #}
-{# English text: 468f55057ea49ca834966a1318ae8d00a4c50c26fa293da4fa979e836147d1a2 #}
+{# English text: f67b8712bad7713fbe61eb2200d782b5622d245231b8b8ebc64c2800987f3e8f #}
 
 {% block title %}Slopelog — Protection des données{% endblock %}
 
@@ -18,6 +18,9 @@
     <ul>
         <li>Compte : nom, adresse e-mail, empreinte (hash) du mot de passe, réglages et statut de l’adhésion.</li>
         <li>Strava, s’il est connecté : profil, jetons d’accès et activités de ski alpin et de snowboard avec tracé GPS, heures, fréquence cardiaque, calories et appareil.</li>
+        {% if polar %}
+        <li>Polar, s’il est connecté : jetons d’accès et journées de ski alpin et de snowboard avec tracé GPS, heures, altitudes, fréquence cardiaque et appareil. Aussi les numéros des séances de ski récentes sans tracé.</li>
+        {% endif %}
         <li>Fichiers importés : le fichier d’origine, jusqu’à ce que vous supprimiez l’activité ou votre compte. Si une importation échoue, seules les informations sur le fichier et l’erreur sont conservées.{% if bulk_import %} D’un export Strava, seuls sont envoyés les fichiers comptés comme journées de ski ou de snowboard, avec leur nom, leur type et leur numéro Strava. Les activités privées sont comprises. Sans la liste d’activités de l’export, tous les fichiers GPX et FIT choisis sont envoyés.{% endif %}</li>
         <li>Remontées, pistes, séjours, badges, vos corrections, abonnements de saison et prix de cartes journalières.</li>
     </ul>
@@ -26,6 +29,11 @@
     <h2>Strava</h2>
     <p>Slopelog lit votre liste d’activités et n’importe que le ski alpin et le snowboard. Les activités que personne d’autre que vous ne peut voir ne sont demandées que si vous activez cette option. Les tracés comprennent alors aussi le début et la fin que vous masquez sur Strava, même après la désactivation, jusqu’à ce que vous connectiez Strava à nouveau. Les tracés déjà présents ici les gardent. Si, sur Strava, vous supprimez une activité importée ou la rendez privée, elle est aussi supprimée ici. Quand les activités privées sont activées, et après leur désactivation jusqu’à ce que vous connectiez Strava à nouveau, celles qui sont rendues privées restent. Les journées importées depuis votre propre fichier restent. Quand l’accès en écriture est activé, Slopelog peut ajouter vos remontées à une description sur Strava.</p>
 
+    {% if polar %}
+    <h2>Polar</h2>
+    <p>Slopelog lit la liste de vos séances d’entraînement, jusqu’à dix ans en arrière. Polar y envoie tous les sports, avec la fréquence cardiaque et les notes. Seuls le ski alpin et le snowboard sont importés ; le reste n’est pas enregistré. Si vous supprimez une séance chez Polar, sa journée reste ici jusqu’à ce que vous la supprimiez ici. Une journée que vous avez supprimée sur Strava peut venir de Polar si elle s’y trouve encore.</p>
+
+    {% endif %}
     <h2>Autres services</h2>
     <p>Un service d’e-mail reçoit votre adresse, les messages qui vous sont envoyés et les commentaires que vous envoyez.{% if error_reports %} Il envoie aussi à l’exploitant des rapports d’erreur : type, emplacement dans le code, page ou tâche.{% endif %}</p>
     <p>L’ancienne app charge des fichiers depuis Google Fonts, jsDelivr, cdnjs, unpkg, jQuery et Font Awesome. Les cartes chargent des tuiles depuis {% if tiles_are_osm %}<a href="https://wiki.osmfoundation.org/wiki/Privacy_Policy">OpenStreetMap</a>{% else %}{{ tile_host }}{% endif %}. Ces services reçoivent votre adresse IP, l’identifiant de votre navigateur (user agent) et parfois l’adresse de ce site, mais aucune donnée de compte. Les demandes de tuiles révèlent la région que vous regardez. Pour l’image d’une journée de ski, Slopelog charge lui-même les tuiles : le service de cartes apprend la région, mais pas votre adresse IP.</p>
@@ -44,6 +52,9 @@
     <ul>
         <li>Un téléchargement préparé est gardé pendant 24 heures, puis supprimé. Jusque-là, il contient ce que vous aviez au moment de le préparer, même si vous supprimez une journée. Les sauvegardes faites pendant ce temps peuvent le contenir.</li>
         <li>Déconnecter Strava supprime le lien avec Strava et les jetons. Les activités importées restent.</li>
+        {% if polar %}
+        <li>Déconnecter Polar supprime ici la connexion et les jetons. Les journées importées restent. Pour retirer aussi l’accès chez Polar, utilisez votre compte Polar.</li>
+        {% endif %}
         <li>Supprimer une activité supprime le fichier importé pour elle. Son numéro auprès du service d’où elle vient, ou une somme de contrôle de son fichier, est conservé avec son début et sa fin jusqu’à ce que vous la restauriez, pour qu’elle ne revienne pas d’elle-même.</li>
         <li>Supprimer votre compte supprime tout ce qui figure sous « Ce qui est enregistré ». Les journaux du serveur, les éventuelles sauvegardes, les commentaires que vous avez envoyés et l’avis de votre inscription à l’exploitant (numéros de compte et de profil, date et mode d’inscription) restent.</li>
         <li>Les comptes sans adresse e-mail confirmée, sans lien avec Strava et sans activités sont supprimés après {{ retention_days }} jours. Cela ne s’applique pas aux comptes avec une adhésion.</li>

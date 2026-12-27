@@ -28,12 +28,21 @@ OSM_POLICY = "https://wiki.osmfoundation.org/wiki/Privacy_Policy"
 DEFAULT_TILES = {"MAP_TILE_URL": "https://tile.openstreetmap.org/{z}/{x}/{y}.png", "MAP_TILE_API_KEY": ""}
 TURNSTILE = {"TURNSTILE_SITE_KEY": "site-key", "TURNSTILE_SECRET_KEY": "secret-key"}
 NO_TURNSTILE = {"TURNSTILE_SITE_KEY": "", "TURNSTILE_SECRET_KEY": ""}
-SWITCHES_OFF = {"PREMIUM_ENABLED": False, "BULK_IMPORT_ENABLED": False, "ERROR_REPORT_EMAIL": "", **NO_TURNSTILE}
+POLAR = {"POLAR_CLIENT_ID": "invented-client", "POLAR_CLIENT_SECRET": "invented-key"}
+NO_POLAR = {"POLAR_CLIENT_ID": "", "POLAR_CLIENT_SECRET": ""}
+SWITCHES_OFF = {
+    "PREMIUM_ENABLED": False,
+    "BULK_IMPORT_ENABLED": False,
+    "ERROR_REPORT_EMAIL": "",
+    **NO_TURNSTILE,
+    **NO_POLAR,
+}
 SWITCHES_ON = {
     "PREMIUM_ENABLED": True,
     "BULK_IMPORT_ENABLED": True,
     "ERROR_REPORT_EMAIL": "owner@example.com",
     **TURNSTILE,
+    **POLAR,
 }
 
 # English, German, French
@@ -162,8 +171,39 @@ NOT_MEMBERS = (
     "Das gilt nicht für Konten mit einer Mitgliedschaft.",
     "Cela ne s’applique pas aux comptes avec une adhésion.",
 )
+POLAR_STORED = (
+    "Polar, if connected: access tokens and alpine ski and snowboard days with GPS track, times, heights, heart rate "
+    "and device. Also the numbers of recent ski sessions without a track.",
+    "Polar, falls verbunden: Zugriffstokens und Tage der Sportarten Ski alpin und Snowboard mit GPS-Spur, Zeiten, "
+    "Höhen, Herzfrequenz und Gerät. Auch die Nummern der letzten Skitrainings ohne GPS-Spur.",
+    "Polar, s’il est connecté : jetons d’accès et journées de ski alpin et de snowboard avec tracé GPS, heures, "
+    "altitudes, fréquence cardiaque et appareil. Aussi les numéros des séances de ski récentes sans tracé.",
+)
+POLAR_SECTION = (
+    "Polar Slopelog reads the list of your training sessions, up to ten years back. Polar sends all sports in it, with "
+    "heart rate and notes. Only alpine skiing and snowboarding is imported; the rest is not stored. If you delete a "
+    "session at Polar, its day stays here until you delete it here. A day you deleted on Strava can come from Polar if "
+    "it is still there. Other services",
+    "Polar Slopelog liest die Liste deiner Trainings, bis zu zehn Jahre zurück. Polar sendet darin alle Sportarten, mit "
+    "Herzfrequenz und Notizen. Importiert werden nur Ski alpin und Snowboard; der Rest wird nicht gespeichert. Wenn du "
+    "ein Training bei Polar löschst, bleibt sein Tag hier, bis du ihn hier löschst. Ein Tag, den du auf Strava gelöscht "
+    "hast, kann von Polar kommen, wenn er dort noch vorhanden ist. Andere Dienste",
+    "Polar Slopelog lit la liste de vos séances d’entraînement, jusqu’à dix ans en arrière. Polar y envoie tous les "
+    "sports, avec la fréquence cardiaque et les notes. Seuls le ski alpin et le snowboard sont importés ; le reste "
+    "n’est pas enregistré. Si vous supprimez une séance chez Polar, sa journée reste ici jusqu’à ce que vous la "
+    "supprimiez ici. Une journée que vous avez supprimée sur Strava peut venir de Polar si elle s’y trouve encore. "
+    "Autres services",
+)
+POLAR_DISCONNECTED = (
+    "Imported activities stay. Disconnecting Polar deletes the connection and tokens here. Imported days stay. To "
+    "withdraw the access at Polar too, use your Polar account.",
+    "Importierte Aktivitäten bleiben. Das Trennen von Polar löscht hier die Verbindung und die Tokens. Importierte Tage "
+    "bleiben. Um den Zugriff auch bei Polar zu entziehen, verwende dein Polar-Konto.",
+    "Les activités importées restent. Déconnecter Polar supprime ici la connexion et les jetons. Les journées importées "
+    "restent. Pour retirer aussi l’accès chez Polar, utilisez votre compte Polar.",
+)
 WE = (r"\b(we|us|our)\b", r"\b(wir|uns|unser\w*)\b", r"\b(nous|notre|nos)\b")
-WORDS = (645, 705, 825)
+WORDS = (765, 815, 955)
 
 
 class _Page(HTMLParser):
@@ -255,6 +295,18 @@ class PrivacyPageTests(TestCase):
             text = self.text()
         self.assertIn(f"{self.said(MAIL_SERVICE)} {sentence}", text)
         self.assertIn(self.said(DATE), text)
+
+    def test_polar_is_named_only_with_both_settings(self):
+        for switched in (NO_POLAR, {**POLAR, "POLAR_CLIENT_SECRET": ""}, {**POLAR, "POLAR_CLIENT_ID": ""}):
+            with self.subTest(switched), override_settings(**switched):
+                self.assertNotIn("polar", self.get().lower())
+        with override_settings(**POLAR):
+            html = self.get()
+            text = self.text()
+        for part in (POLAR_STORED, POLAR_SECTION, POLAR_DISCONNECTED):
+            self.assertIn(self.said(part), text)
+        for value in POLAR.values():
+            self.assertNotIn(value, html)
 
     def test_only_the_old_app_loads_files_from_elsewhere(self):
         self.assertIn(self.said(OLD_APP), self.text())

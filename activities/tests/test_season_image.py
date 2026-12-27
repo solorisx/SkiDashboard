@@ -15,6 +15,7 @@ from django.test import SimpleTestCase, override_settings
 from django.utils import translation
 from PIL import Image, ImageDraw
 
+from activities.models import ActivitySource
 from activities.utils import image_basics, season_image
 from api.tests.test_areas import make_covered_area, make_lift, make_pass, make_piste
 from api.tests.test_recap import SEASON, RecapTestCase
@@ -70,15 +71,16 @@ def chunks(png):
     return names
 
 
+# English, German, French
+POLAR_SENTENCES = ("With data from Polar.", "Mit Daten von Polar.", "Avec des données de Polar.")
 LONG = "Skiarena Überlänge Äußere Höhen – Les Quatre Vallées ünd noch viel länger " * 2
 
 
 class DrawingTests(SimpleTestCase):
-    def render(self, recap, so_far=True, from_garmin=True, cost=None):
+    def render(self, recap, so_far=True, from_garmin=True, from_polar=True, cost=None):
         cost = per_day("41.09", from_lowest=True) if cost is None else cost
-        return drawn(
-            lambda: season_image.season_image(SEASON, recap, so_far=so_far, from_garmin=from_garmin, cost=cost or None)
-        )
+        credits = {"from_garmin": from_garmin, "from_polar": from_polar}
+        return drawn(lambda: season_image.season_image(SEASON, recap, so_far=so_far, **credits, cost=cost or None))
 
     def assert_apart(self, texts):
         boxes = [box for _, box in texts]
@@ -107,6 +109,17 @@ class DrawingTests(SimpleTestCase):
             with self.subTest(language=language), translation.override(language):
                 self.test_nothing_overlaps()
                 self.test_nothing_overlaps_without_inter()
+
+    def test_the_credits(self):
+        areas = [area(LONG) for _ in range(12)]
+        for language, polar in zip(KNOWN, POLAR_SENTENCES):
+            for garmin, from_polar in ((False, False), (True, False), (False, True), (True, True)):
+                with self.subTest(language, garmin=garmin, polar=from_polar), translation.override(language):
+                    _, texts = self.render(figures(areas), from_garmin=garmin, from_polar=from_polar)
+                    self.assert_apart(texts)
+                    found = [text for text, _ in texts if text in (season_image.GARMIN_SENTENCE, *POLAR_SENTENCES)]
+                    expected = [season_image.GARMIN_SENTENCE] * garmin + [polar] * from_polar
+                    self.assertEqual(found, expected)
 
     def test_german_and_french(self):
         def texts(*args, **kwargs):
@@ -152,7 +165,7 @@ class DrawingTests(SimpleTestCase):
             return real(draw, xy, text, *args, **kwargs)
 
         with translation.override("fr"), mock.patch.object(ImageDraw.ImageDraw, "text", record):
-            season_image.season_image(SEASON, figures([]), so_far=False, from_garmin=False)
+            season_image.season_image(SEASON, figures([]), so_far=False, from_garmin=False, from_polar=False)
         self.assertEqual(len(sizes), 2)
         self.assertEqual(len(set(sizes)), 1)
 
@@ -254,7 +267,7 @@ import activities.views, api.days, api.recap
 from activities.utils.day_image import day_image_bytes
 from activities.utils.season_image import season_image_bytes
 recap = {"areas": [], "new": {"pistes": 1, "lifts": 0}, "days": 1, "descent": 100}
-assert season_image_bytes("2025-2026", recap, so_far=True, from_garmin=True).read(4) == b"\\x89PNG"
+assert season_image_bytes("2025-2026", recap, so_far=True, from_garmin=True, from_polar=True).read(4) == b"\\x89PNG"
 counts = {"lifts": 0, "pistes": 0}
 day = {"processed": True, "date": date(2026, 1, 10), "area": None, "device": None, "time_zone": "Europe/Zurich"}
 day |= {"new": counts, "new_in_season": counts, "runs": [{"lifts": [], "pistes": []}], "area_lifts": None}
@@ -379,6 +392,32 @@ class ViewTests(RecapTestCase):
         self.assertNotIn("Elsewhere", texts)
         self.assertIn("7\u202f000 m down", texts)
         self.assertNotIn(season_image.GARMIN_SENTENCE, texts)
+
+    def polar_day(self, *when, canonical=True, user=None, **fields):
+        day = self.day(*when, user=user or self.user, **fields)
+        ActivitySource.objects.create(
+            activity=day, user=day.user, provider="polar", external_id=str(day.pk), canonical=canonical
+        )
+        return day
+
+    def test_polar_is_credited_for_a_day_of_the_season_that_comes_from_there(self):
+        attached = self.polar_day(2025, 12, 1, canonical=False)
+        ActivitySource.objects.create(
+            activity=attached, user=self.user, provider="strava", external_id="1", canonical=True
+        )
+        self.polar_day(2025, 1, 5)  # another season
+        self.polar_day(2025, 12, 5, user=self.other)
+        self.day(2025, 12, 6, device_name="Polar Vantage V2")  # from a file
+        self.assertNotIn(POLAR_SENTENCES[0], self.picture()[1])
+
+        self.polar_day(2025, 12, 7)
+        texts = self.picture()[1]
+        self.assertIn(POLAR_SENTENCES[0], texts)
+        self.assertNotIn(season_image.GARMIN_SENTENCE, texts)
+
+        self.day(2025, 12, 8, device_name="Garmin fr745")
+        texts = self.picture()[1]
+        self.assertLessEqual({season_image.GARMIN_SENTENCE, POLAR_SENTENCES[0]}, set(texts))
 
     def test_the_running_season_is_so_far(self):
         self.day(2026, 12, 1)

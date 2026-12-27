@@ -55,7 +55,7 @@ def drawn(create):
 def season_picture(*names):
     areas = [{"name": name, "days": 3, "new": {"lifts": 1, "pistes": 2}} for name in names]
     recap = {"areas": areas, "new": {"pistes": 2, "lifts": 1}, "days": 9, "descent": 12_000}
-    return season_image.season_image("2025-2026", recap, so_far=True, from_garmin=False)
+    return season_image.season_image("2025-2026", recap, so_far=True, from_garmin=False, from_polar=False)
 
 
 class LetterTests(SimpleTestCase):
