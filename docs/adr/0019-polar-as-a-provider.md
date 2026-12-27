@@ -1,6 +1,6 @@
 # ADR-0019: Polar as the next provider
 
-- **Status:** Proposed
+- **Status:** Accepted 
 - **Date:** 2026-12-26
 - **Milestone:** 2.0 · P2 Source-agnostic model
 - **Issues:** slopelog-planning #39
