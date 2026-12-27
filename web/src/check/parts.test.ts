@@ -1,8 +1,9 @@
+import { readFileSync } from "node:fs";
 import { expect, test } from "vitest";
 
 import { t } from "../messages/whyNot";
 import { eachReason, limits, piste, ridden, run, unnamedArea, way } from "./fixtures";
-import { figures, firstOf, hint, inOrder, listsOf, type Part, percent, type Piste, sentence, type Way, type Whole, wholeOf } from "./parts";
+import { figures, firstOf, hint, inOrder, listsOf, type Part, percent, type Piste, RANK, sentence, type Way, type Whole, wholeOf } from "./parts";
 
 const only = (one: Way, change: Partial<Piste> = {}) => {
   const lists = listsOf([piste("Fictive Run", [one], { reason: one.runs[0]?.reason ?? null, ...change })]);
@@ -42,7 +43,7 @@ test.each([
     "Your distance to Glade: 5 m usually",
     ...ALL,
   ]],
-  ["redrawn", "Not counted: the map has a newer line for it", "Your run counts for the newer line.", [
+  ["redrawn", "Not counted: the map has a newer line for it", "Your run is checked against the newer line instead.", [
     "Within 50 m of this run: 93 % needs 80 %",
     "Followed along its length: 94 % needs over 50 %",
     "Lies on the newer line: 90 % 60 % is enough",
@@ -206,4 +207,46 @@ test("a way without a run in a piste that no run was near has the piste's reason
   const whole = wholeOf(piste("Sled Track", [way(1), way(2)], { reason: "type" }));
   expect(whole.missed.map(({ reason }) => reason)).toEqual(["type", "type"]);
   expect(whole.far).toEqual([]);
+});
+
+test("the order of the reasons is the server's", () => {
+  const { components } = JSON.parse(readFileSync("../api/schema/v1.json", "utf8"));
+  const [{ enum: order }] = components.schemas.CheckedRun.properties.reason.anyOf;
+  expect(Object.entries(RANK).toSorted(([, a], [, b]) => a - b).map(([reason]) => reason)).toEqual(order);
+});
+
+test("the way that a run was near speaks for the piste, not one beside the lift only", () => {
+  const near = ridden(2, 0, 0.84, "type", { metres: 500 });
+  const lists = listsOf([piste("Sled Track", [way(1), near], { reason: "type" })]);
+  const whole = lists.missed[0]!;
+  expect([whole.best.way.id, whole.best.reason, whole.best.share]).toEqual([2, "type", 0.84]);
+  expect(sentence(whole.best, whole, lists, limits)).toBe("Not counted: not a ski piste on the map");
+  // The other one is no ski piste either
+  expect(whole.far.map(({ reason }) => reason)).toEqual(["type"]);
+  // Even where the server names the other, which could have counted
+  expect(wholeOf(piste("Fictive Run", [way(1), near], { reason: "no_run" })).best.way.id).toBe(2);
+});
+
+test.each(["type", "not_then"] as const)("%s: a closed way has no share, as the rules take none", (reason) => {
+  const shown = only(way(1, { metres: 2400, coordinates: ring, together: 1, within_75: 1, within_100: 1, farthest: 20, runs: [run(reason, { share: 0 })] }));
+  expect(shown.part.share).toBeNull();
+  expect(card(shown).figures[0]).toBe("All runs of the day together: 100 %");
+});
+
+const looped = (change: Partial<Way>) => wholeOf(piste("Fictive Run", [way(1, { metres: 9, coordinates: ring, ...change })], { reason: "no_run" }));
+
+test("a tiny line whose rounded ends meet is no area, nor is one with a share", () => {
+  const tiny = looped({ coordinates: [[8, 47], [8.00001, 47], [8, 47]] });
+  expect([tiny.metres, tiny.best.reason]).toEqual([9, "no_run"]);
+  const loop = looped({ runs: [run("share", { share: 0.6 })] });
+  expect([loop.metres, loop.best.share]).toEqual([9, 0.6]);
+  expect(looped({}).metres).toBe(0);
+});
+
+test("counted pistes stand in the order of their first run, not of the one that got furthest", () => {
+  const runs = [run(null, { share: 0.85, started_at: "2026-01-10T08:00:00Z" }), run(null, { share: 1, started_at: "2026-01-10T12:00:00Z" })];
+  const early = piste("Early", [way(1, { runs })], { counted: true, reason: null });
+  const later = piste("Later", [way(2, { runs: [run(null)] })], { counted: true, reason: null });
+  const { counted } = listsOf([later, early]);
+  expect(counted.map(({ piste: { name }, first: at }) => [name, at])).toEqual([["Early", "2026-01-10T08:00:00Z"], ["Later", "2026-01-10T09:42:00Z"]]);
 });

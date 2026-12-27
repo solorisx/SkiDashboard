@@ -13,7 +13,7 @@ import { dayLines, eachReason, limits, manyPistes, piste, ridden, run, unnamedAr
 
 // The map has its own tests (drawCheck.test.ts, e2e)
 type Props = { data: CheckData | undefined; chosen: number | undefined; onTap: (way: number) => void; onFail: (failed: boolean) => void };
-const map = vi.hoisted(() => ({ props: undefined as unknown, fails: false }));
+const map = vi.hoisted(() => ({ props: undefined as unknown, fails: false, made: 0 }));
 vi.mock("./CheckMap", async () => {
   const { useEffect } = await import("react");
   return {
@@ -21,6 +21,7 @@ vi.mock("./CheckMap", async () => {
       map.props = props;
       const { onFail } = props;
       useEffect(() => onFail(map.fails), [onFail]);
+      useEffect(() => void (map.made += 1), []);
       return null;
     },
   };
@@ -244,6 +245,22 @@ test("a chosen piste that is gone after a refetch: the first one again", async (
   act(() => client.setQueryData(pisteCheckQuery(7).queryKey, { limits, pistes: pistes.slice(1) }));
   await vi.waitFor(() => expect(name()).toBe("Lower Meadow"));
   expect([marked(), shownOnMap().chosen]).toEqual([["Lower Meadow"], 2]);
+});
+
+test.each([
+  ["a map that gave up before the answer gets another try with it", true, 1],
+  ["a map that still waits is kept", false, 0],
+])("%s", async (_, gaveUp, more) => {
+  const answers: ((answer: Response) => void)[] = [];
+  map.fails = gaveUp;
+  show({ check: () => new Promise((resolve) => void answers.push(resolve)) });
+  await screen.findByText(t("why.wait"));
+  const before = map.made;
+  map.fails = false;
+  answers[0]!(Response.json(eachReason()));
+  await card();
+  expect(map.made).toBe(before + more);
+  expect(screen.queryByText(t("map.failed"))).toBeNull();
 });
 
 test("without a map the card and the lists work", async () => {

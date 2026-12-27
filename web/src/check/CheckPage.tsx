@@ -33,6 +33,9 @@ function Check({ day }: { day: Day }) {
   const check = useQuery({ ...pisteCheckQuery(day.id), enabled: day.processed });
   const lines = useQuery({ ...dayMapQuery(day.id), enabled: day.processed });
   const [noMap, setNoMap] = useState(false);
+  // The map waits some seconds only, and the answer can take longer: then it gets another try with it
+  const [gaveUp, setGaveUp] = useState(false);
+  if (noMap && !check.data && !gaveUp) setGaveUp(true);
   // Chosen by hand: the card takes the focus
   const [choice, setChoice] = useState<{ way: number; from: "map" | "list" }>();
   const card = useRef<HTMLHeadingElement>(null);
@@ -60,7 +63,9 @@ function Check({ day }: { day: Day }) {
     <main className="relative mx-auto max-w-2xl wrap-anywhere">
       <Up to={`/days/${day.id}`} label={t("fix.back")} map />
       {day.processed && (
-        <CheckMap queries={[check, lines]} data={data} chosen={part?.way.id} onTap={(way) => setChoice({ way, from: "map" })} onFail={setNoMap} />
+        <CheckMap
+          key={String(gaveUp && Boolean(check.data))}
+          queries={[check, lines]} data={data} chosen={part?.way.id} onTap={(way) => setChoice({ way, from: "map" })} onFail={setNoMap} />
       )}
       <div className={`${textPane} pt-3`}>
         <p className="text-sm text-text-muted">{[day.area?.name, formatDate(day.date, "UTC")].filter(Boolean).join(" · ")}</p>
@@ -122,8 +127,8 @@ function Lists({ lists, limits, chosen, timeZone, choose }: Of) {
   const counted = found(lists.counted);
   const total = missed.length + unlisted.length + counted.length;
   const facts = (whole: Whole) => {
-    const { piste, best, metres, missed: left } = whole;
-    const time = best.run ? formatTime(best.run.started_at, timeZone) : "";
+    const { piste, best, first, metres, missed: left } = whole;
+    const time = first ? formatTime(first, timeZone) : "";
     const why = reasonText(best, whole, lists, limits, true);
     // What isn't listed for its name or length can still have parts that a rule missed
     const more = piste.counted || lists.unlisted.includes(whole);

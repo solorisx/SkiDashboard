@@ -12,7 +12,7 @@ export type Run = Way["runs"][number];
 export type Reason = NonNullable<Run["reason"]>;
 
 /** How far a run got before the rule stopped it: the order of `REASONS` in activities/piste_check.py. */
-const RANK: Record<Reason, number> = {
+export const RANK: Record<Reason, number> = {
   type: 0,
   not_then: 1,
   area: 2,
@@ -33,7 +33,11 @@ const NEVER = new Set<Reason | null>(["type", "not_then", "area"]);
 const UNLISTED = new Set<Reason | null>(["unnamed", "short"]);
 
 /** An outline of an area, no line down: the rules leave it out, and its length says nothing. */
-export const closed = ({ coordinates }: Way) => String(coordinates[0]) === String(coordinates.at(-1));
+export function closed({ coordinates, runs }: Way) {
+  if (runs.some(({ reason }) => reason === "area")) return true;
+  // The points are rounded to about a metre: a tiny line can seem closed. One with a share is a line, areas have none
+  return coordinates.length >= 4 && String(coordinates[0]) === String(coordinates.at(-1)) && !runs.some(({ share }) => share);
+}
 
 /** A way with the run that got furthest on it. `reason` is null if it counts, `share` if there is no figure. */
 export type Part = { way: Way; run: Run | undefined; reason: Reason | null; share: number | null };
@@ -51,17 +55,20 @@ export type Whole = {
   areas: Part[];
   /** The one that got furthest: its reason is the piste's */
   best: Part;
+  /** Its first run with the reason of the best; "" without a run */
+  first: string;
   /** Of its lines; 0 if it has only areas */
   metres: number;
 };
 
 function partOf(piste: Piste, way: Way): Part {
   const run = way.runs.toSorted((a, b) => rank(b.reason) - rank(a.reason) || (b.share ?? 0) - (a.share ?? 0))[0];
-  // Without a run the answer has no reason for the way; the piste's is one only if none of its ways has a run
-  const own = run ? run.reason : piste.ways.some(({ runs }) => runs.length) ? "no_run" : piste.reason;
+  // Without a run the answer has no reason for the way. The piste's is that of its furthest way: if even that one can
+  // never count, neither can this
+  const own = run ? run.reason : NEVER.has(piste.reason) || !piste.ways.some(({ runs }) => runs.length) ? piste.reason : "no_run";
   const reason = own === "no_run" && closed(way) ? "area" : own;
   // The rules take no share of an area: theirs is always 0
-  return { way, run, reason, share: reason === "area" ? null : (run?.share ?? null) };
+  return { way, run, reason, share: closed(way) ? null : (run?.share ?? null) };
 }
 
 /** The largest share first, what can never count last. */
@@ -79,22 +86,25 @@ export function wholeOf(piste: Piste): Whole {
   const counted = near.filter(({ reason }) => !reason).toSorted(byTime);
   const unlisted = near.filter(({ reason }) => UNLISTED.has(reason)).toSorted(byTime);
   const missed = near.filter(({ reason }) => reason && !UNLISTED.has(reason)).toSorted(byShare);
-  const best = all.reduce((a, b) => (rank(b.reason) - rank(a.reason) || (b.share ?? 0) - (a.share ?? 0) || b.way.metres - a.way.metres) > 0 ? b : a);
+  const best = (near.length ? near : all).reduce((a, b) => (rank(b.reason) - rank(a.reason) || (b.share ?? 0) - (a.share ?? 0) || b.way.metres - a.way.metres) > 0 ? b : a);
+  const first = piste.ways.flatMap(({ runs }) => runs.filter(({ reason }) => reason === best.reason).map((run) => run.started_at)).toSorted()[0] ?? "";
   const metres = all.reduce((sum, { way }) => sum + (closed(way) ? 0 : way.metres), 0);
   // Of a piste with no line that a run was near, all parts are listed
   const groups = near.length
     ? { missed, unlisted, counted, far: lines.filter(({ run }) => !run), areas }
     : { missed: all.toSorted(byShare), unlisted, counted, far: [], areas: [] };
-  return { piste, parts: Object.values(groups).flat(), ...groups, best, metres };
+  return { piste, parts: Object.values(groups).flat(), ...groups, best, first, metres };
 }
+
+const byFirst = (a: Whole, b: Whole) => a.first.localeCompare(b.first) || a.best.way.id - b.best.way.id;
 
 /** The three lists: what a rule missed, the largest share first; what was ridden but isn't in the day's list; what counts. */
 export function listsOf(pistes: Piste[]) {
   const wholes = pistes.map(wholeOf);
   return {
     missed: wholes.filter(({ piste }) => !piste.counted && !UNLISTED.has(piste.reason)).toSorted((a, b) => byShare(a.best, b.best)),
-    unlisted: wholes.filter(({ piste }) => !piste.counted && UNLISTED.has(piste.reason)).toSorted((a, b) => byTime(a.best, b.best)),
-    counted: wholes.filter(({ piste }) => piste.counted).toSorted((a, b) => byTime(a.best, b.best)),
+    unlisted: wholes.filter(({ piste }) => !piste.counted && UNLISTED.has(piste.reason)).toSorted(byFirst),
+    counted: wholes.filter(({ piste }) => piste.counted).toSorted(byFirst),
   };
 }
 export type Lists = ReturnType<typeof listsOf>;
