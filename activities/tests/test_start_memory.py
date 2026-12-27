@@ -20,6 +20,7 @@ ANALYSING = {
     "history_import_step_task": ("token",),
     "look_at_polar_task": (1,),
     "polar_history_step_task": ("token",),
+    "remove_source_task": (1, "polar"),
 }
 NOT_ANALYSING = {
     "area_backfill_step_task",

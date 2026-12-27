@@ -728,6 +728,7 @@ REMOVAL_MAX_TRIES = 30  # after the first one
 @shared_task(bind=True, ignore_result=True, max_retries=None)
 def remove_source_task(self, user_id, provider):
     """Delete the user's days of ``provider`` (``activities.source_removal``), once no import is at work."""
+    load_analysis_libraries()  # kept files are read in again
     from . import source_removal
 
     try:
