@@ -309,7 +309,7 @@ class ExportContentTests(TestCase):
             (data["trips"][0], {"id", "name", "start_date", "end_date"}),
             (data["season_passes"][0], V | {"ski_area", "network"}),
             (data["ticket_prices"][0], V | {"ski_area", "name"}),
-            (data["ignored_sources"][0], {"provider", "external_id", "ignored_on"}),
+            (data["ignored_sources"][0], {"provider", "external_id", "ignored_on", "start", "end"}),
             (
                 data["uploads"][0],
                 {"id", "original_name", "size_bytes", "status", "created_on", "processed_on", "activity_id"}
@@ -471,6 +471,16 @@ class ExportContentTests(TestCase):
                 self.assertEqual(len(data[section]), 1)
         self.assertEqual(len(data["season_passes"]), 2)
         self.assertEqual(len(data["account"]["email_addresses"]), 2)
+
+    def test_a_deleted_day_has_its_start_and_end_where_known(self):
+        start = datetime(2026, 1, 10, 9, tzinfo=timezone.utc)
+        IgnoredSource.objects.create(
+            user=self.user, provider="strava", external_id="42", start=start, end=start + timedelta(hours=5)
+        )
+        self.assertEqual(
+            [(row["start"], row["end"]) for row in self.data()["ignored_sources"]],
+            [(None, None), ("2026-01-10T09:00:00+00:00", "2026-01-10T14:00:00+00:00")],
+        )
 
     def test_two_people_with_everything(self):
         for user, own, foreign in (

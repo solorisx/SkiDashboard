@@ -1691,14 +1691,44 @@
             "title": "Id",
             "type": "integer"
           },
-          "strava_url": {
-            "title": "Strava Url",
+          "provider": {
+            "enum": [
+              "strava",
+              "file",
+              "polar"
+            ],
+            "title": "Provider",
             "type": "string"
+          },
+          "start": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Start"
+          },
+          "strava_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Strava Url"
           }
         },
         "required": [
           "id",
+          "provider",
           "strava_url",
+          "start",
           "deleted_on"
         ],
         "title": "DeletedDay",
@@ -9352,7 +9382,7 @@
     },
     "/api/v1/deleted-days/{deleted_id}/restore": {
       "post": {
-        "description": "Let a deleted day be imported again. 409 ``import_running``; 429 shares its limit with syncing.",
+        "description": "Let a deleted day be imported again; one from Strava is imported at once if Strava is connected. 409 ``import_running``; 429 shares its limit with syncing.",
         "operationId": "restore_deleted_day",
         "parameters": [
           {

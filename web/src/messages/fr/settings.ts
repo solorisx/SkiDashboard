@@ -22,9 +22,11 @@ export const settings: Texts<typeof english> = {
   "settings.newsletter": "Nouveautés, au plus 4 par an",
   "settings.deleted": "Journées supprimées ({count})",
   "deleted.intro":
-    "Slopelog n’importe plus ces journées. Restaurez-en une pour la récupérer, sans le nom que vous lui avez donné ni les trajets que vous avez corrigés.",
+    "Slopelog n’importe plus ces journées de lui-même. Restaurez-en une pour la récupérer, sans le nom que vous lui avez donné ni les trajets que vous avez corrigés.",
+  "deleted.day": "Journée du {date}",
   "deleted.on": "Supprimée le {date}",
   "deleted.strava": "Voir sur Strava",
+  "deleted.file": "Depuis un fichier",
   "deleted.restore": "Restaurer",
   "deleted.restoreNamed": "Restaurer, supprimée le {date}",
   "deleted.restoring": "Restauration…",

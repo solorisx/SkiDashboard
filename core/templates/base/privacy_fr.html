@@ -1,6 +1,6 @@
 {% extends "base/public.html" %}
 {# A translation of privacy.html. Who changes one changes all three: docs/dev-guide.md #}
-{# English text: 4d12e95c05bc8abf0dd00ebc9e11a441c14e20d34c3e6d76c828526ec3626e28 #}
+{# English text: 468f55057ea49ca834966a1318ae8d00a4c50c26fa293da4fa979e836147d1a2 #}
 
 {% block title %}Slopelog — Protection des données{% endblock %}
 
@@ -10,7 +10,7 @@
 <article id="privacy-text" class="card">
     <h1>Protection des données</h1>
     <p id="translation">Ceci est une traduction. Si elle diffère du <a href="{% url 'privacy_policy' %}" hreflang="en">texte anglais</a>, c’est le texte anglais qui fait foi.</p>
-    <p class="help">Dernière modification : 26 décembre 2026</p>
+    <p class="help">Dernière modification : 27 décembre 2026</p>
 
     <p>Slopelog est un service de suivi des journées de ski exploité depuis la Suisse et hébergé chez <a href="https://railway.com/">Railway</a>.</p>
 
@@ -44,7 +44,7 @@
     <ul>
         <li>Un téléchargement préparé est gardé pendant 24 heures, puis supprimé. Jusque-là, il contient ce que vous aviez au moment de le préparer, même si vous supprimez une journée. Les sauvegardes faites pendant ce temps peuvent le contenir.</li>
         <li>Déconnecter Strava supprime le lien avec Strava et les jetons. Les activités importées restent.</li>
-        <li>Supprimer une activité supprime le fichier importé pour elle. Le numéro Strava de l’activité est conservé pour empêcher une nouvelle importation.</li>
+        <li>Supprimer une activité supprime le fichier importé pour elle. Son numéro auprès du service d’où elle vient, ou une somme de contrôle de son fichier, est conservé avec son début et sa fin jusqu’à ce que vous la restauriez, pour qu’elle ne revienne pas d’elle-même.</li>
         <li>Supprimer votre compte supprime tout ce qui figure sous « Ce qui est enregistré ». Les journaux du serveur, les éventuelles sauvegardes, les commentaires que vous avez envoyés et l’avis de votre inscription à l’exploitant (numéros de compte et de profil, date et mode d’inscription) restent.</li>
         <li>Les comptes sans adresse e-mail confirmée, sans lien avec Strava et sans activités sont supprimés après {{ retention_days }} jours. Cela ne s’applique pas aux comptes avec une adhésion.</li>
     </ul>

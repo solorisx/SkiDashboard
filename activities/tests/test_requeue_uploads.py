@@ -180,6 +180,17 @@ class RequeueTests(LostFiles, TestCase):
         self.assertEqual(self.sent, [theirs.pk])
         self.assertEqual(self.state(upload), ("failed", MSG_STALE, False))
 
+    def test_a_deleted_day_from_a_file_gives_up_no_other_file(self):
+        upload = self.lost()
+        IgnoredSource.objects.create(
+            user=self.user, provider="file", external_id="ab" * 32, ignored_on=upload.created_on + MINUTE
+        )
+
+        self.tick(11)
+
+        self.assertEqual(self.sent, [upload.pk])
+        self.assertEqual(self.state(upload), ("pending", "", True))
+
     def test_a_day_deleted_before_sending_changes_nothing(self):
         IgnoredSource.objects.create(user=self.user, provider="strava", external_id="7", ignored_on=NOON - MINUTE)
         upload = self.lost()

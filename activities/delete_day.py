@@ -6,7 +6,7 @@ from django.db import OperationalError, connection, transaction
 
 from .models import Activity
 from .ride_edits import LOCK_ERRORS, LOCK_TIMEOUT, Busy, _lock_cache_version
-from .sources import ignore_strava_ids, lock_user_imports
+from .sources import ignore_day, lock_user_imports
 
 logger = logging.getLogger(__name__)
 
@@ -28,7 +28,7 @@ def delete_day(user, pk: int) -> bool:
                 return False
             _lock_cache_version(user.id)
             skiarea_id = activity.ski_area_id
-            ignore_strava_ids(activity)
+            ignore_day(activity)
             activity.delete()
     # Outside the transaction: inside, it is broken by then
     except OperationalError as error:
