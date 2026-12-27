@@ -35,6 +35,7 @@ class Me(TestCase):
             "theme": "dark",
             "time_zone": "Europe/Zurich",
             "flags": {"beta_tester": True, "staff": True},
+            "polar": "off",
             "current_season": "2025-2026",
             "read_again": False,
         }
@@ -44,6 +45,7 @@ class Me(TestCase):
             "theme": "light",
             "time_zone": "UTC",
             "flags": {"beta_tester": False, "staff": False},
+            "polar": "off",
             "current_season": "2025-2026",
             "read_again": False,
         }

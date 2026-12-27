@@ -64,8 +64,9 @@ type Ids = Awaited<ReturnType<typeof askIds>>;
 // `mock`: answers that the seeded account doesn't have
 // `open`: what to tap first
 // `staff`: the account is one of staff
+// `polar`: `/me` offers Polar
 // `words`: short labels whose words must stay whole, at both widths; with `large` also at twice the text size
-type Screen = { name: string; path: (ids: Ids) => string; shows: string; mock?: Record<string, unknown>; open?: (page: Page) => Promise<void>; words?: string; large?: boolean; staff?: boolean };
+type Screen = { name: string; path: (ids: Ids) => string; shows: string; mock?: Record<string, unknown>; open?: (page: Page) => Promise<void>; words?: string; large?: boolean; staff?: boolean; polar?: boolean };
 
 const answered = "main :is(section, ul, ol, table, form, [role=status]) >> visible=true";
 
@@ -135,6 +136,15 @@ const SCREENS: Screen[] = [
     path: () => "/app/settings/strava",
     shows: "main button",
     mock: { strava: strava({ may_write: true, may_read_private: true, missing: ["read", "write"], has_password: false }) },
+  },
+  {
+    name: "polar",
+    path: () => "/app/settings/polar",
+    shows: "main button",
+    polar: true,
+    mock: {
+      polar: { connected: true, connected_on: "2026-03-01T10:00:00Z", last_looked_on: null, reconnect: true, history_running: false, history_from: null, days: 3, removing: false, first_import_days: 365 },
+    },
   },
   { name: "feedback", path: () => "/app/feedback", shows: "main form" },
   { name: "not-found", path: () => "/app/nope", shows: "main h1" },
@@ -291,12 +301,12 @@ for (const language of ["de", "fr"] as const) {
       await api.dispose();
     });
 
-    for (const { name, path, shows, mock, open, words, large, staff } of SCREENS) {
+    for (const { name, path, shows, mock, open, words, large, staff, polar } of SCREENS) {
       test(`${language}: ${name}`, async ({ page, checkScreen }) => {
         const ids = await seeded(page);
         for (const [url, json] of Object.entries(mock ?? {})) await page.route(`**/api/v1/${url}`, (route) => route.fulfill({ json }));
-        if (staff) {
-          const me = { ...(await read(page, "me")), flags: { beta_tester: false, staff } };
+        if (staff || polar) {
+          const me = { ...(await read(page, "me")), flags: { beta_tester: false, staff: !!staff }, ...(polar && { polar: "connected" }) };
           await page.route("**/api/v1/me", (route) => route.fulfill({ json: me }));
         }
         const settled = apiReads(page);
