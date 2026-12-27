@@ -94,7 +94,7 @@ export const app: Texts<typeof english> = {
   "most.noPistes": "Noch keine Abfahrten auf Pisten.",
   "most.noPistesSeason": "Keine Abfahrten auf Pisten {when}.",
   "most.unnamedLifts": "Bahnen ohne Namen sind nicht aufgeführt.",
-  "most.unnamedPistes": "Einige Pisten sind nicht aufgeführt: Sie haben weder Namen noch Nummer und keinen Lift in der Nähe.",
+  "most.unnamedPistes": "Einige Pisten sind nicht aufgeführt: Sie haben weder Namen noch Nummer und keine Bahn in der Nähe.",
   "totals.ridden.lifts.one": "{count} Bahn gefahren",
   "totals.ridden.lifts.other": "{count} Bahnen gefahren",
   "totals.ridden.pistes.one": "{count} Piste gefahren",
