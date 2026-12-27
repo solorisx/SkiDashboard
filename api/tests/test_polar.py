@@ -9,7 +9,7 @@ from django.core.cache import cache
 from django.test import Client, TestCase, override_settings
 from django.utils import timezone
 
-from activities import polar_sync
+from activities import polar_history, polar_sync
 from activities.models import Activity, PolarConnection
 
 from .support import make_activity
@@ -34,7 +34,14 @@ class PolarTests(TestCase):
         )
 
     def test_state(self):
-        empty = {"connected": False, "connected_on": None, "last_looked_on": None, "reconnect": False}
+        empty = {
+            "connected": False,
+            "connected_on": None,
+            "last_looked_on": None,
+            "reconnect": False,
+            "history_running": False,
+            "history_from": None,
+        }
         self.make_connection(self.other)
         self.assertEqual(self.client.get(URL).json(), empty)
         when = timezone.now().replace(microsecond=0)
@@ -44,6 +51,32 @@ class PolarTests(TestCase):
         self.assertEqual((found.json()["connected"], found.json()["reconnect"]), (True, True))
         self.assertEqual(timezone.datetime.fromisoformat(found.json()["connected_on"]), when)
         self.assertNotIn(b"invented", found.content)
+
+    def test_history(self):
+        def state():
+            answer = self.client.get(URL).json()
+            return answer["history_running"], answer["history_from"]
+
+        self.make_connection(self.user)
+        self.assertEqual(state(), (True, None))
+        rows, today = PolarConnection.objects.filter(user=self.user), timezone.now().date()
+        for days, going_on in ((3652, True), (3653, False)):
+            rows.update(history_from=today - timedelta(days=days))
+            self.assertEqual(state(), (going_on, str(today - timedelta(days=days))))
+        with override_settings(PREMIUM_ENABLED=True, FREE_TIER_MAX_SYNC_DAYS=100):
+            for days, going_on in ((99, True), (100, False)):
+                rows.update(history_from=today - timedelta(days=days))
+                self.assertEqual(state()[0], going_on)
+        rows.update(reconnect=True, history_from=today)
+        self.assertEqual(state(), (False, str(today)))
+
+    def test_disconnect_takes_the_window(self):
+        self.make_connection(self.user)
+        for user in (self.user, self.other):
+            cache.set(polar_history.user_key(user.pk), "window")
+        self.client.delete(URL)
+        self.assertIsNone(cache.get(polar_history.user_key(self.user.pk)))
+        self.assertIsNotNone(cache.get(polar_history.user_key(self.other.pk)))
 
     def test_disconnect_keeps_days_and_other_connections(self):
         self.make_connection(self.user)

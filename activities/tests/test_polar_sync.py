@@ -311,6 +311,7 @@ class SyncTestCase(PolarMixin, TransactionTestCase):
         super().setUp()
         cache.clear()
         self.queued = self.start_patch("activities.tasks.look_at_polar_task.apply_async")
+        self.steps = self.start_patch("activities.tasks.polar_history_step_task.apply_async")
         self.mail = self.start_patch("activities.tasks.send_activity_summary_email_task.delay")
         self.start_patch("activities.tasks.refresh_badges_task.delay")
         UserProfile.objects.create(user=self.user, profile_confirmed=True)
@@ -626,6 +627,29 @@ class SameDayTests(SyncTestCase):
         self.assertIsNone(self.look())
         self.assertEqual((Activity.objects.count(), ActivitySource.objects.count()), (0, 0))
         self.assertFalse(PolarConnection.objects.exists())
+
+    def test_another_account_connected_during_the_look(self):
+        """Nothing of the earlier account is written: no day, no source, no try, no ``reconnect``."""
+        here = make_activity(self.user, self.start - timedelta(days=5), 60)
+        plain = self.answer
+
+        def answer(request):
+            if ("features" in request.url.params) == fetching:
+                PolarConnection.objects.update(connected_on=django_timezone.now(), tries={}, last_looked_on=None)
+                if refuse:
+                    return httpx.Response(403)
+            return plain(request)
+
+        self.answer = answer
+        for fetching, refuse in ((True, False), (True, True), (False, False), (False, True)):
+            with self.subTest(fetching=fetching, refuse=refuse):
+                self.sessions = [simple_session(1, self.start)]
+                if not fetching:
+                    self.sessions.append(simple_session(2, here.start_time))
+                self.look()
+                self.assertEqual((Activity.objects.count(), self.sources()), (1, []))
+                row = self.row()
+                self.assertEqual((row.tries, row.last_looked_on, row.reconnect), ({}, None, False))
 
 
 class ErrorTests(SyncTestCase):

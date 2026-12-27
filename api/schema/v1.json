@@ -4219,6 +4219,23 @@
             ],
             "title": "Connected On"
           },
+          "history_from": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "History From"
+          },
+          "history_running": {
+            "default": false,
+            "title": "History Running",
+            "type": "boolean"
+          },
           "last_looked_on": {
             "anyOf": [
               {
@@ -11298,7 +11315,7 @@
         "summary": "Disconnect Polar"
       },
       "get": {
-        "description": "Whether Polar is connected. ``reconnect``: Polar has ended the access, so the user has to connect again.",
+        "description": "Whether Polar is connected. ``reconnect``: Polar has ended the access, so the user has to connect again.\n``history_running``: older days are still to come. ``history_from``: how far back all is imported, null at first.",
         "operationId": "polar",
         "parameters": [],
         "responses": {

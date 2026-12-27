@@ -1,13 +1,13 @@
 """The user's connection to Polar (``activities.polar_link``). 404 while Polar isn't set up."""
 
 import logging
-from datetime import datetime
+from datetime import date, datetime
 from typing import Literal
 
 from django.http import Http404
 from ninja import Schema, Status
 
-from activities import polar_link, polar_sync
+from activities import polar_history, polar_link, polar_sync
 from activities.models import PolarConnection
 from core.ratelimit import hit, refund
 
@@ -23,6 +23,8 @@ class PolarOut(Schema):
     connected_on: datetime | None = None
     last_looked_on: datetime | None = None
     reconnect: bool = False
+    history_running: bool = False
+    history_from: date | None = None
 
 
 class PolarAddress(Schema):
@@ -41,9 +43,17 @@ def own_connection(request):
 
 @router.get("/polar", response=PolarOut)
 def polar(request):
-    """Whether Polar is connected. ``reconnect``: Polar has ended the access, so the user has to connect again."""
-    row = own_connection(request).values("connected_on", "last_looked_on", "reconnect").first()
-    return {"connected": row is not None, **(row or {})}
+    """Whether Polar is connected. ``reconnect``: Polar has ended the access, so the user has to connect again.
+    ``history_running``: older days are still to come. ``history_from``: how far back all is imported, null at first."""
+    row = own_connection(request).first()
+    if row is None:
+        return {"connected": False}
+    shown = ("connected_on", "last_looked_on", "reconnect", "history_from")
+    return {
+        "connected": True,
+        "history_running": polar_history.running(row),
+        **{name: getattr(row, name) for name in shown},
+    }
 
 
 @router.post("/polar/connect", response=PolarAddress)
@@ -86,4 +96,5 @@ def look_at_polar(request, body: PolarLook):
 def disconnect_polar(request):
     """Delete the connection and its tokens. Days stay."""
     own_connection(request).delete()
+    polar_history.forget(request.user.pk)
     return Status(204, None)
