@@ -16,9 +16,10 @@ from celery.exceptions import SoftTimeLimitExceeded
 from django.contrib.auth.models import User
 from django.db import connection, transaction
 from django.db.models import Q
+from django.db.models.functions import Length
 from django.utils import timezone
 
-from activities.models import UploadedFile
+from activities.models import StoredTrack, UploadedFile
 
 from .export import MAX_UPLOAD_BYTES, MAX_ZIP_BYTES, ExportTooLarge, build_parts, upload_name
 from .models import DataDownload, DataDownloadPart
@@ -221,32 +222,56 @@ def _uploads(user):
     return UploadedFile.objects.filter(user=user, compressed_bytes__gt=0).order_by("pk")
 
 
+def _size_in_zip(name, size):
+    """What a file takes up in a ZIP as it is, with both of its headers."""
+    return size + 30 + 46 + 2 * len(name.encode())
+
+
 def _zip_bytes(upload_id, original_name, compressed_bytes):
-    """What an uploaded file takes up in a ZIP, with both of its headers."""
-    return compressed_bytes + 30 + 46 + 2 * len(upload_name(upload_id, original_name).encode())
+    return _size_in_zip(upload_name(upload_id, original_name), compressed_bytes)
 
 
 ZIP_END_BYTES = 22
 SIZES = ("pk", "original_name", "compressed_bytes")
 
 
-def upload_parts(user):
-    """The user's uploaded files cut into parts of at most MAX_ZIP_BYTES, a larger file alone.
+def _cut(sizes):
+    """Files, as (id, size in a ZIP) by id, cut into parts of at most MAX_ZIP_BYTES, a larger file alone.
 
     A part is named by its first and last id, so the parts of one page never share a file, whatever comes or goes.
     After a file is deleted the next page can cut them elsewhere: somebody who has some of the earlier parts then
     needs all of them again, as the page says.
     """
     parts = []
-    for row in _uploads(user).filter(compressed_bytes__lte=MAX_UPLOAD_BYTES).values_list(*SIZES):
-        size = _zip_bytes(*row)
+    for file_id, size in sizes:
         if parts and parts[-1]["size_bytes"] + size <= MAX_ZIP_BYTES:
-            parts[-1]["last"] = row[0]
+            parts[-1]["last"] = file_id
             parts[-1]["files"] += 1
             parts[-1]["size_bytes"] += size
         else:
-            parts.append({"first": row[0], "last": row[0], "files": 1, "size_bytes": ZIP_END_BYTES + size})
+            parts.append({"first": file_id, "last": file_id, "files": 1, "size_bytes": ZIP_END_BYTES + size})
     return parts
+
+
+def _too_large(sizes):
+    """Whether files of these sizes in a ZIP are more than one part may hold."""
+    return len(sizes) > 1 and ZIP_END_BYTES + sum(sizes) > MAX_ZIP_BYTES
+
+
+def _zip(files):
+    """A ZIP with files, as (name, data), as they are stored."""
+    file = io.BytesIO()
+    with zipfile.ZipFile(file, "w", compression=zipfile.ZIP_STORED) as archive:
+        for name, data in files:
+            archive.writestr(name, data)
+    file.seek(0)
+    return file
+
+
+def upload_parts(user):
+    """The parts with the user's uploaded files."""
+    uploads = _uploads(user).filter(compressed_bytes__lte=MAX_UPLOAD_BYTES)
+    return _cut((row[0], _zip_bytes(*row)) for row in uploads.values_list(*SIZES))
 
 
 def uploads_not_offered(user):
@@ -258,15 +283,43 @@ def uploads_between(user, first, last):
     """The rows of one part of ``upload_parts``. Empty if there are none, or more than one part may hold."""
     uploads = _uploads(user).filter(compressed_bytes__lte=MAX_UPLOAD_BYTES, pk__gte=first, pk__lte=last)
     sizes = [_zip_bytes(*row) for row in uploads.values_list(*SIZES)]
-    return uploads.none() if len(sizes) > 1 and ZIP_END_BYTES + sum(sizes) > MAX_ZIP_BYTES else uploads
+    return uploads.none() if _too_large(sizes) else uploads
 
 
 def zip_uploads(uploads):
     """A ZIP with the files as they are stored."""
-    file = io.BytesIO()
-    with zipfile.ZipFile(file, "w", compression=zipfile.ZIP_STORED) as archive:
-        # One at a time, so that their data isn't in memory twice
-        for upload in uploads.only("original_name", "data").iterator(chunk_size=1):
-            archive.writestr(upload_name(upload.pk, upload.original_name), upload.data)
-    file.seek(0)
-    return file
+    # One at a time, so that their data isn't in memory twice
+    rows = uploads.only("original_name", "data").iterator(chunk_size=1)
+    return _zip((upload_name(upload.pk, upload.original_name), upload.data) for upload in rows)
+
+
+def _tracks(user):
+    """The user's stored tracks, by the id of their source. A day has one at most."""
+    return StoredTrack.objects.filter(source__user=user).order_by("source")
+
+
+def _track_name(activity_id):
+    return f"polar/{activity_id}.json.gz"
+
+
+def _track_sizes(tracks):
+    """(source id, size in a ZIP) of each track. The database measures them, so that none is loaded."""
+    rows = tracks.values_list("source", "source__activity", Length("data"))
+    return [(source_id, _size_in_zip(_track_name(activity_id), size)) for source_id, activity_id, size in rows]
+
+
+def track_parts(user):
+    """The parts with the user's stored tracks, like those with the uploaded files."""
+    return _cut(_track_sizes(_tracks(user)))
+
+
+def tracks_between(user, first, last):
+    """The rows of one part of ``track_parts``. Empty if there are none, or more than one part may hold."""
+    tracks = _tracks(user).filter(source__gte=first, source__lte=last)
+    return tracks.none() if _too_large([size for _, size in _track_sizes(tracks)]) else tracks
+
+
+def zip_tracks(tracks):
+    """A ZIP with the tracks as they are stored, one file per day."""
+    rows = tracks.values_list("source__activity", "data").iterator(chunk_size=1)
+    return _zip((_track_name(activity_id), data) for activity_id, data in rows)

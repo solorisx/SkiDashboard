@@ -351,6 +351,7 @@ def _export_page(request, error=None, status=200):
     elif state == DataDownload.Status.READY:
         context["parts"] = download.parts.order_by("number").values("number", "size_bytes")
         context["upload_parts"] = data_download.upload_parts(request.user)
+        context["track_parts"] = data_download.track_parts(request.user)
         context["not_offered"] = data_download.uploads_not_offered(request.user)
     return render(request, "account/data_export.html", context, status=status)
 
@@ -451,6 +452,19 @@ def data_export_files(request, first, last):
             return lambda: data_download.zip_uploads(uploads)
 
     return _send_part(request, f"files-{first}-{last}", find)
+
+
+@login_required
+@require_http_methods(["GET"])
+def data_export_polar(request, first, last):
+    """A ZIP of the user's stored tracks from Polar whose sources have these ids, straight from where they are."""
+
+    def find(_download):
+        tracks = data_download.tracks_between(request.user, first, last)
+        if tracks.exists():
+            return lambda: data_download.zip_tracks(tracks)
+
+    return _send_part(request, f"polar-{first}-{last}", find)
 
 
 def _legal_template(request, name):

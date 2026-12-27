@@ -31,6 +31,7 @@ from activities.models import (
     PisteRide,
     PolarConnection,
     RideCorrection,
+    StoredTrack,
     Trip,
     UploadedFile,
 )
@@ -60,7 +61,7 @@ days/          One JSON file per ski day with laps and lift and piste rides, nam
 tracks/        One GPX 1.1 file per day with a GPS track, named after the same id, with the recording device where
                it is known. The tracks hold positions only.
 uploads/       The original files you uploaded, compressed with gzip, named after their id in slopelog.json.
-
+{polar_folder}
 Not in this download:
 - Uploaded files above {max_mb} MB (compressed). Write to {contact} for them.
 - Some recording details, such as the time and height of each point of a track.
@@ -68,13 +69,17 @@ Not in this download:
   Days from a file: both are in the file you uploaded, in uploads/.
 {polar_days}- Your password and the keys of {connections}.
 
-The download has several parts, and your uploaded files have parts of their own. Each file is in one of them: unpack
-all parts into the same folder.
+The download has several parts, and your {own_parts} have parts of their own.
+Each file is in one of them: unpack all parts into the same folder.
 Times are UTC (ISO 8601). Durations are in seconds, distances and altitudes in metres. Speeds are as recorded.
 """
-README_POLAR_DAYS = """  Days from Polar: the data comes from Polar. Slopelog keeps the time and height of each point to process the day
-  again; they are not in this download. Polar Flow has them.
+# The format is that of ``pack`` in activities/ingest/polar.py
+README_POLAR_FOLDER = """polar/         The track of each day from Polar with the time and height of each point: one JSON file per day,
+               compressed with gzip, named after the same id. The data comes from Polar.
+               Format: {"version": 1, "points": [[time, lat, lon, height], ...]}
+               time is in milliseconds since 1970-01-01 00:00 UTC, lat and lon in degrees (WGS84), height in metres.
 """
+README_POLAR_DAYS = "  Days from Polar: both are in polar/.\n"
 
 # A key of the Strava profile that contains one of these is left out, whatever the case
 SECRET_WORDS = ("token", "secret", "password", "authorization")
@@ -376,12 +381,14 @@ def _json(data):
 
 def _readme(user):
     """It names Polar only for a user with a day from there, or connected to it."""
-    polar_day = ActivitySource.objects.filter(user=user, provider=ActivitySource.Provider.POLAR, canonical=True)
+    polar_days = StoredTrack.objects.filter(source__user=user).exists()
     connected = PolarConnection.objects.filter(user=user).exists()
     return README.format(
         max_mb=MAX_UPLOAD_MB,
         contact=CONTACT,
-        polar_days=README_POLAR_DAYS if polar_day.exists() else "",
+        polar_folder=README_POLAR_FOLDER if polar_days else "",
+        own_parts="uploaded files and your tracks from Polar" if polar_days else "uploaded files",
+        polar_days=README_POLAR_DAYS if polar_days else "",
         connections="the Strava and Polar connections" if connected else "the Strava connection",
     )
 

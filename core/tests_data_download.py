@@ -31,14 +31,24 @@ from django.urls import reverse
 from django.utils import timezone
 from django.utils.crypto import get_random_string
 
-from activities.models import UploadedFile
+from activities.ingest import polar
+from activities.ingest.track import Track, TrackPoint
+from activities.models import ActivitySource, StoredTrack, UploadedFile
 from core import export
-from core.data_download import clean_up, current_status, prepare, request_download, upload_parts
+from core.data_download import clean_up, current_status, prepare, request_download, track_parts, upload_parts
 from core.models import DataDownload, DataDownloadPart
 from core.ratelimit import hit
 from core.tasks import clean_up_data_downloads, prepare_data_download
 from core.tests_account_deletion import WAIT, Worker, after, confirmed
-from core.tests_data_export import WHEN, export_zip, make_everything, make_full_activity, make_user, make_world
+from core.tests_data_export import (
+    WHEN,
+    export_zip,
+    make_activity,
+    make_everything,
+    make_full_activity,
+    make_user,
+    make_world,
+)
 
 DELAY = "core.tasks.prepare_data_download.delay"
 BUILD = "core.data_download.build_parts"
@@ -1024,6 +1034,7 @@ class PartTests(PageMixin, TestCase):
         self.ready()
         self.assertEqual(self.client.post(reverse("data_export_part", args=(1,))).status_code, 405)
         self.assertEqual(self.client.post(reverse("data_export_files", args=(1, 1))).status_code, 405)
+        self.assertEqual(self.client.post(reverse("data_export_polar", args=(1, 1))).status_code, 405)
 
     def test_sixty_an_hour(self):
         self.ready()
@@ -1178,6 +1189,192 @@ class UploadPartsTests(PageMixin, TestCase):
     def test_nothing_is_offered_without_data(self):
         self.upload(data=b"")
         self.assertEqual(self.addresses(), [])
+
+
+class TrackPartsTests(PageMixin, TestCase):
+    """The stored tracks of days from Polar. All of them are invented."""
+
+    def setUp(self):
+        super().setUp()
+        self.numbers = iter(range(1, 1000))
+
+    def track(self, user=None, data=None):
+        user, number = user or self.user, next(self.numbers)
+        day = make_activity(user, WHEN + timedelta(days=number), number)
+        source = ActivitySource.objects.create(
+            activity=day, user=user, provider="polar", external_id=f"invented-{number}", canonical=True
+        )
+        return StoredTrack.objects.create(source=source, data=data or random.Random(number).randbytes(900))
+
+    def addresses(self):
+        return re.findall(r'href="(/accounts/export/polar/[^"]+)"', self.client.get(PAGE).content.decode())
+
+    def tracks(self, first, last):
+        return self.client.get(reverse("data_export_polar", args=(first, last)))
+
+    def contents(self, addresses):
+        """{name in the ZIP: bytes} of every part. Fails if a name is in two."""
+        found = {}
+        for address in addresses:
+            with zipfile.ZipFile(io.BytesIO(self.assert_given(self.client.get(address)))) as archive:
+                self.assertFalse(found.keys() & set(archive.namelist()))
+                self.assertEqual({info.compress_type for info in archive.infolist()}, {zipfile.ZIP_STORED})
+                found |= {name: archive.read(name) for name in archive.namelist()}
+        return found
+
+    def stored(self):
+        return {
+            f"polar/{track.source.activity_id}.json.gz": bytes(track.data)
+            for track in StoredTrack.objects.filter(source__user=self.user)
+        }
+
+    def test_a_day_has_the_stored_points_as_the_readme_says(self):
+        points = [
+            TrackPoint(WHEN + timedelta(milliseconds=1500 * number), 46.5 + number / 1000, 7.25, 1800.5 + number)
+            for number in range(3)
+        ]
+        track = self.track(data=polar.pack(Track(provider="polar", external_id="invented", points=points)))
+        with self.captureOnCommitCallbacks(execute=True):
+            self.client.post(PAGE)
+        prepare(*self.queued())
+        links = re.findall(r'href="(/accounts/export/[^"]+)"', self.client.get(PAGE).content.decode())
+        self.assertEqual(len(links), 2)
+        days, tracks = (zipfile.ZipFile(io.BytesIO(self.assert_given(self.client.get(link)))) for link in links)
+        self.assertEqual(tracks.namelist(), [f"polar/{track.source.activity_id}.json.gz"])
+        self.assertIn(f"days/{track.source.activity_id}.json", days.namelist())
+
+        start = int(WHEN.timestamp() * 1000)
+        expected = {
+            "version": 1,
+            "points": [
+                [start, 46.5, 7.25, 1800.5],
+                [start + 1500, 46.501, 7.25, 1801.5],
+                [start + 3000, 46.502, 7.25, 1802.5],
+            ],
+        }
+        self.assertEqual(json.loads(gzip.decompress(tracks.read(tracks.namelist()[0]))), expected)
+        readme = " ".join(days.read("README.txt").decode().split())
+        self.assertIn('Format: {"version": 1, "points": [[time, lat, lon, height], ...]}', readme)
+        self.assertIn("time is in milliseconds since 1970-01-01 00:00 UTC, lat and lon in degrees (WGS84)", readme)
+        self.assertIn("height in metres", readme)
+
+    def test_every_day_is_in_one_part_as_stored(self):
+        self.ready()
+        for _ in range(12):
+            self.track()
+            self.track(make_user(f"other {next(self.numbers)}"))
+        with patch("core.data_download.MAX_ZIP_BYTES", 4200):
+            parts, addresses = track_parts(self.user), self.addresses()
+            self.assertEqual([part["files"] for part in parts], [4, 4, 4])
+            self.assertEqual(len(addresses), 3)
+            for part, address in zip(parts, addresses):
+                self.assertEqual(part["size_bytes"], len(self.assert_given(self.client.get(address))))
+                self.assertLessEqual(part["size_bytes"], 4200)
+            found = self.contents(addresses)
+        self.assertEqual(len(found), 12)
+        self.assertTrue(found == self.stored())
+
+    def test_never_more_than_ten_megabytes(self):
+        self.ready()
+        first, second, third = (self.track(data=bytes(4 * MB)).source_id for _ in range(3))
+        parts = track_parts(self.user)
+        self.assertEqual([(part["first"], part["last"]) for part in parts], [(first, second), (third, third)])
+        self.assertLessEqual(max(part["size_bytes"] for part in parts), 10 * MB)
+        self.assertEqual(self.tracks(first, third).status_code, 404)
+
+    def test_the_page(self):
+        self.ready()
+        page = self.client.get(PAGE).content.decode()
+        self.assertNotIn("Polar", page)
+        self.assertNotIn("Deleted a day since?", page)
+        self.track(make_user("other"))
+        self.assertNotIn("Polar", self.client.get(PAGE).content.decode())
+        track = self.track()
+        response = self.client.get(PAGE)
+        self.assertContains(response, '<h2 id="polar">Your tracks from Polar</h2>', html=True)
+        address = reverse("data_export_polar", args=(track.source_id, track.source_id))
+        self.assertContains(response, f'<a href="{address}">Files, part 1</a>', html=True)
+        self.assertContains(response, "1 file, ")
+        self.assertNotContains(response, "Your uploaded files")
+        self.assertContains(response, "Deleted a day since? Download all file parts again.", count=1)
+        self.upload()
+        response = self.client.get(PAGE)
+        self.assertContains(response, "Deleted a day since? Download all file parts again.", count=1)
+        page = response.content.decode()
+        self.assertLess(page.index("Your uploaded files"), page.index("Your tracks from Polar"))
+
+    def test_the_page_loads_no_track(self):
+        self.ready()
+        self.track()
+        with CaptureQueriesContext(connection) as queries:
+            self.client.get(PAGE)
+        (sql,) = [q["sql"] for q in queries if "storedtrack" in q["sql"]]
+        self.assertEqual(sql.count('"data"'), 1)
+        self.assertIn('LENGTH("activities_storedtrack"."data")', sql)
+
+    def test_a_part_reads_each_track_once(self):
+        self.ready()
+        first, last = self.track(), self.track()
+        with CaptureQueriesContext(connection) as queries:
+            self.assert_given(self.tracks(first.source_id, last.source_id))
+        found = [q["sql"].replace('LENGTH("activities_storedtrack"."data")', "") for q in queries]
+        self.assertEqual(len([sql for sql in found if '"activities_storedtrack"."data"' in sql]), 1)
+
+    def test_not_of_another_person(self):
+        self.ready()
+        theirs = self.track(make_user("other")).source_id
+        self.assertEqual(self.tracks(theirs, theirs).status_code, 404)
+        mine = self.track()
+        archive = zipfile.ZipFile(io.BytesIO(self.assert_given(self.tracks(1, 2**63 - 1))))
+        self.assertEqual(archive.namelist(), [f"polar/{mine.source.activity_id}.json.gz"])
+
+    def test_guessed_numbers(self):
+        self.ready()
+        own = self.track().source_id
+        for first, last in ((0, 0), (own + 1, 2**70), (own, own - 1), (2**70, 2**71), ("9" * 5000, 1)):
+            self.assertEqual(self.client.get(f"/accounts/export/polar/{first}-{last}/").status_code, 404)
+        self.assert_given(self.client.get(f"/accounts/export/polar/{own}-{2**70}/"))
+
+    def test_only_while_ready(self):
+        own = self.track().source_id
+        self.assertEqual(self.tracks(own, own).status_code, 404)
+        self.ready(expires_on=timezone.now())
+        self.assertEqual(self.tracks(own, own).status_code, 404)
+
+    def test_only_a_signed_in_person_who_confirmed_in_the_last_hour(self):
+        self.ready()
+        own = self.track().source_id
+        self.client.logout()
+        response = self.tracks(own, own)
+        self.assertEqual(response.status_code, 302)
+        self.assertIn(reverse("account_login"), response["Location"])
+        for ago in (None, 3610):
+            self.client.logout()
+            self.sign_in(self.user, ago=ago)
+            self.assert_asked(self.tracks(own, own))
+        self.sign_in(self.user, ago=3590)
+        self.assert_given(self.tracks(own, own))
+
+    def test_one_at_a_time_and_counted_with_the_other_parts(self):
+        self.ready()
+        own = self.track().source_id
+        waiting = self.part()
+        self.assertContains(self.tracks(own, own), "Another part is still being sent.", status_code=429)
+        self.assert_given(waiting)
+        with patch("core.views.PART_LIMITS", [(2, 3600)]):
+            response = self.tracks(own, own)
+            self.assert_given(response)
+            self.assertIn(f"-polar-{own}-{own}.zip", response["Content-Disposition"])
+            self.assertEqual((response["Cache-Control"], response["X-Content-Type-Options"]), ("no-store", "nosniff"))
+            self.assertContains(self.tracks(own, own), "You can download more parts in", status_code=429)
+
+    def test_a_day_deleted_in_between(self):
+        self.ready()
+        days = [self.track() for _ in range(3)]
+        (address,) = self.addresses()
+        for gone in (days[0], days[2]):  # the ones that name the part
+            gone.source.activity.delete()
+        self.assertEqual(list(self.contents([address])), [f"polar/{days[1].source.activity_id}.json.gz"])
 
 
 class SendingTests(PageMixin, TransactionTestCase):

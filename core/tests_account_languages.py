@@ -17,7 +17,7 @@ from django.urls import reverse
 from django.utils import timezone, translation
 from django.utils.crypto import get_random_string
 
-from activities.models import UploadedFile
+from activities.models import ActivitySource, StoredTrack, UploadedFile
 from activities.tests.test_activity_completeness import WHEN, make_activity
 from core.export import MAX_UPLOAD_BYTES
 from core.middleware import TRANSLATED
@@ -271,11 +271,17 @@ class EveryPageTests(TestCase):
                 user=user, sha256=name, original_name=name, data=b"x", size_bytes=1, compressed_bytes=size
             )
         self.get("data_export:ready")
+        source = ActivitySource.objects.create(
+            activity=make_activity(user, WHEN, 1), user=user, provider="polar", external_id="invented", canonical=True
+        )
+        StoredTrack.objects.create(source=source, data=b"x")
+        self.get("data_export:ready with tracks")
         with mock.patch("core.views.add_if_free", return_value=False):
             self.get("data_export_part:another", reverse("data_export_part", args=[1]))
         file = UploadedFile.objects.get(user=user, original_name="a.gpx").pk
         with mock.patch("core.views.PART_LIMITS", [(0, 3600)]):
             self.get("data_export_files:too many", reverse("data_export_files", args=[file, file]))
+            self.get("data_export_polar:too many", reverse("data_export_polar", args=[source.pk, source.pk]))
         hit("data_export", user)
         self.post("data_export:too many")
 

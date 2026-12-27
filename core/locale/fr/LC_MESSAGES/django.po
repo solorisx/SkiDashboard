@@ -396,6 +396,9 @@ msgid_plural "%(files)s files"
 msgstr[0] "%(files)s fichier"
 msgstr[1] "%(files)s fichiers"
 
+msgid "Your tracks from Polar"
+msgstr "Vos tracés de Polar"
+
 msgid "Deleted a day since? Download all file parts again."
 msgstr "Vous avez supprimé une journée depuis ? Téléchargez à nouveau toutes les parties avec des fichiers."
 
@@ -434,8 +437,11 @@ msgstr ""
 "saison, vos prix de cartes journalières, un fichier GPX pour chaque tracé GPS et les originaux de vos fichiers "
 "importés."
 
-msgid "Not in it: some recording details, such as the time and height of each point of a track."
-msgstr "Pas inclus : certains détails de l’enregistrement, comme l’heure et l’altitude de chaque point d’un tracé."
+msgid ""
+"Not in it: some recording details, such as the time and height of each point of a track for days from Strava."
+msgstr ""
+"Pas inclus : certains détails de l’enregistrement, comme l’heure et l’altitude de chaque point d’un tracé pour les "
+"journées de Strava."
 
 #, python-format
 msgid ""
