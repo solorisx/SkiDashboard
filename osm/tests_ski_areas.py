@@ -279,6 +279,31 @@ class OutlineDatingTests(TestCase):
         self.assertGreater(self.dates()[23], self.LONG_AGO)
         self.assertEqual(self.gone(), [])
 
+    def test_an_outline_that_is_not_closed_stops_nothing_and_stays_as_stored(self):
+        others = self.without(23)
+        import_map({**HALVES, **others}, MULTIPOLYGON)
+        stored = SkiArea.objects.get(osm_id=AREA).geom
+        self.age()
+        SkiArea.objects.filter(osm_id=25).delete()
+
+        with self.assertLogs("osm.osm_parser", "WARNING") as logs:
+            import_map({**HALVES, 11: ([3, 4], PISTE), **others}, MULTIPOLYGON)
+
+        self.assertEqual(len(logs.output), 1)
+        self.assertIn(str(AREA), logs.output[0])
+        area = SkiArea.objects.get(osm_id=AREA)
+        self.assertEqual(area.geom, stored)
+        self.assertGreater(area.verified_on, self.LONG_AGO)
+        self.assertTrue(SkiArea.objects.filter(osm_id=25, geom__isnull=False).exists())
+        self.assertEqual(self.gone(), [23])
+
+    def test_a_new_outline_that_is_not_closed_is_left_out(self):
+        with self.assertLogs("osm.osm_parser", "WARNING"):
+            import_map({**HALVES, 11: ([3, 4], PISTE), **self.ways}, MULTIPOLYGON)
+
+        self.assertFalse(SkiArea.objects.filter(osm_id=AREA).exists())
+        self.assertGreater(self.dates()[20], self.LONG_AGO)
+
     def test_a_site_relation_that_lost_its_outline_is_gone(self):
         SkiArea.objects.all().delete()
         others = {number: (self.RING, WINTER) for number in range(20, 25)}
