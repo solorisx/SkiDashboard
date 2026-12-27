@@ -111,7 +111,7 @@ class ActivityDetailQueryCountTests(QueryCountBase):
         self.assertEqual(len(response.context["piste_rides"]), 10)
         self.assertEqual(len(response.context["badges"]), 3)
         self.assertEqual(small, big)
-        self.assertLessEqual(big, 22)  # one of them reads which lifts are gone from the map
+        self.assertLessEqual(big, 23)  # lifts gone from the map are one of them, the footer's credit another
 
     def test_piste_list_and_lengths(self):
         self.client.force_login(self.user)
@@ -177,7 +177,7 @@ class LiftStatisticsQueryCountTests(QueryCountBase):
             self.assertEqual([s["location_name"] for s in response.context["lift_stats"]], ["Test Area"] * lifts)
             counts.append(count)
         self.assertEqual(counts[0], counts[1])
-        self.assertLessEqual(counts[1], 7)
+        self.assertLessEqual(counts[1], 8)  # one of them is for the footer's credit
 
     def test_all_seasons(self):
         self.assert_constant("lift_ride_list_season_all")
