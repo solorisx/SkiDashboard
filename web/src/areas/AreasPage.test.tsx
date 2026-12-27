@@ -970,7 +970,7 @@ test.each([
   expect(note()!.compareDocumentPosition(below) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
 });
 
-const wideMain = () => document.querySelector("main")!.classList.contains("side:max-w-6xl");
+const wideMain = () => document.querySelector("main")!.classList.contains("side:@container");
 
 test("a season without areas keeps the width of all time, so the choice stays where it is", async () => {
   show((season) => Response.json(season ? [] : ROWS), "/areas", 0, whole);

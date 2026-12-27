@@ -5,7 +5,7 @@ import { Link, useLocation, useNavigate } from "react-router";
 import { type DayRow, daysQuery, seasonQuery } from "../api/days";
 import { meQuery } from "../api/me";
 import { Lead } from "../app/look";
-import { action, columns, Failed, Heading, Loading, Page, secondary } from "../app/ui";
+import { action, columns, Failed, Heading, Loading, Page, Rows, secondary } from "../app/ui";
 import { OnDemand } from "../app/onDemand";
 import { formatDate, formatNumber } from "../format";
 import { InstallCard } from "../install/prompt";
@@ -114,13 +114,13 @@ export function DayList({ query, linked = false, area }: { query: DayListQuery; 
       {seasons.map((season) => (
         <Fragment key={season}>
           <SeasonHeading season={season} linked={linked} />
-          <ul className="rounded-xl border border-border bg-bg-card">
+          <Rows>
             {days
               .filter((day) => day.season === season)
               .map((day) => (
                 <Row key={day.id} day={day} byDate={area !== undefined && day.area?.id === area} />
               ))}
-          </ul>
+          </Rows>
         </Fragment>
       ))}
       {query.isError && <Failed error={query.error} retry={() => void (query.isFetchNextPageError ? query.fetchNextPage() : query.refetch())} />}

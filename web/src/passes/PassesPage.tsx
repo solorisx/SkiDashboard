@@ -6,7 +6,7 @@ import { meQuery } from "../api/me";
 import { type Money, passesQuery, type SeasonPass, type TicketDays, ticketDaysQuery } from "../api/passes";
 import { TICKET } from "../app/Nav";
 import { Lead } from "../app/look";
-import { action, Failed, Heading, link, Loading, Page } from "../app/ui";
+import { action, columns, Failed, Heading, link, Loading, Page } from "../app/ui";
 import { formatAmount, formatDate, formatNumber } from "../format";
 import { LANGUAGE } from "../messages/language";
 import { t, tn } from "../messages/passes";
@@ -340,7 +340,7 @@ function Passes({ passes, now, current: thisSeason, short }: { passes: SeasonPas
   }
   const current = inOrder(passes.filter((pass) => !hasEnded(pass, now)));
   const earlier = passes.filter((pass) => hasEnded(pass, now));
-  return (
+  const running = (
     <>
       {current.map((pass) => (
         <Card key={pass.id} pass={pass} />
@@ -353,8 +353,16 @@ function Passes({ passes, now, current: thisSeason, short }: { passes: SeasonPas
       <Without season={thisSeason} short={short} />
       <Compare season={thisSeason} />
       <div className="pt-3">{add}</div>
-      {earlier.length > 0 && <Earlier passes={earlier} />}
     </>
+  );
+  if (!earlier.length) return running;
+  return (
+    <div className={columns.equal}>
+      <div>{running}</div>
+      <div>
+        <Earlier passes={earlier} />
+      </div>
+    </div>
   );
 }
 
@@ -370,7 +378,7 @@ export function PassesPage() {
     ? !passes.data.some((pass) => !hasEnded(pass, now)) && !tickets.isFetched && tickets.failureCount === 0
     : !passes.isError;
   return (
-    <Page>
+    <Page wide={!!passes.data?.some((pass) => hasEnded(pass, now))}>
       <Lead>
         <Heading title={t("passes.title")} className="text-base font-semibold text-text-muted">
           {t("passes.title")}

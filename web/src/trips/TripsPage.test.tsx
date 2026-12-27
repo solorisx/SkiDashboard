@@ -95,3 +95,13 @@ test.each([
   expect(tripName({ name: null, areas: names.map(area) })).toBe(expected);
   expect(tripName({ name: "Own", areas: names.map(area) })).toBe("Own");
 });
+
+const fills = () => screen.getByRole("main").classList.contains("side:@container");
+
+test("fills the window with a trip to show, and keeps to one column with none", async () => {
+  show(() => Response.json([tripRow({ days: 1 })]));
+  expect(await screen.findByText(trips("trips.emptyText"))).toBeDefined();
+  expect(fills()).toBe(false);
+  fireEvent.click(screen.getByRole("button", { name: "With single days 1" }));
+  expect(fills()).toBe(true);
+});

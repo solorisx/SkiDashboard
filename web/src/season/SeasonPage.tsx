@@ -3,7 +3,7 @@ import { useSearchParams } from "react-router";
 
 import { recapQuery } from "../api/days";
 import { meQuery } from "../api/me";
-import { Failed, Heading, Loading, Page } from "../app/ui";
+import { columns, Failed, Heading, Loading, Page } from "../app/ui";
 import { labelOf, type Period, periodOf, searchOf, short } from "../areas/period";
 import { SeasonSelect } from "../areas/SeasonSelect";
 import { newText } from "../days/newText";
@@ -87,34 +87,38 @@ function Season({ season, period, label }: { season: Recap; period: Period; labe
   }
   const isNew = season.new ? newText(season.new) : "";
   return (
-    <>
-      {isNew && (
-        <p className="pt-5 text-2xl leading-relaxed font-bold text-balance">
-          <mark className="box-decoration-clone bg-new px-1.5 py-0.5 text-on-new">{isNew}</mark>
-        </p>
-      )}
-      <p className={`text-lg leading-snug text-text-secondary ${isNew ? "pt-2" : "pt-5"}`}>{summary(season)}</p>
-      <SeasonPicture key={label} label={label} season={season} soFar={period === "this"} />
-      <SkiDays dates={season.dates} />
-      <BestDays best={season.best} />
-      <MostRidden period={period} label={label} />
-      <Badges range={{ first: season.first ?? "", last: season.last ?? "" }} />
-      {season.areas.length > 0 && (
-        <section aria-labelledby="recap-areas">
-          <h2 id="recap-areas" className="pt-7 pb-2 text-lg font-bold">
-            {t("recap.areas")}
-          </h2>
-          <ul className="rounded-xl border border-border bg-bg-card">
-            {season.areas.map((area) => (
-              <SeasonArea key={area.id} area={area} search={searchOf(period)} />
-            ))}
-          </ul>
-          {season.days_without_area > 0 && <p className="pt-2 text-sm text-text-muted">{tn("recap.withoutArea", season.days_without_area)}</p>}
-        </section>
-      )}
-      {cost}
-      <Figures season={season} label={t("recap.figures")} />
-    </>
+    <div className={columns.equal}>
+      <div>
+        {isNew && (
+          <p className="pt-5 text-2xl leading-relaxed font-bold text-balance">
+            <mark className="box-decoration-clone bg-new px-1.5 py-0.5 text-on-new">{isNew}</mark>
+          </p>
+        )}
+        <p className={`text-lg leading-snug text-text-secondary ${isNew ? "pt-2" : "pt-5"}`}>{summary(season)}</p>
+        <SeasonPicture key={label} label={label} season={season} soFar={period === "this"} />
+        <SkiDays dates={season.dates} />
+        <BestDays best={season.best} />
+      </div>
+      <div>
+        <MostRidden period={period} label={label} />
+        <Badges range={{ first: season.first ?? "", last: season.last ?? "" }} />
+        {season.areas.length > 0 && (
+          <section aria-labelledby="recap-areas">
+            <h2 id="recap-areas" className="pt-7 pb-2 text-lg font-bold">
+              {t("recap.areas")}
+            </h2>
+            <ul className="rounded-xl border border-border bg-bg-card">
+              {season.areas.map((area) => (
+                <SeasonArea key={area.id} area={area} search={searchOf(period)} />
+              ))}
+            </ul>
+            {season.days_without_area > 0 && <p className="pt-2 text-sm text-text-muted">{tn("recap.withoutArea", season.days_without_area)}</p>}
+          </section>
+        )}
+        {cost}
+        <Figures season={season} label={t("recap.figures")} />
+      </div>
+    </div>
   );
 }
 
@@ -151,8 +155,9 @@ export function SeasonPage() {
   const query = useQuery({ ...recapQuery(label), enabled: label !== "" });
   const title = all ? t("recap.allSeasons") : label ? t("days.season", { season: short(label) }) : t("recap.name");
   const under = query.data && (all ? since(query.data) : dates(query.data, period));
+  // Without a ski day there is one thing on the page
   return (
-    <Page>
+    <Page wide={!!query.data?.days}>
       <Heading title={title} className="text-2xl font-bold">
         {title}
       </Heading>

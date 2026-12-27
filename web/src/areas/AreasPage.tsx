@@ -6,7 +6,7 @@ import { allAreasQuery, allTotalsQuery, type Area, searched, seasonAreasQuery, s
 import { reloadOnceAnswered } from "../api/client";
 import { meQuery } from "../api/me";
 import { Lead } from "../app/look";
-import { columns, Failed, Heading, link, Loading, Page } from "../app/ui";
+import { columns, Failed, Heading, link, Loading, Page, Rows } from "../app/ui";
 import { formatCountry, formatDate } from "../format";
 import { t, tn } from "../messages";
 import { areaLead } from "./lead";
@@ -112,11 +112,11 @@ function Group({ title, areas, search, unvisited = "" }: { title: string; areas:
   return (
     <>
       {title && <h2 className="pt-5 pb-2 max-sm:pt-4 font-semibold text-text-secondary">{title}</h2>}
-      <ul className={`rounded-xl border border-border bg-bg-card ${title ? "" : "mt-4"}`}>
+      <Rows className={title ? "" : "mt-4"}>
         {areas.map((area) => (
           <Row key={area.id} area={area} unvisited={unvisited} search={search} />
         ))}
-      </ul>
+      </Rows>
     </>
   );
 }

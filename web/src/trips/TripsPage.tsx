@@ -3,7 +3,7 @@ import { Fragment } from "react";
 import { Link, useSearchParams } from "react-router";
 
 import { type TripRow, tripName, tripsQuery } from "../api/trips";
-import { Failed, Heading, Loading, Page } from "../app/ui";
+import { Failed, Heading, Loading, Page, Rows } from "../app/ui";
 import { formatDateRange, formatNumber } from "../format";
 import { t, tn } from "../messages/trips";
 
@@ -81,8 +81,9 @@ export function TripsPage() {
     { value: false, label: t("trips.only", { count: formatNumber(only.length) }) },
     { value: true, label: t("trips.all", { count: formatNumber(query.data.length) }) },
   ];
+  // Without a row there is one thing on the page: what says so
   return (
-    <Page>
+    <Page wide={shown.length > 0}>
       <Heading title={t("trips.title")} className="pb-1 text-2xl font-bold">
         {t("trips.title")}
       </Heading>
@@ -106,13 +107,13 @@ export function TripsPage() {
       {seasons.map((season) => (
         <Fragment key={season}>
           <h2 className="pt-5 pb-2 font-semibold text-text-secondary">{t("days.season", { season: season.replace("-", "/") })}</h2>
-          <ul className="rounded-xl border border-border bg-bg-card">
+          <Rows>
             {shown
               .filter((trip) => trip.season === season)
               .map((trip) => (
                 <Row key={trip.id} trip={trip} />
               ))}
-          </ul>
+          </Rows>
         </Fragment>
       ))}
       {!shown.length && (

@@ -368,3 +368,22 @@ test("without a pass and without the days there is no sentence", async () => {
   expect(document.querySelector("[data-lead]")).toBeNull();
   expect(main()).toContain("Compared with one full-day ticket per ski day.");
 });
+
+const fills = () => document.querySelector("main")!.classList.contains("side:@container");
+
+test("two columns with an earlier pass: the current ones and the ways on left, then the earlier ones", async () => {
+  await shown(seasonPass({ id: 1 }), seasonPass({ id: 9, name: "Old Hill", valid_until: "2026-01-31" }));
+  expect(fills()).toBe(true);
+  const grid = document.querySelector("[data-earlier]")!.parentElement!.parentElement!;
+  expect(grid.classList.contains("@min-[56rem]:grid")).toBe(true);
+  const [current, earlier] = [...grid.children];
+  expect(current!.querySelector("[data-card]")).not.toBeNull();
+  expect(current!.textContent).toContain(t("pass.add"));
+  expect(earlier!.querySelector("[data-earlier]")).not.toBeNull();
+});
+
+test("one column without an earlier pass", async () => {
+  await shown(seasonPass());
+  expect(fills()).toBe(false);
+  expect(document.querySelector('main [class*="grid-cols-2"]')).toBeNull();
+});
