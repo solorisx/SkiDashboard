@@ -30,7 +30,7 @@ shapely==2.2.0
 fiona==1.10.1
 pyproj==3.7.2
 pyogrio==0.13.0
-osmium==3.7.0
+osmium==4.4.0
 overpass==0.8.2
 overpy==0.7
 centerline==1.1.1
