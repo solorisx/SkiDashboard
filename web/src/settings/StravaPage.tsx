@@ -191,13 +191,6 @@ function Permissions({ data }: { data: Strava }) {
           data={data}
           remove={remove}
           note={remove.isSuccess ? revokedNote(remove) : undefined}
-          reconnect={
-            data.can_connect && (
-              <Link to="/import" className={link}>
-                {t("strava.connectThere")}
-              </Link>
-            )
-          }
         />
         {!data.removing && (
           <section className={card}>

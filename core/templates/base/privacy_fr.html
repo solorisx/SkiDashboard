@@ -1,6 +1,6 @@
 {% extends "base/public.html" %}
 {# A translation of privacy.html. Who changes one changes all three: docs/dev-guide.md #}
-{# English text: eb11133952ee1e5c81b7a18c54061aec600ddc01010207dbca3c0bfddf91f3e0 #}
+{# English text: 5d5b6290fecadf3a07e4f653ec9b19bbebba41c75489ac37fd5d5aa6554d81ed #}
 
 {% block title %}Slopelog — Protection des données{% endblock %}
 
@@ -51,9 +51,9 @@
     <p>Vous pouvez <a href="{% url 'data_export' %}">télécharger vos données</a>, avec les originaux de vos fichiers importés (sans certains détails de l’enregistrement, fichiers importés de plus de {{ upload_limit }} Mo sur demande), les corriger, <a href="{% url 'strava-connection' %}">déconnecter Strava</a> et <a href="{% url 'account_delete' %}">supprimer votre compte</a>.</p>
     <ul>
         <li>Un téléchargement préparé est gardé pendant 24 heures, puis supprimé. Jusque-là, il contient ce que vous aviez au moment de le préparer, même si vous supprimez une journée. Les sauvegardes faites pendant ce temps peuvent le contenir.</li>
-        <li>Déconnecter Strava supprime le lien avec Strava et les jetons. Vous choisissez si les journées importées de là sont supprimées aussi. Vous pouvez aussi le faire plus tard.</li>
+        <li>Déconnecter Strava supprime le lien avec Strava et les jetons. Vous choisissez si les journées importées de là sont supprimées aussi. Vous pouvez aussi le faire plus tard dans les réglages de la nouvelle application.</li>
         {% if polar %}
-        <li>Déconnecter Polar supprime ici la connexion et les jetons. Vous choisissez si les journées importées de là sont supprimées aussi. Vous pouvez aussi le faire plus tard. Pour retirer aussi l’accès chez Polar, utilisez votre compte Polar.</li>
+        <li>Déconnecter Polar supprime ici la connexion et les jetons. Vous choisissez si les journées importées de là sont supprimées aussi. Vous pouvez aussi le faire plus tard dans les réglages de la nouvelle application. Pour retirer aussi l’accès chez Polar, utilisez votre compte Polar.</li>
         {% endif %}
         <li>Supprimer une activité supprime le fichier importé pour elle. Son numéro auprès du service d’où elle vient, ou une somme de contrôle de son fichier, est conservé avec son début et sa fin jusqu’à ce que vous la restauriez, pour qu’elle ne revienne pas d’elle-même.</li>
         <li>Supprimer votre compte supprime tout ce qui figure sous « Ce qui est enregistré ». Les journaux du serveur, les éventuelles sauvegardes, les commentaires que vous avez envoyés et l’avis de votre inscription à l’exploitant (numéros de compte et de profil, date et mode d’inscription) restent.</li>

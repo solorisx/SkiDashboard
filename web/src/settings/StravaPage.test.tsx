@@ -221,11 +221,10 @@ test("kept days are deleted without a link, and nothing is said about a link alr
   expect(screen.queryByText(t("strava.alreadyGone"))).toBeNull();
 });
 
-test("while days are being deleted there is no card to connect, only the way there with what it does", async () => {
+test("while days are being deleted no connection is offered", async () => {
   show(strava({ connected: false, days: 3, removing: true }));
   await screen.findByText(t("source.removing", { source: "Strava" }));
-  expect(screen.getByText(t("source.reconnect"))).toBeDefined();
-  expect(screen.getAllByRole("link", { name: t("strava.connectThere") })).toHaveLength(1);
+  expect(screen.queryByRole("link", { name: t("strava.connectThere") })).toBeNull();
   expect(screen.queryByText(t("strava.off"))).toBeNull();
 });
 
