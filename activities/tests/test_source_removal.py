@@ -1,0 +1,780 @@
+"""Deleting the days of one source, for one user and for all. All days, ids and tokens are made up."""
+
+import gzip
+import hashlib
+from datetime import timedelta
+from io import StringIO
+from types import SimpleNamespace
+from unittest import mock
+
+from django.contrib.auth import get_user_model
+from django.core import mail
+from django.core.cache import cache
+from django.core.management import CommandError, call_command
+from django.db import OperationalError
+from django.test import TestCase, TransactionTestCase, override_settings
+from django.utils import timezone
+
+from activities import polar_history, polar_sync, source_removal, tasks
+from activities.delete_day import delete_day
+from activities.ingest import uploads
+from activities.models import (
+    Activity,
+    ActivitySource,
+    IgnoredSource,
+    Lap,
+    LiftRide,
+    PisteRide,
+    PolarConnection,
+    RideCorrection,
+    StoredTrack,
+    Trip,
+    UploadedFile,
+)
+from activities.sources import ensure_source, ignored_external_ids
+from activities.utils import completeness_cache
+from api.tests.support import make_lap
+from api.tests.test_areas import make_covered_area, make_lift, make_piste
+from core.models import DataDownload, DataDownloadPart, UserProfile
+
+from .test_badges import DAY, WHEN, RefreshTestCase, reassign_all_badges
+from .test_ingest_uploads import START, imports_locked, make_activity, make_gpx, run_as_worker
+from .test_polar_sync import HOUR, SyncTestCase, simple_session
+from .test_process_track import admin_email_on
+from .test_strava_attach import CACHES, StravaApiMixin, strava_payload
+from .test_strava_quota import QuotaTestMixin
+
+User = get_user_model()
+
+MODELS = (
+    Activity,
+    ActivitySource,
+    IgnoredSource,
+    PolarConnection,
+    RideCorrection,
+    StoredTrack,
+    Trip,
+    UploadedFile,
+    DataDownload,
+    DataDownloadPart,
+)
+
+
+def snapshot(**filters):
+    return {model.__name__: list(model.objects.filter(**filters).order_by("pk").values()) for model in MODELS}
+
+
+def user_rows(user):
+    models = (Activity, ActivitySource, IgnoredSource, PolarConnection, Trip, UploadedFile, DataDownload)
+    return {model.__name__: list(model.objects.filter(user=user).order_by("pk").values()) for model in models}
+
+
+def make_day(user, number, provider, start=None):
+    """A day made from ``provider``, with a correction. A Strava day has Strava's id ``number``."""
+    fields = {"strava_id": number} if provider == "strava" else {}
+    activity = make_activity(user, start=start or START + timedelta(days=5 * number), **fields)
+    external_id = str(number) if provider == "strava" else f"{provider}-{user.pk}-{number}"
+    source = ensure_source(activity, provider, external_id, canonical=True)
+    if provider == "polar":
+        StoredTrack.objects.create(source=source, data=b"invented", avg_heart_rate=120)
+    RideCorrection.objects.create(activity=activity, kind="lift_delete", ride_id=1, activity_version=1)
+    return activity
+
+
+def add_file(activity, content=None, strava_id=None):
+    content = content or make_gpx(activity.start_time, name=f"File {activity.pk}")
+    sha256 = hashlib.sha256(content).hexdigest()
+    data = gzip.compress(content)
+    return UploadedFile.objects.create(
+        user=activity.user,
+        sha256=sha256,
+        original_name="Private name.gpx",
+        data=data,
+        size_bytes=len(content),
+        compressed_bytes=len(data),
+        status="attached",
+        source=ensure_source(activity, "file", sha256),
+        processed_on=START + timedelta(days=30),
+        strava_id=strava_id,
+    )
+
+
+def make_user(name, **profile):
+    user = User.objects.create_user(name, f"{name}@example.com")
+    UserProfile.objects.update_or_create(user=user, defaults={"opt_in_summary_email": True, **profile})
+    return user
+
+
+def link_strava(user):
+    user.socialaccount_set.create(provider="strava", uid=str(user.pk))
+
+
+def connect_polar(user, **fields):
+    values = {"access_token": "invented-a", "refresh_token": "invented-r", "expires_at": timezone.now() + HOUR}
+    return PolarConnection.objects.create(user=user, **{**values, **fields})
+
+
+def download(user):
+    row = DataDownload.objects.create(user=user, status="ready", requested_on=timezone.now())
+    DataDownloadPart.objects.create(download=row, number=1, data=b"zip", size_bytes=3)
+
+
+class RemovalMixin:
+    def start_patch(self, target, **kwargs):
+        patcher = mock.patch(target, **kwargs)
+        self.addCleanup(patcher.stop)
+        return patcher.start()
+
+    def patch_queues(self):
+        """Everything a removal queues."""
+        self.completeness = self.start_patch("activities.source_removal.recalculate_completeness_task.delay")
+        self.drain = self.start_patch("activities.source_removal.drain_strava_sync_task.delay")
+        self.upload_task = self.start_patch("activities.source_removal.import_uploaded_file_task.delay")
+        self.kick = self.start_patch("activities.source_removal.polar_history.kick")
+
+
+@override_settings(CACHES=CACHES)
+class RemoveTests(RemovalMixin, TestCase):
+    def setUp(self):
+        cache.clear()
+        self.patch_queues()
+        self.start_patch("activities.tasks.refresh_badges_task.delay")
+        self.user = make_user("a")
+
+    def remove(self, provider="polar", **kwargs):
+        with self.captureOnCommitCallbacks(execute=True):
+            return source_removal.remove(self.user.pk, provider, **kwargs)
+
+    def test_only_the_days_of_the_source_go(self):
+        other = make_user("b")
+        for number, provider in ((1, "polar"), (2, "strava"), (3, "file")):
+            make_day(self.user, number, provider)
+            make_day(other, number + 10, provider)
+        IgnoredSource.objects.create(user=self.user, provider="polar", external_id="deleted", start=START, end=START)
+        IgnoredSource.objects.create(user=self.user, provider="strava", external_id="77")
+        download(self.user)
+        download(other)
+
+        for provider, left in (("polar", {"strava", "file"}), ("strava", {"file"})):
+            with self.subTest(provider):
+                before = user_rows(other)
+                ignored = list(IgnoredSource.objects.values().order_by("pk"))
+                self.completeness.reset_mock()
+
+                removed = self.remove(provider)
+
+                self.assertEqual(removed.days, 1)
+                providers = ActivitySource.objects.filter(user=self.user).values_list("provider", flat=True)
+                self.assertEqual(set(providers), left)
+                self.assertEqual(Activity.objects.filter(user=self.user).count(), len(left))
+                self.assertEqual(RideCorrection.objects.filter(activity__user=self.user).count(), len(left))
+                # No new ignore row, and the old ones stay
+                self.assertEqual(list(IgnoredSource.objects.values().order_by("pk")), ignored)
+                self.assertFalse(DataDownload.objects.filter(user=self.user).exists())
+                self.assertEqual(user_rows(other), before)
+                self.completeness.assert_called_once_with(user_id=self.user.pk)
+        self.assertEqual(StoredTrack.objects.count(), 1)
+        self.drain.assert_not_called()
+        self.kick.assert_not_called()
+
+    def test_rides_go_with_their_days_only(self):
+        area = make_covered_area()
+        lift, piste = make_lift(area), make_piste(area)
+
+        def ridden(user, number, provider):
+            lap = make_lap(make_day(user, number, provider))
+            LiftRide.objects.create(lap=lap, aerialway=lift, timestamp=START)
+            PisteRide.objects.create(lap=lap, piste=piste, timestamp=START)
+            return lap.pk
+
+        ridden(self.user, 1, "polar")
+        kept = {ridden(self.user, 2, "strava"), ridden(make_user("b"), 3, "polar")}
+        version = completeness_cache.user_version(self.user.pk)
+
+        self.remove()
+
+        for model in (LiftRide, PisteRide):
+            self.assertEqual(set(model.objects.values_list("lap_id", flat=True)), kept)
+        self.assertNotEqual(completeness_cache.user_version(self.user.pk), version)
+
+    def test_an_attached_copy_goes_alone(self):
+        for number, (made_from, attached) in enumerate((("strava", "polar"), ("polar", "strava"), ("file", "strava"))):
+            with self.subTest(made_from=made_from, attached=attached):
+                day = make_day(self.user, number + 1, made_from)
+                external_id = "42" if attached == "strava" else "attached"
+                ensure_source(day, attached, external_id)
+                # A copy of neither: it stays
+                file = add_file(day)
+                before = Activity.objects.values().get(pk=day.pk)
+                self.completeness.reset_mock()
+
+                self.assertEqual(self.remove(attached).days, 0)
+
+                self.assertEqual(Activity.objects.values().get(pk=day.pk), before)
+                providers = sorted(day.sources.values_list("provider", flat=True))
+                self.assertEqual(providers, sorted([made_from, "file"]))
+                self.assertTrue(UploadedFile.objects.filter(pk=file.pk, status="attached").exists())
+                self.assertTrue(day.corrections.exists())
+                self.completeness.assert_not_called()
+                day.delete()
+
+    def test_everything_takes_the_ignore_rows_and_the_connection_of_that_user_only(self):
+        other = make_user("b")
+        for user in (self.user, other):
+            connect_polar(user)
+            make_day(user, 1, "polar")
+            IgnoredSource.objects.create(user=user, provider="polar", external_id="deleted")
+        before = user_rows(other)
+
+        removed = self.remove(everything=True)
+
+        self.assertEqual(removed.days, 1)
+        self.assertFalse(IgnoredSource.objects.filter(user=self.user).exists())
+        self.assertFalse(PolarConnection.objects.filter(user=self.user).exists())
+        self.assertEqual(user_rows(other), before)
+
+    def test_an_id_on_a_day_that_stays_goes_with_its_attached_copy(self):
+        day = make_day(self.user, 1, "file")
+        ensure_source(day, "strava", "42")
+        Activity.objects.filter(pk=day.pk).update(strava_id=42, strava_description_updated=True)
+
+        self.assertEqual(self.remove("strava").days, 0)
+
+        day.refresh_from_db()
+        self.assertEqual((day.strava_id, day.strava_description_updated), (None, False))
+
+    def test_a_strava_day_from_before_there_were_sources_goes(self):
+        make_activity(self.user, strava_id=42)
+
+        self.assertEqual(source_removal.day_count(self.user.pk, "strava"), 1)
+        self.assertEqual(source_removal.day_count(self.user.pk, "polar"), 0)
+        self.assertEqual(self.remove("strava").days, 1)
+        self.assertFalse(Activity.objects.exists())
+
+    def test_trips_are_clustered_again(self):
+        with self.captureOnCommitCallbacks(execute=True):
+            make_day(self.user, 1, "polar", start=START)
+            stays = make_day(self.user, 2, "strava", start=START + timedelta(days=1))
+            make_day(self.user, 3, "polar", start=START + timedelta(days=20))
+        self.assertEqual(Trip.objects.count(), 2)
+
+        self.remove()
+
+        trip = Trip.objects.get()
+        self.assertEqual(list(trip.activities.all()), [stays])
+        self.assertEqual(trip.start_date, stays.start_time.date())
+
+    def test_while_it_is_connected_nothing_happens(self):
+        link_strava(self.user)
+        connect_polar(self.user, reconnect=True)
+        for number, provider in ((1, "polar"), (2, "strava")):
+            make_day(self.user, number, provider)
+        download(self.user)
+        before = snapshot()
+
+        for provider in ("polar", "strava"):
+            self.assertIsNone(self.remove(provider))
+
+        self.assertEqual(snapshot(), before)
+        self.completeness.assert_not_called()
+
+    def test_connected_while_the_days_went_nothing_is_deleted(self):
+        make_day(self.user, 1, "polar")
+        download(self.user)
+        before = snapshot()
+
+        with mock.patch.object(source_removal, "is_connected", side_effect=[False, True]):
+            self.assertIsNone(self.remove())
+
+        self.assertEqual(snapshot(), before)
+        self.completeness.assert_not_called()
+
+    def test_an_error_in_the_middle_changes_nothing(self):
+        day = make_day(self.user, 1, "polar")
+        add_file(day)
+        make_day(self.user, 2, "polar")
+        download(self.user)
+        before = snapshot()
+        delete, calls = Activity.delete, []
+
+        def fails_at_the_second(activity):
+            calls.append(activity)
+            if len(calls) == 2:
+                raise OperationalError("lost")
+            return delete(activity)
+
+        with mock.patch.object(Activity, "delete", fails_at_the_second), self.assertRaises(OperationalError):
+            self.remove()
+
+        self.assertEqual((snapshot(), len(calls)), (before, 2))
+        self.completeness.assert_not_called()
+
+    def test_only_the_two_sources_and_everything_only_for_polar(self):
+        for provider, everything in (("file", False), ("strava", True)):
+            with self.assertRaises(ValueError):
+                source_removal.remove(self.user.pk, provider, everything=everything)
+
+    def test_a_user_who_is_gone(self):
+        self.assertIsNone(source_removal.remove(10**9, "polar"))
+
+    def test_a_file_comes_back_with_the_strava_id_only_without_strava(self):
+        link_strava(self.user)
+        day = make_day(self.user, 1, "polar")
+        ensure_source(day, "strava", "42")
+        add_file(day)
+        with admin_email_on():
+            self.remove()
+
+        back = Activity.objects.get()
+        sources = sorted(back.sources.values_list("provider", "external_id", "canonical"))
+        self.assertEqual([row[0] for row in sources], ["file", "strava"])
+        self.assertEqual(sources[1][1], "42")
+        self.assertEqual(UploadedFile.objects.get().status, "done")
+        self.assertEqual(mail.outbox, [])
+        self.drain.assert_not_called()
+        self.assertFalse(IgnoredSource.objects.exists())
+
+    def test_of_stravas_days_no_id_is_handed_to_the_file(self):
+        connect_polar(self.user)
+        day = make_day(self.user, 1, "strava")
+        add_file(day, strava_id=1)
+        ensure_source(day, "polar", "attached")
+
+        self.remove("strava")
+
+        back = Activity.objects.get()
+        self.assertIsNone(back.strava_id)
+        self.assertEqual(list(back.sources.values_list("provider", flat=True)), ["file"])
+        self.assertIsNone(UploadedFile.objects.get().strava_id)
+        # The file is the copy: Polar's history is not started again
+        self.kick.assert_not_called()
+
+    def test_a_file_keeps_only_an_id_that_its_day_holds(self):
+        # The id of the first file is another day's, that of the second was deleted by the user
+        day = make_day(self.user, 1, "polar")
+        ensure_source(day, "strava", "6")
+        for number, strava_id in enumerate((7, 8)):
+            add_file(day, make_gpx(day.start_time, name=f"File {number}"), strava_id)
+        make_day(self.user, 7, "strava")
+        IgnoredSource.objects.create(user=self.user, provider="strava", external_id="8")
+
+        self.remove()
+
+        back = Activity.objects.exclude(strava_id=7).get()
+        self.assertEqual(back.sources.get(provider="strava").external_id, "6")
+        self.assertEqual(sorted(back.sources.values_list("provider", flat=True)), ["file", "file", "strava"])
+
+    def test_a_file_that_cannot_be_read_leaves_the_day_to_its_other_copy(self):
+        link_strava(self.user)
+        day = make_day(self.user, 1, "polar")
+        ensure_source(day, "strava", "42")
+        add_file(day, b"not a track")
+
+        self.remove()
+
+        self.assertFalse(Activity.objects.exists())
+        self.drain.assert_called_once_with(self.user.pk, [42], track=False, quiet=True)
+
+    def test_a_file_that_cannot_be_read_leaves_the_day_to_polar(self):
+        row = connect_polar(self.user, history_from=timezone.now().date())
+        cache.set(polar_history.user_key(self.user.pk), "window")
+        day = make_day(self.user, 1, "strava")
+        ensure_source(day, "polar", "attached")
+        add_file(day, b"not a track")
+
+        self.remove("strava")
+
+        row.refresh_from_db()
+        self.assertIsNone(row.history_from)
+        self.assertIsNone(cache.get(polar_history.user_key(self.user.pk)))
+        self.kick.assert_called_once_with()
+
+    def test_a_file_that_has_to_wait_goes_to_the_upload_task(self):
+        day = make_day(self.user, 1, "polar")
+        file = add_file(day)
+
+        with mock.patch.object(source_removal, "import_upload", side_effect=uploads.ImportsRunning):
+            self.remove()
+
+        self.upload_task.assert_called_once_with(file.pk)
+        self.assertEqual(list(source_removal.waiting_files().values_list("pk", flat=True)), [file.pk])
+
+    def test_files_left_by_a_stopped_run_are_imported_by_the_next_removal(self):
+        add_file(make_day(self.user, 1, "polar"))
+        with mock.patch.object(source_removal, "bring_back", side_effect=KeyboardInterrupt):
+            with self.assertRaises(KeyboardInterrupt):
+                self.remove()
+        self.assertEqual((Activity.objects.count(), source_removal.waiting_files().count()), (0, 1))
+
+        self.remove()
+
+        self.assertEqual((Activity.objects.count(), source_removal.waiting_files().count()), (1, 0))
+
+
+@override_settings(CACHES=CACHES, DEFAULT_FROM_EMAIL="from@example.com")
+class CopiesTests(QuotaTestMixin, StravaApiMixin, SyncTestCase):
+    """A day with another copy comes back once, without mail: Strava and Polar are stood in for, the tasks run."""
+
+    def setUp(self):
+        super().setUp()
+        UserProfile.objects.filter(user=self.user).update(opt_in_summary_email=True)
+        link_strava(self.user)
+        self.patch_strava()
+        self.load.return_value = strava_payload(self.start, duration=HOUR)
+        self.description = self.start_patch("activities.tasks.update_strava_description_task.delay")
+        self.start_patch("activities.source_removal.recalculate_completeness_task.delay")
+        # The imports that the drain queues run at once
+        self.imports = self.start_patch(
+            "activities.tasks.sync_strava_activity_task.delay", side_effect=tasks.sync_strava_activity_task
+        )
+        self.start_patch("activities.tasks.drain_strava_sync_task.delay", side_effect=tasks.drain_strava_sync_task)
+
+    def assert_once_and_quiet(self, provider):
+        day = Activity.objects.get()
+        self.assertEqual(day.sources.get(canonical=True).provider, provider)
+        self.mail.assert_not_called()
+        self.description.assert_not_called()
+        self.write_back.assert_not_called()
+        self.assertEqual(mail.outbox, [])
+        return day
+
+    def polar_day(self, file=False, strava=False):
+        self.connection.delete()
+        day = make_day(self.user, 1, "polar", start=self.start)
+        if file:
+            add_file(day)
+        if strava:
+            ensure_source(day, "strava", "42")
+        return day
+
+    def test_a_polar_day_with_a_file(self):
+        self.polar_day(file=True)
+        source_removal.remove(self.user.pk, "polar")
+        self.assert_once_and_quiet("file")
+        self.load.assert_not_called()
+
+    def test_a_polar_day_with_only_strava(self):
+        self.polar_day(strava=True)
+        source_removal.remove(self.user.pk, "polar")
+        self.assertEqual(self.assert_once_and_quiet("strava").strava_id, 42)
+
+    def test_a_polar_day_with_a_file_and_strava(self):
+        self.polar_day(file=True, strava=True)
+        source_removal.remove(self.user.pk, "polar")
+        day = self.assert_once_and_quiet("file")
+        self.assertEqual(day.sources.get(provider="strava").external_id, "42")
+        self.load.assert_not_called()
+
+    def test_a_strava_day_with_a_file(self):
+        self.user.socialaccount_set.all().delete()
+        add_file(make_day(self.user, 1, "strava", start=self.start))
+        source_removal.remove(self.user.pk, "strava")
+        self.assert_once_and_quiet("file")
+
+    def test_a_strava_day_with_polar(self):
+        self.user.socialaccount_set.all().delete()
+        day = make_day(self.user, 1, "strava", start=self.start)
+        ensure_source(day, "polar", "session-1")
+        self.sessions = [simple_session(1, self.start)]
+        PolarConnection.objects.update(history_from=timezone.now().date())
+
+        source_removal.remove(self.user.pk, "strava")
+
+        self.assertIsNone(self.row().history_from)
+        self.steps.assert_called_once()
+        tasks.polar_history_step_task(self.steps.call_args[0][0][0])  # lists
+        tasks.polar_history_step_task(self.steps.call_args[0][0][0])  # imports
+        self.assert_once_and_quiet("polar")
+
+    def test_polar_connected_again_brings_the_days_but_not_those_deleted_one_by_one(self):
+        self.sessions = [simple_session(1, self.start), simple_session(2, self.start - timedelta(days=3))]
+        self.look_until_done()
+        deleted = ActivitySource.objects.get(external_id="session-2").activity
+        self.assertTrue(delete_day(self.user, deleted.pk))
+        self.row().delete()
+
+        source_removal.remove(self.user.pk, "polar")
+        self.assertFalse(Activity.objects.exists())
+        self.make_connection(expires_in=HOUR)
+        self.look_until_done()
+
+        self.assertEqual([row[1] for row in self.sources()], ["session-1"])
+
+    def test_strava_connected_again_brings_the_days_but_not_those_deleted_one_by_one(self):
+        make_day(self.user, 1, "strava", start=self.start)
+        deleted = make_day(self.user, 2, "strava", start=self.start - timedelta(days=3))
+        self.assertTrue(delete_day(self.user, deleted.pk))
+        self.user.socialaccount_set.all().delete()
+
+        source_removal.remove(self.user.pk, "strava")
+        link_strava(self.user)
+
+        self.assertEqual(ignored_external_ids(self.user, "strava"), {"2"})
+        listed = [SimpleNamespace(id=n, type="AlpineSki", private=False, visibility="everyone") for n in (1, 2)]
+        with (
+            mock.patch("activities.tasks.load_activities", return_value=listed),
+            mock.patch("activities.tasks.drain_strava_sync_task.delay") as drain,
+        ):
+            tasks.parse_strava_activities_task(self.user.pk, all=True)
+        self.assertEqual(drain.call_args[0][1], [1])
+
+
+class DrainTests(TestCase):
+    def test_quiet_is_passed_on_to_each_import(self):
+        user = make_user("a")
+        with (
+            mock.patch("activities.tasks.sync_strava_activity_task.delay") as one,
+            mock.patch("activities.tasks.drain_strava_sync_task.apply_async") as rest,
+        ):
+            tasks.drain_strava_sync_task(user.pk, [1, 2], False, track=False, quiet=True)
+        one.assert_called_once_with(user.pk, 1, False, track=False, quiet=True)
+        self.assertEqual(rest.call_args.kwargs["kwargs"], {"track": False, "quiet": True})
+
+
+@override_settings(CACHES=CACHES)
+class TaskTests(RemovalMixin, TransactionTestCase):
+    def setUp(self):
+        cache.clear()
+        self.patch_queues()
+        self.start_patch("activities.tasks.refresh_badges_task.delay")
+        self.queued = self.start_patch("activities.tasks.remove_source_task.delay")
+        self.user = make_user("a")
+        make_day(self.user, 1, "polar")
+
+    def run_task(self, retries=0):
+        """One run as a worker does it. What ``retry`` queued, or None."""
+        task = tasks.remove_source_task
+        task.push_request(args=[self.user.pk, "polar"], kwargs={}, called_directly=False, id="test", retries=retries)
+        try:
+            with mock.patch.object(task, "apply_async") as again:
+                try:
+                    task.run(self.user.pk, "polar")
+                except tasks.Retry:
+                    return again.call_args[1]["countdown"]
+            again.assert_not_called()
+            return None
+        finally:
+            task.pop_request()
+
+    def test_queued_and_done(self):
+        source_removal.queue(self.user.pk, "polar")
+
+        self.queued.assert_called_once_with(self.user.pk, "polar")
+        self.assertTrue(source_removal.is_removing(self.user.pk, "polar"))
+        self.assertIsNone(self.run_task())
+        self.assertFalse(source_removal.is_removing(self.user.pk, "polar"))
+        self.assertFalse(Activity.objects.exists())
+
+    def test_queuing_that_fails_leaves_no_key(self):
+        self.queued.side_effect = OSError("broker")
+        with self.assertRaises(OSError):
+            source_removal.queue(self.user.pk, "polar")
+        self.assertFalse(source_removal.is_removing(self.user.pk, "polar"))
+
+    def test_it_waits_for_a_running_import(self):
+        source_removal.queue(self.user.pk, "polar")
+        before = snapshot()
+
+        with imports_locked(self.user.pk), mock.patch.object(source_removal, "LOCK_TIMEOUT", "100ms"):
+            self.assertEqual(self.run_task(), 60)
+            self.assertEqual(snapshot(), before)
+            self.assertTrue(source_removal.is_removing(self.user.pk, "polar"))
+            self.assertEqual(self.run_task(retries=29), 60)
+            with self.assertLogs("activities.tasks", "ERROR") as logs:
+                self.assertIsNone(self.run_task(retries=30))
+
+        self.assertIn("OperationalError", logs.output[0])
+        self.assertEqual(snapshot(), before)
+        self.assertFalse(source_removal.is_removing(self.user.pk, "polar"))
+        self.assertIsNone(self.run_task())
+        self.assertFalse(Activity.objects.exists())
+
+    def test_another_error_is_logged_by_its_type_only(self):
+        source_removal.queue(self.user.pk, "polar")
+
+        with mock.patch.object(source_removal, "remove", side_effect=ValueError("Private name")):
+            with self.assertLogs("activities.tasks", "ERROR") as logs:
+                self.assertIsNone(self.run_task())
+
+        self.assertNotIn("Private name", logs.output[0])
+        self.assertIsNone(logs.records[0].exc_info)
+        self.assertFalse(source_removal.is_removing(self.user.pk, "polar"))
+
+    def test_a_file_whose_user_is_importing_comes_from_the_upload_task(self):
+        day = Activity.objects.get()
+        file = add_file(day)
+        bring_back = source_removal.bring_back
+
+        def locked(removed):
+            with imports_locked(removed.user_id):
+                bring_back(removed)
+
+        with mock.patch.object(source_removal, "bring_back", side_effect=locked):
+            source_removal.remove(self.user.pk, "polar")
+        self.upload_task.assert_called_once_with(file.pk)
+        run_as_worker(tasks.import_uploaded_file_task, file.pk)
+
+        self.assertEqual(Activity.objects.get().sources.get().provider, "file")
+
+
+@override_settings(CACHES=CACHES)
+class CommandTests(RemovalMixin, TestCase):
+    def setUp(self):
+        cache.clear()
+        self.patch_queues()
+        self.start_patch("activities.tasks.refresh_badges_task.delay")
+        self.user = make_user("a")
+
+    def command(self, *args):
+        out = StringIO()
+        with self.captureOnCommitCallbacks(execute=True):
+            call_command("remove_source_data", "polar", *args, stdout=out, stderr=out)
+        return out.getvalue()
+
+    def numbers(self, *args):
+        lines = [line.rsplit(": ", 1) for line in self.command(*args).splitlines() if ": " in line]
+        return {label: int(number) for label, number in lines}
+
+    def keys(self, user):
+        keys = [key % user.pk for key in source_removal.POLAR_USER_KEYS]
+        return [*keys, source_removal.REMOVING_KEY % (user.pk, "polar")]
+
+    def test_only_polar(self):
+        with self.assertRaises(CommandError):
+            call_command("remove_source_data", "strava")
+
+    def test_without_the_flag_it_only_counts_and_a_second_apply_finds_nothing(self):
+        other = make_user("b")
+        day = make_day(other, 9, "strava")
+        add_file(day)
+        download(other)
+        IgnoredSource.objects.create(user=other, provider="strava", external_id="8")
+        before = user_rows(other)
+        # Only connected, never a day: its download names the connection
+        connected = make_user("c")
+        connect_polar(connected)
+        download(connected)
+
+        connect_polar(self.user)
+        link_strava(self.user)
+        make_day(self.user, 1, "polar")
+        kept = make_day(self.user, 2, "polar")
+        add_file(kept)
+        ensure_source(make_day(self.user, 3, "strava"), "polar", "attached")
+        download(self.user)
+
+        def note(provider, external_id, days, user=self.user):
+            start = START + timedelta(days=days)
+            return IgnoredSource.objects.create(
+                user=user, provider=provider, external_id=external_id, start=start, end=start + timedelta(hours=5)
+            )
+
+        note("polar", "p", 40)
+        same_day, other_day = note("strava", "4", 40), note("strava", "5", 41)
+        keys = [polar_sync.PAUSE_KEY, polar_history.CHAIN_KEY, polar_history.LAST_KEY]
+        keys += [*self.keys(self.user), *self.keys(connected)]
+        cache.set_many(dict.fromkeys([*keys, "other"], 1))
+        rows = snapshot()
+
+        counted = {"Connections": 2, "Days": 2, "Attached copies": 1, "Deleted days noted": 1}
+        self.assertEqual(self.numbers(), counted)
+        self.assertEqual(snapshot(), rows)
+        self.assertEqual(len(cache.get_many(keys)), len(keys))
+
+        with self.assertLogs("activities", "INFO") as logs:
+            out = self.command("--apply")
+
+        self.assertFalse(PolarConnection.objects.exists())
+        self.assertFalse(ActivitySource.objects.filter(provider="polar").exists())
+        self.assertFalse(StoredTrack.objects.exists())
+        self.assertFalse(IgnoredSource.objects.filter(provider="polar").exists())
+        self.assertFalse(DataDownload.objects.exclude(user=other).exists())
+        self.assertEqual(cache.get_many([*keys, "other"]), {"other": 1})
+        times = {row.pk: (row.start is None, row.end is None) for row in IgnoredSource.objects.all()}
+        self.assertEqual((times[same_day.pk], times[other_day.pk]), ((True, True), (False, False)))
+        self.assertEqual(user_rows(other), before)
+        # The file day is back, the Strava day stayed
+        self.assertEqual(Activity.objects.filter(user=self.user).count(), 2)
+        for private in ("example.com", "Private name", "Existing", "2026", "invented", "polar-"):
+            self.assertNotIn(private, out + "".join(logs.output))
+
+        rows = snapshot()
+        self.assertEqual(self.numbers("--apply"), dict.fromkeys(counted, 0))
+        self.assertEqual(snapshot(), rows)
+
+    def test_all_data_goes_before_the_first_file_is_imported(self):
+        second = make_user("b")
+        for user in (self.user, second):
+            connect_polar(user)
+            add_file(make_day(user, user.pk, "polar"))
+        remove, bring_back, order = source_removal.remove, source_removal.bring_back, []
+
+        def removing(user_id, *args, **kwargs):
+            self.assertFalse(PolarConnection.objects.exists())
+            order.append("remove")
+            return remove(user_id, *args, **kwargs)
+
+        def bringing(removed):
+            order.append("bring")
+            bring_back(removed)
+
+        with (
+            mock.patch.object(source_removal, "remove", side_effect=removing),
+            mock.patch.object(source_removal, "bring_back", side_effect=bringing),
+        ):
+            self.command("--apply")
+
+        self.assertEqual(order, ["remove", "remove", "bring", "bring"])
+        self.assertEqual(Activity.objects.count(), 2)
+
+    def test_files_left_by_an_earlier_run_are_imported(self):
+        add_file(make_day(self.user, 1, "polar"))
+        with mock.patch.object(source_removal, "bring_back"):
+            self.command("--apply")
+        self.assertFalse(Activity.objects.exists())
+
+        self.command("--apply")
+
+        self.assertEqual(Activity.objects.count(), 1)
+
+
+@override_settings(CACHES=CACHES)
+class CommandLockTests(RemovalMixin, TransactionTestCase):
+    def test_a_running_import_leaves_that_user_only_and_exits_with_1(self):
+        cache.clear()
+        self.patch_queues()
+        self.start_patch("activities.tasks.refresh_badges_task.delay")
+        busy, free = make_user("a"), make_user("b")
+        kept = make_day(busy, 1, "polar")
+        connect_polar(busy)
+        make_day(free, 2, "polar")
+
+        with imports_locked(busy.pk), mock.patch.object(source_removal, "LOCK_TIMEOUT", "100ms"):
+            with self.assertRaises(CommandError) as raised:
+                call_command("remove_source_data", "polar", "--apply", stdout=StringIO(), stderr=StringIO())
+
+        self.assertEqual(raised.exception.returncode, 1)
+        self.assertEqual(list(Activity.objects.all()), [kept])
+        self.assertFalse(PolarConnection.objects.exists())  # it needs no import lock
+        self.assertFalse(Lap.objects.exists())
+
+        call_command("remove_source_data", "polar", "--apply", stdout=StringIO())
+        self.assertFalse(Activity.objects.exists())
+
+
+class BadgeTests(RefreshTestCase):
+    def test_a_first_visit_moves_to_the_next_day(self):
+        first, second = self._activity(WHEN, self.lifts[:2]), self._activity(WHEN + 7 * DAY, self.lifts[1:3])
+        ensure_source(first, "polar", "invented", canonical=True)
+        reassign_all_badges(self.user)
+        self.assertIn("FIRST_SKI_AREA", self._keys(first))
+
+        with (
+            self.captureOnCommitCallbacks(execute=True),
+            mock.patch("activities.source_removal.recalculate_completeness_task.delay"),
+        ):
+            source_removal.remove(self.user.pk, "polar")
+
+        self.assertEqual(Activity.objects.get(), second)
+        self.assertIn("FIRST_SKI_AREA", self._keys(second))
+        self._assert_settled()

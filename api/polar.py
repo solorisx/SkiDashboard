@@ -4,15 +4,18 @@ import logging
 from datetime import date, datetime
 from typing import Literal
 
+from django.conf import settings
 from django.http import Http404
 from ninja import Schema, Status
 
-from activities import polar_history, polar_link, polar_sync
+from activities import polar_history, polar_link, polar_sync, source_removal
 from activities.models import PolarConnection
+from core.premium import is_premium_user
 from core.ratelimit import hit, refund
 
 from .base import ScopedRouter
 from .errors import ApiError, ErrorOut
+from .strava import remove_days
 
 logger = logging.getLogger(__name__)
 router = ScopedRouter()
@@ -25,6 +28,9 @@ class PolarOut(Schema):
     reconnect: bool = False
     history_running: bool = False
     history_from: date | None = None
+    days: int
+    removing: bool
+    first_import_days: int | None
 
 
 class PolarAddress(Schema):
@@ -44,12 +50,21 @@ def own_connection(request):
 @router.get("/polar", response=PolarOut)
 def polar(request):
     """Whether Polar is connected. ``reconnect``: Polar has ended the access, so the user has to connect again.
-    ``history_running``: older days are still to come. ``history_from``: how far back all is imported, null at first."""
+    ``history_running``: older days are still to come. ``history_from``: how far back all is imported, null at first.
+
+    ``days``: the ski days made from Polar. ``removing``: their removal is under way. ``first_import_days``: how far
+    back connecting imports, null for all."""
     row = own_connection(request).first()
+    removal = {
+        "days": source_removal.day_count(request.user.pk, "polar"),
+        "removing": source_removal.is_removing(request.user.pk, "polar"),
+        "first_import_days": None if is_premium_user(request.user) else settings.FREE_TIER_MAX_SYNC_DAYS,
+    }
     if row is None:
-        return {"connected": False}
+        return {"connected": False, **removal}
     shown = ("connected_on", "last_looked_on", "reconnect", "history_from")
     return {
+        **removal,
         "connected": True,
         "history_running": polar_history.running(row),
         **{name: getattr(row, name) for name in shown},
@@ -93,8 +108,14 @@ def look_at_polar(request, body: PolarLook):
 
 
 @router.delete("/polar", response={204: None})
-def disconnect_polar(request):
-    """Delete the connection and its tokens. Days stay."""
+def disconnect_polar(request, days: bool = False):
+    """Delete the connection and its tokens. Days stay, unless ``days``.
+
+    ``days``: also delete the ski days made from Polar and its copies of other days, in the background. 500
+    ``not_removed`` if that can't be queued: the connection is gone then.
+    """
     own_connection(request).delete()
     polar_history.forget(request.user.pk)
+    if days:
+        remove_days(request.user, "polar")
     return Status(204, None)

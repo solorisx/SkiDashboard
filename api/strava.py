@@ -11,7 +11,7 @@ from ninja import Schema, Status
 from pydantic import ConfigDict, StrictBool, model_validator
 from pydantic_core import PydanticCustomError
 
-from activities import strava_link
+from activities import source_removal, strava_link
 from core.ratelimit import hit
 
 from .base import ScopedRouter
@@ -46,6 +46,8 @@ class StravaOut(Schema):
     connected: bool
     can_connect: bool
     first_import_days: int | None
+    days: int
+    removing: bool
     last_synced: datetime | None
     sync: SyncState
     history: History | None
@@ -77,7 +79,10 @@ class StravaIn(Schema):
 
 @router.get("/strava", response=StravaOut)
 def strava(request):
-    """Whether Strava is linked, and the current or last sync."""
+    """Whether Strava is linked, and the current or last sync.
+
+    ``days``: the ski days made from Strava. ``removing``: their removal is under way.
+    """
     return strava_link.state(request)
 
 
@@ -100,20 +105,36 @@ def change_strava(request, body: StravaIn):
     return Status(204, None)
 
 
+def remove_days(user, provider):
+    """Queue the removal of the days of ``provider``, which is disconnected by now; 500 ``not_removed`` if it can't."""
+    try:
+        source_removal.queue(user.pk, provider)
+    except Exception as exc:
+        logger.error("Failed to queue a removal of days for user %s: %s", user.pk, type(exc).__name__)
+        raise ApiError(500, "not_removed")
+
+
 @router.delete("/strava", response={200: Disconnected, 409: ErrorOut, 503: ErrorOut})
-def disconnect_strava(request):
-    """Remove the Strava link and revoke its access. Days stay.
+def disconnect_strava(request, days: bool = False):
+    """Remove the Strava link and revoke its access. Days stay, unless ``days``.
 
     ``revoked``: false if Strava may not have heard of it, null if nothing was linked. 409 ``no_way_in`` without a
     confirmed address, 503 ``busy`` if the link is in use; both change nothing.
+
+    ``days``: also delete the ski days made from Strava and its copies of other days, in the background. Without a
+    link only that is done. 500 ``not_removed`` if that can't be queued: the link is gone then.
     """
-    try:
-        revoked = strava_link.disconnect(request.user)
-    except strava_link.NoWayIn:
-        raise ApiError(409, "no_way_in")
-    except strava_link.Busy:
-        raise ApiError(503, "busy")
+    revoked = None
+    if not days or strava_link.connected(request.user):
+        try:
+            revoked = strava_link.disconnect(request.user)
+        except strava_link.NoWayIn:
+            raise ApiError(409, "no_way_in")
+        except strava_link.Busy:
+            raise ApiError(503, "busy")
     strava_link.forget_marks(request)
+    if days:
+        remove_days(request.user, "strava")
     return {"revoked": revoked}
 
 

@@ -4219,6 +4219,21 @@
             ],
             "title": "Connected On"
           },
+          "days": {
+            "title": "Days",
+            "type": "integer"
+          },
+          "first_import_days": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "First Import Days"
+          },
           "history_from": {
             "anyOf": [
               {
@@ -4252,10 +4267,17 @@
             "default": false,
             "title": "Reconnect",
             "type": "boolean"
+          },
+          "removing": {
+            "title": "Removing",
+            "type": "boolean"
           }
         },
         "required": [
-          "connected"
+          "connected",
+          "days",
+          "removing",
+          "first_import_days"
         ],
         "title": "PolarOut",
         "type": "object"
@@ -5470,6 +5492,10 @@
             "title": "Connected",
             "type": "boolean"
           },
+          "days": {
+            "title": "Days",
+            "type": "integer"
+          },
           "first_import_days": {
             "anyOf": [
               {
@@ -5527,6 +5553,10 @@
             "title": "Missing",
             "type": "array"
           },
+          "removing": {
+            "title": "Removing",
+            "type": "boolean"
+          },
           "sync": {
             "$ref": "#/components/schemas/SyncState"
           }
@@ -5535,6 +5565,8 @@
           "connected",
           "can_connect",
           "first_import_days",
+          "days",
+          "removing",
           "last_synced",
           "sync",
           "history",
@@ -11229,9 +11261,20 @@
     },
     "/api/v1/polar": {
       "delete": {
-        "description": "Delete the connection and its tokens. Days stay.",
+        "description": "Delete the connection and its tokens. Days stay, unless ``days``.\n\n``days``: also delete the ski days made from Polar and its copies of other days, in the background. 500\n``not_removed`` if that can't be queued: the connection is gone then.",
         "operationId": "disconnect_polar",
-        "parameters": [],
+        "parameters": [
+          {
+            "in": "query",
+            "name": "days",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Days",
+              "type": "boolean"
+            }
+          }
+        ],
         "responses": {
           "204": {
             "description": "No Content"
@@ -11315,7 +11358,7 @@
         "summary": "Disconnect Polar"
       },
       "get": {
-        "description": "Whether Polar is connected. ``reconnect``: Polar has ended the access, so the user has to connect again.\n``history_running``: older days are still to come. ``history_from``: how far back all is imported, null at first.",
+        "description": "Whether Polar is connected. ``reconnect``: Polar has ended the access, so the user has to connect again.\n``history_running``: older days are still to come. ``history_from``: how far back all is imported, null at first.\n\n``days``: the ski days made from Polar. ``removing``: their removal is under way. ``first_import_days``: how far\nback connecting imports, null for all.",
         "operationId": "polar",
         "parameters": [],
         "responses": {
@@ -12314,9 +12357,20 @@
     },
     "/api/v1/strava": {
       "delete": {
-        "description": "Remove the Strava link and revoke its access. Days stay.\n\n``revoked``: false if Strava may not have heard of it, null if nothing was linked. 409 ``no_way_in`` without a\nconfirmed address, 503 ``busy`` if the link is in use; both change nothing.",
+        "description": "Remove the Strava link and revoke its access. Days stay, unless ``days``.\n\n``revoked``: false if Strava may not have heard of it, null if nothing was linked. 409 ``no_way_in`` without a\nconfirmed address, 503 ``busy`` if the link is in use; both change nothing.\n\n``days``: also delete the ski days made from Strava and its copies of other days, in the background. Without a\nlink only that is done. 500 ``not_removed`` if that can't be queued: the link is gone then.",
         "operationId": "disconnect_strava",
-        "parameters": [],
+        "parameters": [
+          {
+            "in": "query",
+            "name": "days",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Days",
+              "type": "boolean"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "content": {
@@ -12427,7 +12481,7 @@
         "summary": "Disconnect Strava"
       },
       "get": {
-        "description": "Whether Strava is linked, and the current or last sync.",
+        "description": "Whether Strava is linked, and the current or last sync.\n\n``days``: the ski days made from Strava. ``removing``: their removal is under way.",
         "operationId": "strava",
         "parameters": [],
         "responses": {
