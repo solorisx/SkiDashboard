@@ -27,6 +27,7 @@ from activities.sources import (
     ensure_source,
     find_overlapping_activity,
     find_strava_import,
+    is_deleted_day,
     is_ignored,
     overlapping_ignored,
     try_lock_user_imports,
@@ -538,11 +539,6 @@ def _import(upload: UploadedFile, track: Track) -> None:
     if not try_lock_user_imports(upload.user_id):
         raise ImportsRunning
 
-    # A kept file waits without its day. One that the user deleted meanwhile stays deleted
-    if upload.processed_on is not None and _deleted_since(upload, track):
-        _mark_failed(upload, MSG_DELETED, drop=True)
-        return
-
     # Checked again: the id may have been imported or deleted since the file was stored
     activity = None
     if upload.strava_id is not None:
@@ -555,6 +551,11 @@ def _import(upload: UploadedFile, track: Track) -> None:
         activity = find_overlapping_activity(
             upload.user, track.start_time, track.end_time, ActivitySource.Provider.FILE.value
         )
+    # A kept file waits without its day. One that the user deleted meanwhile stays deleted, unless it is here again
+    if activity is None and upload.processed_on is not None and _deleted_since(upload, track):
+        _mark_failed(upload, MSG_DELETED, drop=True)
+        return
+
     if activity is not None:
         source = ensure_source(activity, ActivitySource.Provider.FILE.value, upload.sha256, canonical=False)
         upload.status = UploadedFile.Status.ATTACHED
@@ -587,11 +588,13 @@ def _import(upload: UploadedFile, track: Track) -> None:
 
 def _deleted_since(upload: UploadedFile, track: Track) -> bool:
     """Whether the user deleted this day after ``processed_on``, which for a waiting kept file is when it was kept."""
-    same_day = Q(pk__in=overlapping_ignored(upload.user, track.start_time, track.end_time))
-    same_file = Q(provider=ActivitySource.Provider.FILE, external_id=upload.sha256)
-    return IgnoredSource.objects.filter(
-        same_day | same_file, user=upload.user, ignored_on__gt=upload.processed_on
-    ).exists()
+    same_file = IgnoredSource.objects.filter(
+        user=upload.user,
+        provider=ActivitySource.Provider.FILE,
+        external_id=upload.sha256,
+        ignored_on__gt=upload.processed_on,
+    )
+    return same_file.exists() or is_deleted_day(upload.user, track.start_time, track.end_time, upload.processed_on)
 
 
 def _mark_failed(upload: UploadedFile, message: str, drop: bool = False) -> None:

@@ -251,13 +251,17 @@ def ignored_external_ids(user, provider: str) -> set[str]:
     return set(IgnoredSource.objects.filter(user=user, provider=provider).values_list("external_id", flat=True))
 
 
-def is_deleted_day(user, start: datetime, end: datetime) -> bool:
+def is_deleted_day(user, start: datetime, end: datetime, since: Optional[datetime] = None) -> bool:
     """Whether one day the user deleted, from any provider, covers at least half of ``[start, end]``.
 
     Not half of the shorter span: a short deleted recording doesn't keep the whole day away. Days without times never
-    match. Takes no lock; look for an existing activity first, as a day can be here again.
+    match. ``since``: only days deleted after it. Takes no lock; look for an existing activity first, as a day can be here
+    again.
     """
-    rows = IgnoredSource.objects.filter(user=user, start__lt=end, end__gt=start).values_list("start", "end")
+    rows = IgnoredSource.objects.filter(user=user, start__lt=end, end__gt=start)
+    if since:
+        rows = rows.filter(ignored_on__gt=since)
+    rows = rows.values_list("start", "end")
     needed = (end - start) * MIN_OVERLAP_RATIO
     return end > start and any(min(end, until) - max(start, since) >= needed for since, until in rows)
 

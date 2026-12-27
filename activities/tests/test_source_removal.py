@@ -714,6 +714,32 @@ class KeptFileTests(RemovalMixin, TestCase):
         self.assertEqual(self.row(), ("failed", b""))
         self.assertFalse(Activity.objects.exists())
 
+    def test_a_short_recording_of_that_day_deleted_meanwhile_does_not_hold_it_back(self):
+        with mock.patch.object(source_removal, "bring_back"):
+            self.remove()
+        start = START + timedelta(days=5)
+        IgnoredSource.objects.create(
+            user=self.user, provider="strava", external_id="5", start=start, end=start + timedelta(minutes=20)
+        )
+
+        uploads.import_upload(self.file.pk)
+
+        self.assertEqual(self.row(), ("done", self.data))
+
+    def test_a_deleted_day_that_is_here_again_takes_the_file(self):
+        with mock.patch.object(source_removal, "bring_back"):
+            self.remove()
+        start = START + timedelta(days=5)
+        IgnoredSource.objects.create(
+            user=self.user, provider="strava", external_id="5", start=start, end=start + timedelta(minutes=100)
+        )
+        here = make_activity(self.user, start=start)
+
+        uploads.import_upload(self.file.pk)
+
+        self.assertEqual(self.row(), ("attached", self.data))
+        self.assertEqual(Activity.objects.get(), here)
+
     def test_a_day_deleted_before_its_file_was_kept_does_not_hold_it_back(self):
         start = START + timedelta(days=5)
         IgnoredSource.objects.create(
