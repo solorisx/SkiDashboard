@@ -31,8 +31,10 @@ function keep(step: Width["step"], layout: number) {
 }
 
 const layoutWidth = () => document.documentElement.clientWidth;
-// Not `innerWidth`: that grows with content that is too wide. A mouse is left alone
-const tooWide = () => window.matchMedia("(pointer: coarse)").matches && layoutWidth() > 1.2 * window.screen.width;
+// Not `innerWidth`: that grows with content that is too wide. The fault is about 980 px: less than 900 is a zoom that the
+// user has set for all pages (Chrome's Accessibility). A mouse is left alone
+const tooWide = () =>
+  window.matchMedia("(pointer: coarse)").matches && layoutWidth() >= 900 && layoutWidth() > 1.2 * window.screen.width;
 const frame = () => new Promise((done) => requestAnimationFrame(done));
 
 export async function healWidth() {

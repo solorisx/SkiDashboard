@@ -69,6 +69,18 @@ test("too wide and the tag heals it: no reload, and the tag ends as in index.htm
   expect(lastWidth()).toMatchObject({ step: "tag", layout: 980, screen: 412 });
 });
 
+test.each([
+  [980, "tag"],
+  [900, "tag"],
+  [899, undefined],
+])("on 412, laid out %i px wide: %s", async (width, step) => {
+  widen("tag");
+  layout = width;
+  void healWidth();
+  await vi.advanceTimersByTimeAsync(5000);
+  expect(lastWidth()?.step).toBe(step);
+});
+
 test("still wide: one reload, and wide again after it none", async () => {
   await load("reload");
   expect(reload).toHaveBeenCalledOnce();
@@ -157,6 +169,7 @@ test.each([
   ["a phone held sideways, 980 on 915", { layout: 980, screen: 915 }],
   ["split screen", { layout: 412, screen: 915 }],
   ["a tablet", { layout: 800, screen: 800 }],
+  ["a page zoomed out to 75 %, 549 on 412", { layout: 549 }],
   ["an iPhone held sideways", { layout: 844, screen: 390, agent: IPHONE }],
   ["an agent without Android, as with Desktop site", { layout: 980, agent: PIXEL.replace("Android 10", "X11") }],
   ["a mouse", { layout: 980, coarse: false }],
