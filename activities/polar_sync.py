@@ -48,6 +48,8 @@ PAUSE_KEY = "zz-polar:pause"  # Polar said "too many": no request for anybody
 PAUSE_SECONDS = 900
 LEASE_KEY = "zz-polar:look:%s"  # one look at a time per user
 LEASE_SECONDS = 300  # longer than the time limit of the task
+MORE_KEY = "zz-polar:more:%s"  # the user's next look is queued: the tick and the app need not
+MORE_SECONDS = 600
 
 POLAR = ActivitySource.Provider.POLAR
 
@@ -85,7 +87,9 @@ def queue_due():
 
 def look(user_id, minutes=0, tried=()):
     """Look for new days of one user and queue the next look if more wait. ``tried``: the sessions done before it."""
-    if not enabled() or paused() or not add_if_free(LEASE_KEY % user_id, True, LEASE_SECONDS):
+    if not enabled() or paused() or (minutes and cache.get(MORE_KEY % user_id)):
+        return
+    if not add_if_free(LEASE_KEY % user_id, True, LEASE_SECONDS):
         return
     again = None
     try:
@@ -99,6 +103,7 @@ def look(user_id, minutes=0, tried=()):
     finally:
         cache.delete(LEASE_KEY % user_id)
     if again:  # after the lease, which a fast worker would find taken
+        cache.set(MORE_KEY % user_id, True, MORE_SECONDS)
         queue(user_id, **again)
 
 

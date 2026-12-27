@@ -425,6 +425,8 @@ class LookTests(SyncTestCase):
         self.assertEqual(again, {"minutes": 0, "tried": ["session-0"], "countdown": 0})
         self.assertEqual(Activity.objects.get().start_time, days[0])
         self.assertIsNone(self.row().last_looked_on)
+        self.look(minutes=180)
+        self.assertEqual(self.requests, [], "the tick started a second row of looks")
         self.assertEqual(self.look_until_done(), 2)
         self.assertEqual(Activity.objects.count(), 3)
         self.assertIsNotNone(self.row().last_looked_on)
@@ -665,6 +667,7 @@ class ErrorTests(SyncTestCase):
             self.assertEqual(self.requests, [])
             self.assertTrue(20 <= again.pop("countdown") <= 40)
             self.assertEqual(again, {"minutes": 0, "tried": []})
+            cache.clear()
             self.assertIsNone(self.look(minutes=180), "the next tick comes back to it")
             self.assertIsNone(self.row().last_looked_on)
 
