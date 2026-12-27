@@ -8,7 +8,7 @@ from django.db.models import Q
 
 from osm import area_map
 
-from .models import Activity, Badge, ActivityBadge
+from .models import Activity, ActivityBadge, Badge, LiftRide, PisteRide
 
 logger = logging.getLogger(__name__)
 
@@ -336,16 +336,29 @@ def _area_code(area_id, removing):
     return -(2 * area_id + bool(removing))
 
 
-def schedule_badge_refresh(user_id, start_time, timezone, area_ids, line=None, removing=False):
+def ridden_lines(activity_id):
+    """[ids of the lifts, ids of the piste ways, ``activity_id``] of the day's rides. To be read before a change takes
+    rides away: a badge of counted pistes goes only if it would be reached with them (``area_badges``).
+    """
+    lines = [
+        list(model.objects.filter(lap__activity_id=activity_id).values_list(line, flat=True).distinct())
+        for model, line in ((LiftRide, "aerialway_id"), (PisteRide, "piste_id"))
+    ]
+    return [*lines, activity_id]
+
+
+def schedule_badge_refresh(user_id, start_time, timezone, area_ids, line=None, removing=False, ridden=None):
     """Refresh the badges of other activities after one was added, changed or deleted.
 
     ``line`` is the activity's: the areas it meets are judged too. ``removing`` allows an area badge to be taken away,
     after a correction, a deletion or a re-read; never for a new day.
+
+    ``ridden`` is ``ridden_lines`` from before the change. It goes where the time zone is, which no worker reads.
     """
     own = [area_id for area_id in area_ids if area_id]
     covered = area_map.covered().filter(geom__intersects=line).values_list("pk", flat=True) if line else []
     codes = [_area_code(area_id, removing) for area_id in sorted({*own, *covered})]
-    _buffer_user_changes(user_id, [start_time.isoformat(), timezone, own + codes])
+    _buffer_user_changes(user_id, [start_time.isoformat(), timezone if ridden is None else ridden, own + codes])
 
 
 def schedule_account_deletion(user_id):
@@ -375,8 +388,14 @@ def refresh_badges(user_id, changes):
     first_visits = set()  # area ids
     areas = {}  # area id: whether removing is allowed
     starts = []
-    for start_time, _, area_ids in changes:
+    had = {}  # activity id: (start of the day, lift ids, way ids), the rides that a changed day had
+    for start_time, ridden, area_ids in changes:
         starts.append(datetime.fromisoformat(start_time))
+        if isinstance(ridden, list):  # else a time zone or nothing: no rides known
+            lifts, ways, activity = ridden
+            # Of several changes of a day the first has what it had before them all
+            start, lifts, ways = had.get(activity, (starts[-1], lifts, ways))
+            had[activity] = (min(start, starts[-1]), lifts, ways)
         for area_id in area_ids:
             removing = False  # a change queued by older code names its days' areas only
             if area_id < 0:
@@ -394,4 +413,5 @@ def refresh_badges(user_id, changes):
     for activity in activities.filter(pk__in=target_ids).select_related("ski_area").order_by("start_time"):
         activity.user = user
         assign_badges(activity)
-    area_badges.refresh(user, areas, since=min(starts))
+    before = [(*rides, activity) for activity, rides in had.items()]
+    area_badges.refresh(user, areas, since=min(starts), before=before)

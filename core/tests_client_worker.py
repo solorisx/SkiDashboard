@@ -75,6 +75,16 @@ class ClientWorkerTests(TestCase):
         )
         self.assertTrue(value(body, "CACHE").startswith("slopelog-app-"))
 
+    def test_a_file_in_online_is_not_stored_and_all_others_are(self):
+        self.add_german()
+        before = {url: self.body(url) for url in (URL, f"{URL}?lang=de")}
+        for folder in ("assets", "assets/de"):
+            (self.index.parent / folder / "online").mkdir()
+            (self.index.parent / folder / "online" / "CheckPage-f6.js").write_text("x")
+        for url, body in before.items():
+            with self.subTest(url=url):
+                self.assertEqual(self.body(url), body)
+
     def test_every_change_of_the_build_names_another_cache(self):
         names = [value(self.body(), "CACHE")]
         for change in (

@@ -66,8 +66,12 @@ class AreaBadgesTestCase(TestCase):
         activity.set_num_lift_rides()
         return activity
 
-    def judge(self, *areas, removing=False):
-        area_badges.refresh(self.user, {area.pk: removing for area in areas or [self.area]})
+    def judge(self, *areas, removing=False, before=None):
+        area_badges.refresh(self.user, {area.pk: removing for area in areas or [self.area]}, before=before)
+
+    def rides_of(self, *days):
+        """The rides of the days as a change carries them: read before they are taken away."""
+        return [(day.start_time, *badges.ridden_lines(day.pk)) for day in days]
 
     def held(self, area=None):
         """{"LIFTS:25": the day that holds it} of the area."""
@@ -403,9 +407,10 @@ class RedrawnTogether(AreaBadgesTestCase):
         self.judge(removing=True)
         self.assertIn("PISTES:75", self.held())
 
+        before = self.rides_of(day, other)
         PisteRide.objects.filter(lap__activity=day, piste=joined).delete()
         other.delete()
-        self.judge(removing=True)
+        self.judge(removing=True, before=before)
         self.assertNotIn("PISTES:75", self.held())
 
     def test_unridden_lifts_drawn_anew_still_count_at_a_correction(self):
@@ -485,6 +490,17 @@ class Running(AreaBadgesTestCase):
         for _, _, area_ids in changes:
             self.assertFalse(Activity.objects.filter(ski_area_id__in=area_ids).exists())
 
+    def test_the_rides_of_a_change_go_where_the_time_zone_was(self):
+        with (
+            patch.object(tasks.refresh_badges_task, "delay") as delay,
+            self.captureOnCommitCallbacks(execute=True),
+        ):
+            schedule_badge_refresh(self.user.pk, at(2026, 1, 1), "UTC", [self.area.pk], ridden=[[1], [2]])
+        (_, changes), _ = delay.call_args
+        self.assertEqual(changes, [["2026-01-01T12:00:00+00:00", [[1], [2]], [self.area.pk, -2 * self.area.pk]]])
+        for _, _, area_ids in changes:  # as an older worker takes them apart
+            self.assertEqual(area_ids[0], self.area.pk)
+
     def test_the_task_and_one_queued_before_these_badges(self):
         day = self.day(at(2026, 1, 1), self.lifts(1))
         tasks.refresh_badges_task(self.user.pk, [["2026-01-01T12:00:00+00:00", "UTC", [self.area.pk]]])
@@ -545,6 +561,90 @@ class Running(AreaBadgesTestCase):
 
         topology.bump_map()
         self.assertIn("osm_node", " ".join(queries([*change[:2], [-2 * self.area.pk]])))
+
+
+# Where only two ways meet, one going on from the other, any grouping rule takes them for one piste
+CHAIN = [((0, 0), (30, 0)), ((30, 0), (35, 0)), ((35, 0), (35, 5)), ((35, 5), (30, 5))]
+
+
+class RegroupedPistes(AreaBadgesTestCase):
+    """Pistes get names after an award: only a change of a day's rides takes a badge of counted pistes away."""
+
+    def setUp(self):
+        super().setUp()
+        # Four unnamed ways, each going on from the one before, are one piste; the long one is more than half of it
+        self.ways = [run(self.area, None, start, end, piste_difficulty="easy") for start, end in CHAIN]
+        on_the_map(*self.ways)
+
+    def name_them(self):
+        for way in self.ways:
+            Piste.objects.filter(pk=way.pk).update(name=f"Piste {way.pk}")
+        topology.bump_map()
+
+    def test_names_take_nothing_away_at_a_refresh_with_no_ride_changed(self):
+        day = self.day(at(2026, 1, 1), self.ways[:1])
+        self.judge()
+        self.assertEqual(self.held()["PISTES:100"], day.pk)
+
+        self.name_them()
+        self.judge(removing=True)
+
+        self.assertEqual(self.held()["PISTES:100"], day.pk)
+
+    def test_a_grouping_that_splits_them_takes_nothing_away(self):
+        day = self.day(at(2026, 1, 1), self.ways[:1])
+        self.judge()
+        before = self.rides_of(day)
+        with patch.object(area_map, "join_pistes", lambda *args: {}):  # every way a piste of its own
+            topology.bump_map()
+            self.judge(removing=True, before=before)
+        self.assertEqual(self.held()["PISTES:100"], day.pk)
+
+
+class GradeFilledIn(AreaBadgesTestCase):
+    def test_takes_no_colour_badge_away(self):
+        ridden = self.pistes(3)
+        (unknown,) = self.pistes(1, None)
+        day = self.day(at(2026, 1, 1), ridden)
+        self.judge()
+        self.assertEqual(self.held()["BLUE"], day.pk)
+
+        Piste.objects.filter(pk=unknown.pk).update(piste_difficulty="easy")
+        topology.bump_map()
+        self.judge(removing=True, before=self.rides_of(day))
+
+        self.assertEqual(self.held()["BLUE"], day.pk)
+
+
+class HairpinAndALaterWay(AreaBadgesTestCase):
+    """Two unnamed ways in a hairpin are one piste, ridden on the longer one. A third way stored later ends at the bend.
+    What was there at the award is then judged without the third way, but the two may stay apart.
+    """
+
+    def setUp(self):
+        super().setUp()
+        self.ways = [run(self.area, None, start, end, piste_difficulty="easy") for start, end in self.hairpin]
+        on_the_map(*self.ways)
+        self.holder = self.day(at(2026, 1, 1), self.ways[:1])
+        self.judge()
+        self.assertEqual(self.held()["PISTES:100"], self.holder.pk)
+        self.ways.append(run(self.area, None, (20, 10), (20, 0), piste_difficulty="easy"))
+        topology.bump_map()
+
+    hairpin = [((0, 0), (20, 0)), ((20, 0), (10, 2))]
+
+    def assert_stays(self):
+        self.judge(removing=True, before=self.rides_of(self.holder))
+        self.assertEqual(self.held()["PISTES:100"], self.holder.pk)
+
+    def test_the_ways_alone_take_nothing_away(self):
+        self.assert_stays()
+
+    def test_nor_with_names_that_keep_the_two_apart(self):
+        for way in self.ways:
+            Piste.objects.filter(pk=way.pk).update(name=f"Piste {way.pk}")
+        topology.bump_map()
+        self.assert_stays()
 
 
 class TakingOver(AreaBadgesTestCase):
@@ -763,8 +863,8 @@ class NetworkTestCase(AreaBadgesTestCase):
     def visit_all(self, rides=1):
         return [self.visit(number, at(2026, 1, 1 + number), rides) for number in range(3)]
 
-    def judge_all(self, removing=False):
-        self.judge(*self.areas, removing=removing)
+    def judge_all(self, removing=False, before=None):
+        self.judge(*self.areas, removing=removing, before=before)
 
     def network_held(self):
         """{"VISITED": the day that holds it} of the network."""
@@ -900,10 +1000,11 @@ class Networks(NetworkTestCase):
     def test_correcting_away_the_only_day_in_an_area_removes_it(self):
         days = self.visit_all()
         self.judge_all()
+        before = self.rides_of(days[0])
         self.unride(days[0])
-        self.judge(self.area, removing=False)
+        self.judge(self.area, removing=False, before=before)
         self.assertEqual(set(self.network_held()), {"VISITED", "HALF"})  # a new day removes nothing
-        self.judge(self.area, removing=True)
+        self.judge(self.area, removing=True, before=before)
         self.assertEqual(self.network_held(), {})
 
     def test_a_later_day_takes_over_from_a_holder_without_rides(self):
@@ -1189,6 +1290,72 @@ def place(area, region="CH-VS", since=date(2020, 1, 1)):
     region_row(region[:2])
     found = region_row(region)
     SkiArea.objects.filter(pk=area.pk).update(region=found, country=found.country, counted_since=since, lift_count=3)
+
+
+class NetworkHalfRegrouped(NetworkTestCase):
+    """In each area a lift, ridden nowhere, and four unnamed ways that are one piste until they get names."""
+
+    def setUp(self):
+        super().setUp()
+        Aerialway.objects.exclude(pk__in=[self.of[area.pk][0].pk for area in self.areas]).delete()
+        topology.bump()
+        self.ways = {}
+        for area in self.areas:
+            self.ways[area.pk] = [run(area, None, start, end, piste_difficulty="easy") for start, end in CHAIN]
+            on_the_map(*self.ways[area.pk])
+        self.days = [self.day(at(2026, 1, 1 + n), self.ways[a.pk][:1], a) for n, a in enumerate(self.areas)]
+        self.judge_all()
+        self.assertEqual(self.network_held()["HALF"], self.days[2].pk)
+
+    def name_them(self):
+        for way in Piste.objects.all():
+            Piste.objects.filter(pk=way.pk).update(name=f"Piste {way.pk}")
+        topology.bump_map()
+
+    def test_names_take_nothing_away(self):
+        self.name_them()
+        self.judge_all(removing=True, before=self.rides_of(self.days[0]))
+        self.assertEqual(self.network_held()["HALF"], self.days[2].pk)
+        reassign_all_badges(self.user)
+        self.assertEqual(self.network_held()["HALF"], self.days[2].pk)
+
+    def test_the_ride_on_the_needed_piste_takes_it_along_also_if_the_map_grew(self):
+        make_lift(self.area)
+        make_lift(self.area)
+        topology.bump()
+        before = self.rides_of(self.days[0])
+        PisteRide.objects.filter(lap__activity=self.days[0]).delete()
+        self.judge(self.area, removing=True, before=before)
+        self.assertNotIn("HALF", self.network_held())
+
+
+class NetworkHalfJoinedSince(NetworkTestCase):
+    """A later way joins two pistes of the first area. Only as judged without it, although it was ridden by then, is
+    that area's half reached with the ride that is corrected away.
+    """
+
+    def test_the_second_view_is_asked_too(self):
+        Aerialway.objects.filter(pk=self.of[self.area.pk][1].pk).delete()
+        topology.bump()
+        ways = [run(self.area, None, (0, 0), (3, 0), piste_difficulty="easy")]
+        ways.append(run(self.area, None, (6, 0), (16, 0), piste_difficulty="easy"))
+        other = run(self.area, "Other", (0, 8), (5, 8), piste_difficulty="easy")
+        on_the_map(*ways, other)
+        lost = self.day(at(2026, 1, 1), ways[1:])
+        kept = self.day(at(2026, 1, 2), ways[:1])
+        self.visit(1, at(2026, 1, 3))
+        self.visit(2, at(2026, 1, 4))
+        self.judge_all()
+        self.assertIn("HALF", self.network_held())
+
+        joining = run(self.area, None, (3, 0), (6, 0), piste_difficulty="easy")  # stored after the award
+        topology.bump_map()
+        PisteRide.objects.create(lap=kept.laps.get(), piste=joining, timestamp=kept.start_time)
+        before = self.rides_of(lost)
+        PisteRide.objects.filter(lap__activity=lost).delete()
+        self.judge(self.area, removing=True, before=before)
+
+        self.assertNotIn("HALF", self.network_held())
 
 
 class PlaceTestCase(AreaBadgesTestCase):

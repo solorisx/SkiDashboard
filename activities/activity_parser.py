@@ -45,7 +45,7 @@ import shapely
 from pyproj import Geod, Transformer
 from . import summary_mail, write_access
 from .utils import get_turning_points, completeness, completeness_cache
-from .badges import assign_badges, schedule_badge_refresh
+from .badges import assign_badges, ridden_lines, schedule_badge_refresh
 from .utils.seasons import local_date
 from .utils.track_stats import altitude_data, day_figures, day_vertical, lap_figures, vertical
 from .sources import ensure_source, find_overlapping_activity, lock_user_imports
@@ -1973,6 +1973,7 @@ class ActivityParser:
                 user=user, name=name[: Activity._meta.get_field("name").max_length], **fields
             )
         else:
+            activity._ridden_before = ridden_lines(activity.pk)  # for the badges, in _finalize_activity_processing
             activity.laps.all().delete()
             activity.version += 1
             # Any manual corrections were on the laps that are replaced
@@ -2131,6 +2132,7 @@ class ActivityParser:
         # Handle updates
         if not created:
             activity_instance.version += 1
+            activity_instance._ridden_before = ridden_lines(activity_instance.pk)  # for the badges, when finalized
             activity_instance.laps.all().delete()
             # Any manual corrections were on the laps that are replaced
             activity_instance.manually_modified = False
@@ -3658,8 +3660,9 @@ class ActivityParser:
             # A reprocessing can move the activity to another local day, which changes both
             for start_time, timezone_name in {current, loaded}:
                 line = activity_instance.geom
+                ridden = getattr(activity_instance, "_ridden_before", None)
                 schedule_badge_refresh(
-                    activity_instance.user_id, start_time, timezone_name, area_ids, line, not was_created
+                    activity_instance.user_id, start_time, timezone_name, area_ids, line, not was_created, ridden
                 )
             logger.info(f"Assigned badges to activity {activity_instance.id}")
 
