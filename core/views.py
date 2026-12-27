@@ -25,7 +25,7 @@ from activities.utils.seasons import _user_timezone, get_season_dates_containing
 from activities.models import Activity
 from activities.views import home_stats, season_stats
 
-from activities import polar_link, strava_link
+from activities import polar_link, source_removal, strava_link
 from cost import calculator
 
 from django.contrib.auth.mixins import LoginRequiredMixin
@@ -306,6 +306,10 @@ def strava_connection_view(request):
         "current_scopes": current_scopes,
         "requested_scopes": requested_scopes,
     }
+    if sa:
+        profile = UserProfile.objects.filter(user=request.user).first()
+        context["strava_days"] = source_removal.day_count(request.user.pk, "strava")
+        context["first_import_days"] = strava_link.first_import_days(profile)
     return render(request, "account/strava.html", context)
 
 
@@ -326,6 +330,18 @@ def strava_unlink_view(request):
             if not revoked:
                 messages.warning(request, "Strava didn't answer: remove Slopelog at Strava under My Apps.")
             messages.success(request, "Strava has been unlinked.")
+        if not request.POST.get("days"):
+            source_removal.done_removing(request.user.pk, "strava")  # a removal that still waits is off
+        else:
+            try:
+                source_removal.queue(request.user.pk, "strava")
+            except Exception as exc:
+                logger.error("Failed to queue a removal of days for user %s: %s", request.user.pk, type(exc).__name__)
+                messages.error(
+                    request,
+                    "Your ski days from Strava were not deleted: they are still here. To try again, link Strava and "
+                    "unlink it once more.",
+                )
     return redirect("strava-connection")
 
 

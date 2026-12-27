@@ -1122,9 +1122,86 @@ for (const theme of ["light", "dark"] as const) {
       await expect(page.getByRole("button", { name: "Keep connected" })).toBeFocused();
       await checkScreen("settings-strava-disconnect");
       await page.getByRole("button", { name: "Disconnect", exact: true }).press("Enter");
-      await expect(page.getByText("Disconnected here, but Strava didn't answer")).toBeFocused();
+      await expect(page.getByRole("status").filter({ hasText: "Disconnected here, but Strava didn't answer" })).toBeFocused();
       await checkScreen("settings-strava-disconnected");
     });
+  });
+}
+
+/** Strava's answer with days from it, and what a DELETE does to it. */
+async function mockStravaDays(page: Page, answer: Parameters<typeof stravaAnswer>[0] = {}) {
+  let state = stravaAnswer({ days: 42, ...answer });
+  const asked: string[] = [];
+  await page.route("**/api/v1/strava{,?*}", (route) => {
+    if (route.request().method() !== "DELETE") return route.fulfill({ json: state });
+    const { search } = new URL(route.request().url());
+    asked.push(search);
+    state = { ...state, connected: false, removing: search === "?days=true" };
+    return route.fulfill({ json: { revoked: true } });
+  });
+  return {
+    asked,
+    done: () => {
+      state = { ...state, days: 0, removing: false };
+    },
+  };
+}
+
+for (const theme of ["light", "dark"] as const) {
+  test.describe(`${theme}, disconnecting Strava with its days`, () => {
+    test.use({ theme });
+    test("settings-strava-days: the box, ticked and not, then the days going", async ({ page, checkScreen }) => {
+      const server = await mockStravaDays(page);
+      await page.goto("/app/settings/strava");
+      await page.getByRole("button", { name: "Disconnect Strava" }).press("Enter");
+      const box = page.getByRole("checkbox", { name: "Also delete the 42 ski days from Strava" });
+      await expect(box).toBeChecked();
+      await expect(box).toHaveAccessibleDescription(/This can't be undone/);
+      await expect(page.getByRole("button", { name: "Keep connected" })).toBeFocused();
+      await checkScreen("settings-strava-days");
+      await box.press("Space");
+      await expect(page.getByText("This can't be undone.")).toHaveCount(0);
+      await checkScreen("settings-strava-days-unticked");
+      await box.press("Space");
+      await page.getByRole("button", { name: "Disconnect", exact: true }).press("Enter");
+      await expect(page.getByRole("status").filter({ hasText: "are being deleted" })).toBeFocused();
+      expect(server.asked).toEqual(["?days=true"]);
+      await checkScreen("settings-strava-deleting");
+      server.done();
+      // Asked again after 5 s
+      await expect(page.getByRole("status").filter({ hasText: "Strava is disconnected." })).not.toContainText("deleted", { timeout: 10_000 });
+      await expect(page.getByRole("button", { name: /^Delete/ })).toHaveCount(0);
+    });
+
+    test("settings-strava-kept: days that stayed, asked about before they go", async ({ page, checkScreen }) => {
+      const server = await mockStravaDays(page, { connected: false });
+      await page.goto("/app/settings/strava");
+      await expect(page.getByText("42 ski days from Strava are still here.")).toBeVisible();
+      await checkScreen("settings-strava-kept");
+      await page.getByRole("button", { name: "Delete them" }).press("Enter");
+      await expect(page.getByRole("button", { name: "Keep them" })).toBeFocused();
+      await checkScreen("settings-strava-kept-ask");
+      expect(server.asked).toEqual([]);
+    });
+  });
+}
+
+for (const width of [320, 360]) {
+  test(`disconnecting with days: at ${width} px and twice the text size nothing scrolls sideways, and targets are 44 px`, async ({ page }, info) => {
+    test.skip(info.project.name !== "phone", "sets its own window size");
+    await page.setViewportSize({ width, height: 740 });
+    await mockStravaDays(page);
+    await page.goto("/app/settings/strava");
+    await page.getByRole("button", { name: "Disconnect Strava" }).click();
+    await expect(page.getByRole("checkbox")).toBeChecked();
+    for (const size of ["100%", "200%"]) {
+      await page.addStyleTag({ content: `html { font-size: ${size} }` });
+      expect(await overflow(page)).toBeLessThanOrEqual(0);
+      for (const target of await page.locator("main button, main label:has(input)").all()) {
+        expect((await target.boundingBox())!.height, size).toBeGreaterThanOrEqual(43.5);
+      }
+    }
+    await page.screenshot({ path: `e2e-results/screens/settings-strava-days-${width}-large-text.png`, fullPage: true });
   });
 }
 

@@ -49,9 +49,9 @@
     <p>You can <a href="{% url 'data_export' %}">download your data</a>, with your original uploads (without some recording details, uploads above {{ upload_limit }} MB on request), correct it, <a href="{% url 'strava-connection' %}">disconnect Strava</a> and <a href="{% url 'account_delete' %}">delete your account</a>.</p>
     <ul>
         <li>A prepared download is kept for 24 hours and then deleted. Until then it holds what you had when you prepared it, even if you delete a day. Backups made in that time can contain it.</li>
-        <li>Disconnecting deletes the Strava link and tokens. Imported activities stay.</li>
+        <li>Disconnecting deletes the Strava link and tokens. You choose whether the days imported from there are deleted too. You can also do that later.</li>
         {% if polar %}
-        <li>Disconnecting Polar deletes the connection and tokens here. Imported days stay. To withdraw the access at Polar too, use your Polar account.</li>
+        <li>Disconnecting Polar deletes the connection and tokens here. You choose whether the days imported from there are deleted too. You can also do that later. To withdraw the access at Polar too, use your Polar account.</li>
         {% endif %}
         <li>Deleting an activity deletes its uploaded file. Its number at the service it came from, or a checksum of its file, is kept with its start and end until you restore it, so that it doesn't come back by itself.</li>
         <li>Deleting your account deletes everything under "What is stored". Server logs, any backups, feedback you sent and the operator's sign-up notice (account and profile number, date and way of sign-up) stay.</li>

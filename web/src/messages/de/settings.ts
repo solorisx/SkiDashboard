@@ -93,16 +93,9 @@ export const settings: Texts<typeof english> = {
     "Strava hat es nicht erlaubt. Versuch es nochmals und setz das Häkchen bei den privaten Aktivitäten.",
   "strava.missingRead":
     "Slopelog kann deine Tage nicht lesen. Verbinde Strava nochmals und setz das Häkchen beim Ansehen von Aktivitäten.",
-  "strava.disconnectTitle": "Strava trennen?",
-  "strava.disconnectText":
-    "Neue Tage kommen dann nicht mehr an. Deine Skitage bleiben. Schon geschriebene Beschreibungen bleiben auf Strava.",
-  "strava.disconnectYes": "Trennen",
-  "strava.disconnecting": "Wird getrennt…",
-  "strava.keep": "Verbunden bleiben",
-  "strava.gone": "Strava ist getrennt. Deine Skitage bleiben.",
+  "strava.written": "Schon geschriebene Beschreibungen bleiben auf Strava.",
   "strava.notRevoked": "Hier getrennt, aber Strava hat nicht geantwortet: Entferne Slopelog auf Strava unter «Meine Apps».",
   "strava.alreadyGone": "Schon getrennt. Schau auf Strava unter «Meine Apps» nach.",
-  "strava.busy": "Das hat gerade nicht geklappt. Versuch es in einer Minute nochmals.",
   "strava.confirmFirst": "Bestätige zuerst deine E-Mail-Adresse",
   "strava.thenEmail":
     "Danach meldest du dich mit deiner E-Mail-Adresse an. «Mit Strava anmelden» würde ein zweites Konto eröffnen.",

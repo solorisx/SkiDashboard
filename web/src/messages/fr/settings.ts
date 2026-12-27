@@ -91,17 +91,10 @@ export const settings: Texts<typeof english> = {
   "strava.missingPrivate": "Strava ne l’a pas autorisé. Réessayez et cochez l’autorisation pour les activités privées.",
   "strava.missingRead":
     "Slopelog ne peut pas lire vos journées. Connectez à nouveau Strava et cochez l’autorisation de voir les activités.",
-  "strava.disconnectTitle": "Déconnecter Strava ?",
-  "strava.disconnectText":
-    "Les nouvelles journées n’arriveront plus. Vos journées de ski restent. Les descriptions déjà écrites restent sur Strava.",
-  "strava.disconnectYes": "Déconnecter",
-  "strava.disconnecting": "Déconnexion…",
-  "strava.keep": "Garder la connexion",
-  "strava.gone": "Strava est déconnecté. Vos journées de ski restent.",
+  "strava.written": "Les descriptions déjà écrites restent sur Strava.",
   "strava.notRevoked":
     "Déconnecté ici, mais Strava n’a pas répondu : retirez Slopelog de vos applications chez Strava.",
   "strava.alreadyGone": "Déjà déconnecté. Vérifiez vos applications chez Strava.",
-  "strava.busy": "Cela n’a pas fonctionné cette fois. Réessayez dans une minute.",
   "strava.confirmFirst": "Confirmez d’abord votre adresse e-mail",
   "strava.thenEmail":
     "Ensuite, vous vous connecterez avec votre adresse e-mail. « Se connecter avec Strava » ouvrirait un deuxième compte.",
