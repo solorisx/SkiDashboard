@@ -329,7 +329,7 @@ SkiDashboard/
 
 ### Which ways are one piste
 
-OpenStreetMap cuts a piste into several ways. Of the types downhill and connection, two are one piste if (`osm/area_map.py`: the constants and `join_pistes`):
+OpenStreetMap cuts a piste into several ways, and may draw it as a relation: the import gives the ways without a name and number those of the relation (the shortest, if several), except of a special run made of other pistes (`osm/piste_relations.py`). Of the types downhill and connection, two ways are one piste if (`osm/area_map.py`: the constants and `join_pistes`):
 
 1. they have the same grade and label (name, else ref) and are at most 2 km apart, or the same ref, only one of them a name, and at most 50 m apart;
 2. they touch (5 m), have the same number (ref that starts with a digit, after at most two letters) and grade and different names, neither a fun park or timed track, and each whole piste has no other number;
