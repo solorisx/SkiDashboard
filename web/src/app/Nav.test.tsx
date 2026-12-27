@@ -74,6 +74,7 @@ test.each([
   ["/days/7/fix", ["Days"]],
   ["/days/7/fix/", ["Days"]],
   ["/days/7/fixx", []],
+  ["/days/7/pistes", ["Days"]],
   ["/areas", ["Areas"]],
   ["/areas/", ["Areas"]],
   ["/areas/3", ["Areas"]],

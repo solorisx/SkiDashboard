@@ -333,6 +333,7 @@ export const app = {
   "trips.andMore": "{first}, {second} and {count} more",
   "day.corrected": "You corrected this day by hand.",
   "day.correct": "Fix this day",
+  "day.missing": "Why is a piste missing?",
   "day.strava": "View on Strava",
   "day.deleted": "Day deleted",
   "strava.title": "Strava",

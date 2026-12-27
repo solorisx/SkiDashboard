@@ -2,6 +2,7 @@ import { gunzipSync } from "node:zlib";
 import type { Locator, Page } from "@playwright/test";
 
 import type { ImportRow } from "../src/api/imports";
+import { dayLines, eachReason, manyPistes, unnamedArea } from "../src/check/fixtures";
 import {
   day as importDay,
   importRow,
@@ -2202,6 +2203,124 @@ async function mockLaps(page: Page) {
   await expect(page.locator("[data-run]")).toBeVisible();
   return { name, sent };
 }
+
+/** The account as staff, a day's check, and lines that go with it. */
+const mockCheck = async (page: Page, theme: string, json: unknown) => {
+  await page.route("**/api/v1/me", async (route) => {
+    // Playwright's error would print the request headers, the session cookie among them
+    const response = await route.fetch().catch(() => {
+      throw new Error("could not fetch /api/v1/me");
+    });
+    await route.fulfill({ response, json: { ...(await response.json()), theme, flags: { beta_tester: false, staff: true } } });
+  });
+  await page.route("**/api/v1/days/*/piste-check", (route) => route.fulfill({ json }));
+  await page.route("**/api/v1/days/*/map", (route) => route.fulfill({ json: dayLines() }));
+};
+const openCheck = async (page: Page) => {
+  await openDay(page);
+  await page.getByRole("link", { name: "Why is a piste missing?" }).click();
+  await expect(page.getByRole("heading", { level: 1, name: "Why isn't it counted?" })).toBeFocused();
+  await expect(page.locator("[data-ready]")).toBeVisible();
+};
+const cardName = (page: Page) => page.locator("[data-card] h2");
+
+for (const theme of ["light", "dark"] as const) {
+  test.describe(`${theme}, why a piste isn't counted`, () => {
+    test.use({ theme });
+
+    test("piste-check: from the day to a piste of the list", async ({ page, checkScreen }) => {
+      await mockCheck(page, theme, eachReason());
+      await openCheck(page);
+      await expect(cardName(page)).toHaveText("Lower Meadow");
+      await checkScreen("piste-check");
+      await page.getByRole("searchbox").fill("chamois");
+      const row = page.getByRole("button", { name: /Chamois Run/ });
+      await expect(row).toHaveCount(1);
+      await row.click();
+      await expect(cardName(page)).toHaveText("Chamois Run");
+      await expect(cardName(page)).toBeFocused();
+      await expect(cardName(page)).toBeInViewport();
+      await expect(page.locator("[data-reason]")).toHaveText("Not counted: 71 % ridden, 80 % needed");
+      await expect(row).toHaveAttribute("aria-current", "true");
+      const way = page.getByRole("link", { name: "On OpenStreetMap (openstreetmap.org, opens in a new tab)" });
+      await expect(way).toHaveAttribute("href", "https://www.openstreetmap.org/way/900001");
+      // Every control is large enough for a finger, on the narrowest phone and with text of twice the size too
+      await page.getByRole("searchbox").fill("");
+      const size = page.viewportSize()!;
+      for (const [width, font] of [[size.width, "100%"], [320, "100%"], [320, "200%"]] as const) {
+        await page.setViewportSize({ width, height: size.height });
+        await page.evaluate((to) => void (document.documentElement.style.fontSize = to), font);
+        expect(await overflow(page), `${width} ${font}`).toBeLessThanOrEqual(0);
+        const low = await page.locator("main :is(button, input):visible, [data-card] a").evaluateAll((all) => all.filter((one) => !one.closest(".maplibregl-map") && one.getBoundingClientRect().height < 43.9).length);
+        expect(low, `${width} ${font}`).toBe(0);
+      }
+    });
+
+    test("piste-check: a counted piste of 59 parts", async ({ page, checkScreen }) => {
+      await mockCheck(page, theme, unnamedArea());
+      await openCheck(page);
+      await page.getByRole("button", { name: /parts not counted/ }).click();
+      await expect(cardName(page)).toHaveText("Unnamed piste");
+      const left = page.locator("[data-card] ul").first().locator("button");
+      await expect(left).toHaveCount(10);
+      await left.nth(1).click();
+      await expect(page.locator("[data-reason]")).toHaveText("Not counted: 62 % ridden, 80 % needed");
+      await expect(page.locator("[data-card]")).toContainText("Part 2 of 59");
+      await expect(page.locator("[data-card]")).toContainText("The piste counts all the same, by another part.");
+      expect(await overflow(page)).toBeLessThanOrEqual(0);
+      await checkScreen("piste-check-parts");
+    });
+  });
+}
+
+test("piste-check: a tap on a line of the map chooses it, one beside all lines nothing, and the view stays", async ({ page }) => {
+  await mockCheck(page, "light", eachReason());
+  await openCheck(page);
+  const canvas = page.locator("[data-ready] canvas");
+  const { width, height } = (await canvas.boundingBox())!;
+  const sign = page.locator(".maplibregl-marker");
+  await expect(sign).toHaveText("7");
+  await canvas.click({ position: { x: 4, y: height / 2 } });
+  await expect(cardName(page)).toHaveText("Lower Meadow");
+  // From the sign on to the right, until another piste is chosen
+  const lower = (await sign.boundingBox())!;
+  const top = (await canvas.boundingBox())!;
+  for (let x = lower.x - top.x + 30; x < width - 10; x += 8) {
+    await canvas.click({ position: { x, y: lower.y - top.y } });
+    if ((await cardName(page).textContent()) === "Chamois Run") break;
+  }
+  await expect(cardName(page)).toHaveText("Chamois Run");
+  await expect(cardName(page)).toBeFocused();
+  await expect(sign).toHaveText("12");
+  await expect(page.locator('main section button[aria-current="true"]')).toContainText("Chamois Run");
+  // Back to the first: its sign is where it was
+  await page.getByRole("button", { name: /Lower Meadow/ }).click();
+  await expect(sign).toHaveText("7");
+  const again = (await sign.boundingBox())!;
+  const now = (await canvas.boundingBox())!;
+  expect([again.x - now.x, again.y - now.y].map(Math.round)).toEqual([lower.x - top.x, lower.y - top.y].map(Math.round));
+});
+
+test("piste-check: 150 pistes, ten at a time", async ({ page }) => {
+  await mockCheck(page, "light", manyPistes());
+  await openCheck(page);
+  const rows = page.locator("main > div section:not([data-card])").first().locator("li button");
+  await expect(rows).toHaveCount(10);
+  await page.getByRole("button", { name: "Show 10 more" }).first().click();
+  await expect(rows).toHaveCount(20);
+  await expect(rows.nth(10)).toBeFocused();
+  expect(await overflow(page)).toBeLessThanOrEqual(0);
+});
+
+test("piste-check: only for staff", async ({ page }) => {
+  await openDay(page);
+  await expect(page.getByRole("link", { name: "Fix this day" })).toBeVisible();
+  await expect(page.getByRole("link", { name: "Why is a piste missing?" })).toHaveCount(0);
+  const { pathname } = new URL(page.url());
+  await page.goto(`${pathname}/pistes`);
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("This page doesn't exist.");
+  expect((await page.request.get(`/api/v1${pathname.slice(4)}/piste-check`)).status()).toBe(404);
+});
 
 for (const theme of ["light", "dark"] as const) {
   test.describe(`${theme}, a missed lap`, () => {

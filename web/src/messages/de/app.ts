@@ -333,6 +333,7 @@ export const app: Texts<typeof english> = {
   "trips.andMore": "{first}, {second} +{count}",
   "day.corrected": "Du hast diesen Tag von Hand korrigiert.",
   "day.correct": "Tag korrigieren",
+  "day.missing": "Warum fehlt eine Piste?",
   "day.strava": "Auf Strava ansehen",
   "day.deleted": "Tag gelöscht",
   "strava.title": "Strava",
