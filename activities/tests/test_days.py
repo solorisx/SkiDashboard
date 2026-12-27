@@ -15,7 +15,7 @@ from activities.models import Activity, LiftRide, PisteRide, RideCorrection
 from api.base import Scope
 from api.tests.support import make_activity, make_lap
 from core.models import UserProfile
-from osm import area_map
+from osm import area_map, piste_groups
 from osm.models import Aerialway, Node, Piste, Way, WayNode
 from osm.piste_groups import PARTS_SQL
 
@@ -453,6 +453,8 @@ class UnlabelledParts(DayRidesTestCase):
     def test_one_more_query_only_for_a_ridden_part_without_a_label(self):
         main, first, _ = self.red4()
         lone = make_piste(length=150, north=1)
+        piste_groups.build()  # as a rule it is kept: a walk has a query of its own for pistes mostly without a label
+        self.addCleanup(setattr, piste_groups, "_held", None)  # it outlives the rolled back ways
         queries = {}
         for name, line in (("named", main), ("end", first), ("lone", lone)):
             activity = self.ride(at(2026, 1, 10), line)

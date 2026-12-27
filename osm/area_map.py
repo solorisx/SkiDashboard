@@ -9,6 +9,8 @@ import gzip
 import hashlib
 import json
 import logging
+import math
+from bisect import bisect_left, bisect_right
 from collections import defaultdict
 from typing import NamedTuple
 
@@ -21,7 +23,7 @@ from .models import LiftFilterConfig, SkiArea
 
 logger = logging.getLogger(__name__)
 
-FORMAT = 9  # raise when the document changes
+FORMAT = 10  # raise when the document changes
 CACHE_SECONDS = 24 * 3600
 MEMBERS_FORMAT = 1  # raise when the rule of the members or their kept shape changes
 MEMBERS_KEY = "zz-area-members:{}"  # "zz-": culled last, as the other entries of the map version
@@ -45,7 +47,15 @@ SAME_REF_M = 50
 # number (NUMBER_NAME_PATTERN, on the compared text). The grade shown for a piste is ``shown_grade``.
 # Ways with neither name nor ref that touch (at most TOUCH_M apart) and have the same grade form a group, which is part
 # of the piste it touches if the labelled ways of that grade it touches are all of one piste (``join_pistes``).
+# Such a piste stays as it is if its labelled ways are at least NAMED_SHARE of its length (closed ways count as 0).
+# Else, as in a piste without any label, its labelled ways stay one piste and its unlabelled ways are split into those
+# that go on straight (``split_unnamed``): one that ends where another of its grade starts, in the direction in which they
+# are drawn, is linked with it if no other end of the piste is there; else the pairs with the smallest change of
+# direction, up to MAX_TURN_DEGREES, each end once. The direction is that over the first or last DIRECTION_M of a way.
 TOUCH_M = 5
+NAMED_SHARE = 0.25
+MAX_TURN_DEGREES = 60
+DIRECTION_M = 30
 # Two pistes become one if ways of them touch that have the same number and grade and different names
 # (``same_number_sql``) and each whole piste has no other number (``join_pistes``). A number starts with a digit, after
 # at most two letters. A fun park or a timed track beside a piste stays its own.
@@ -317,6 +327,95 @@ def join_pistes(label_links, unlabelled, touching, same_number, numbers):
             around[group_of[way]].add(piste_of[other])
     joins = [(group, next(iter(pistes))) for group, pistes in around.items() if len(pistes) == 1]
     return join_parts([*piste_of.items(), *groups, *joins])
+
+
+class WayLine(NamedTuple):
+    """What ``split_unnamed`` needs to know of a way."""
+
+    id: int
+    grade: str  # as compared
+    length: float  # in metres, 0 if closed
+    closed: bool
+    start: tuple  # (longitude, latitude)
+    end: tuple
+    heading_from: tuple  # (east, north) over the first metres, of any size
+    heading_to: tuple  # the same over the last ones
+
+
+def split_unnamed(piste_of, unlabelled, lines):
+    """``piste_of`` with the pistes that are mostly unlabelled split, by the rule above ``TOUCH_M``.
+
+    ``lines(ids)`` gives the ``WayLine`` of each of the ways; it is called once, and only if there is a piste to look at.
+    Every piste of ``piste_of`` must hold all its ways.
+    """
+    members = defaultdict(list)
+    for way, piste in piste_of.items():
+        members[piste].append(way)
+    # A piste of one way can't be split
+    members = [ways for ways in members.values() if len(ways) > 1 and not unlabelled.isdisjoint(ways)]
+    if not members:
+        return piste_of
+    found = {line.id: line for line in lines([way for ways in members for way in ways])}
+    result = dict(piste_of)
+    for ways in members:
+        ways = sorted(way for way in ways if way in found)  # an import may run meanwhile
+        labelled = [way for way in ways if way not in unlabelled]
+        named_length = sum(found[way].length for way in labelled)
+        if labelled and named_length >= NAMED_SHARE * sum(found[way].length for way in ways):
+            continue
+        links = [(way, way) for way in ways] + [(labelled[0], way) for way in labelled[1:]]
+        links += _going_on([found[way] for way in ways], unlabelled)
+        result.update(join_parts(links))
+    return result
+
+
+def _going_on(lines, unlabelled):
+    """The (way, way) links of the unlabelled ones of ``lines``, the ways of one piste, that go on straight."""
+    # The ends of closed ways, mostly outlines of areas, lead nowhere
+    lines = {line.id: line for line in lines if not line.closed}
+    if not lines:
+        return []
+    ends = sorted(
+        (point[1], point[0], line.id, starts)
+        for line in lines.values()
+        for point, starts in ((line.start, True), (line.end, False))
+    )
+    latitudes = [end[0] for end in ends]
+    reach = TOUCH_M / 111200  # as in the SQL that finds which ways touch
+    shortened = math.cos(math.radians(latitudes[0]))  # degrees of longitude to those of latitude
+
+    def at(point):
+        """{(way, whether its start)} of the ends at the point."""
+        near = ends[bisect_left(latitudes, point[1] - reach) : bisect_right(latitudes, point[1] + reach)]
+        return {
+            (way, starts)
+            for latitude, longitude, way, starts in near
+            if math.hypot((longitude - point[0]) * shortened, latitude - point[1]) <= reach
+        }
+
+    links, turns = [], []
+    for way in sorted(lines.keys() & unlabelled):
+        line = lines[way]
+        here = at(line.end)
+        for other, starts in here:
+            next_line = lines[other]
+            if not starts or other == way or other not in unlabelled or next_line.grade != line.grade:
+                continue
+            if here | at(next_line.start) == {(way, False), (other, True)}:
+                links.append((way, other))
+                continue
+            (x, y), (u, v) = line.heading_to, next_line.heading_from
+            # Rounded, so that equal angles stay equal and the ids decide
+            turn = round(math.degrees(math.atan2(abs(x * v - y * u), x * u + y * v)), 3)
+            if turn <= MAX_TURN_DEGREES:
+                turns.append((turn, min(way, other), max(way, other), way, other))
+    ended, started = set(), set()
+    for *_, way, other in sorted(turns):
+        if way not in ended and other not in started:
+            ended.add(way)
+            started.add(other)
+            links.append((way, other))
+    return links
 
 
 def ids_inside(ways, piste_of):

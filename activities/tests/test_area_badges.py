@@ -3,6 +3,7 @@
 import itertools
 import threading
 import time
+from contextlib import contextmanager
 from datetime import date, timedelta
 from unittest.mock import patch
 
@@ -20,7 +21,7 @@ from activities.models import Activity, ActivityBadge, Badge, Lap, LiftRide, Pis
 from api.tests.test_areas import at, make_covered_area, make_lift, make_pass, make_piste, name_apart, ride
 from api.tests.test_gone import LAST_SEEN, import_without, run
 from core.models import UserProfile
-from osm import piste_groups, topology
+from osm import area_map, piste_groups, topology
 from osm.models import Aerialway, Node, Piste, Region, SkiArea, SkiAreaNetwork, SkiAreaNetworkMember
 
 QUERIES_OF_A_DAY = 12  # the most that the area badges of one day in one area may add
@@ -304,6 +305,43 @@ class Keeping(AreaBadgesTestCase):
         topology.bump()
         self.judge(removing=True)
         self.assertEqual({self.held()["PISTES:100"], self.held()["BLACK"]}, {day.pk})
+
+
+class SplitLater(AreaBadgesTestCase):
+    def setUp(self):
+        super().setUp()
+        # Without a name: a way that goes on straight and a branch off it, which were one piste before the split
+        self.top, self.on = run(self.area, None, (0, 0), (10, 0)), run(self.area, None, (10, 0), (20, 0))
+        self.branch = run(self.area, None, (10, 0), (10, 10))
+        on_the_map(self.top, self.on, self.branch)
+
+    @contextmanager
+    def old_rule(self):
+        with patch.object(area_map, "split_unnamed", lambda piste_of, *_: piste_of):
+            with patch.object(piste_groups, "RULE", piste_groups.RULE - 1):
+                yield
+
+    def test_an_awarded_badge_stays_and_no_ride_is_written_when_unnamed_ways_are_split(self):
+        day = self.day(at(2026, 1, 1), [self.top, self.on])
+        with self.old_rule():
+            self.judge()
+        before = self.held()
+        self.assertEqual(before["PISTES:100"], day.pk)
+        rides = list(PisteRide.objects.values_list("pk", "piste", "lap").order_by("pk"))
+
+        self.assertNotEqual(piste_groups._group(None)[self.branch.pk], self.top.pk)
+        self.day(at(2026, 2, 1), [self.top])
+        self.judge()
+        self.assertLessEqual(before.items(), self.held().items())
+        self.assertEqual(list(PisteRide.objects.values_list("pk", "piste", "lap").order_by("pk"))[: len(rides)], rides)
+
+    def test_an_area_kept_under_the_old_rule_is_read_again(self):
+        with self.old_rule():
+            area_badges._areas([self.area.pk])
+        # The same map: only the rule is new, and one of the two pistes is ridden
+        day = self.day(at(2026, 1, 1), [self.top, self.on])
+        self.judge()
+        self.assertEqual(self.held(), {"PISTES:50": day.pk})
 
 
 class DrawnAnew(AreaBadgesTestCase):
