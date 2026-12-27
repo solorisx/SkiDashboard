@@ -38,9 +38,9 @@ SWITCHES_ON = {
 
 # English, German, French
 DATE = (
-    "Last changed: 26 December 2026",
-    "Zuletzt geändert: 26. Dezember 2026",
-    "Dernière modification : 26 décembre 2026",
+    "Last changed: 27 December 2026",
+    "Zuletzt geändert: 27. Dezember 2026",
+    "Dernière modification : 27 décembre 2026",
 )
 DOWNLOAD = (
     "You can download your data, with your original uploads (without some recording details, uploads above 10 MB on "
@@ -59,6 +59,16 @@ PREPARED = (
     "Un téléchargement préparé est gardé pendant 24 heures, puis supprimé. Jusque-là, il contient ce que vous aviez au "
     "moment de le préparer, même si vous supprimez une journée. Les sauvegardes faites pendant ce temps peuvent le "
     "contenir.",
+)
+DELETED_DAY = (
+    "Deleting an activity deletes its uploaded file. Its number at the service it came from, or a checksum of its file, "
+    "is kept with its start and end until you restore it, so that it doesn't come back by itself.",
+    "Das Löschen einer Aktivität löscht die dafür hochgeladene Datei. Ihre Nummer beim Dienst, von dem sie kam, oder "
+    "eine Prüfsumme ihrer Datei wird mit ihrem Anfang und Ende behalten, bis du sie wiederherstellst, damit sie nicht "
+    "von selbst zurückkommt.",
+    "Supprimer une activité supprime le fichier importé pour elle. Son numéro auprès du service d’où elle vient, ou "
+    "une somme de contrôle de son fichier, est conservé avec son début et sa fin jusqu’à ce que vous la restauriez, "
+    "pour qu’elle ne revienne pas d’elle-même.",
 )
 GONE_ON_STRAVA = (
     "If you delete an imported activity on Strava or make it private there, it is deleted here too. With private "
@@ -153,7 +163,7 @@ NOT_MEMBERS = (
     "Cela ne s’applique pas aux comptes avec une adhésion.",
 )
 WE = (r"\b(we|us|our)\b", r"\b(wir|uns|unser\w*)\b", r"\b(nous|notre|nos)\b")
-WORDS = (620, 680, 800)
+WORDS = (645, 705, 825)
 
 
 class _Page(HTMLParser):
@@ -219,6 +229,9 @@ class PrivacyPageTests(TestCase):
 
     def test_how_long_a_prepared_download_is_kept(self):
         self.assertIn(self.said(PREPARED), self.text())
+
+    def test_what_is_kept_of_a_deleted_day(self):
+        self.assertIn(self.said(DELETED_DAY), self.text())
 
     def test_what_happens_to_an_activity_deleted_or_made_private_on_strava(self):
         self.assertIn(self.said(GONE_ON_STRAVA), self.text())

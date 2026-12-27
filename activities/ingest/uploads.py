@@ -15,7 +15,7 @@ from celery.exceptions import SoftTimeLimitExceeded
 from django.contrib.auth.models import User
 from django.core.cache import cache
 from django.db import IntegrityError, OperationalError, transaction
-from django.db.models import Max
+from django.db.models import Max, Q
 from django.utils import timezone
 
 from activities.activity_parser import process_track
@@ -27,6 +27,7 @@ from activities.sources import (
     find_overlapping_activity,
     find_strava_import,
     is_ignored,
+    overlapping_ignored,
     try_lock_user_imports,
 )
 from core.cache_lock import add_if_free
@@ -369,9 +370,11 @@ def _requeue_lost() -> None:
         cache.set(REQUEUE_KEY, again, None)
     if not lost:
         return
-    # When each of these users last deleted something: the lost file may be that very day
+    # When each of these users last deleted something: the lost file may be that very day. Not for a day from a file,
+    # which can be sent again
     deleted = dict(
         IgnoredSource.objects.filter(user_id__in={user_id for _, user_id, _ in lost})
+        .exclude(provider=ActivitySource.Provider.FILE)
         .values("user_id")
         .annotate(last=Max("ignored_on"))
         .values_list("user_id", "last")
@@ -537,6 +540,13 @@ def _import(upload: UploadedFile, track: Track) -> None:
         external_id = str(upload.strava_id)
         if not ActivitySource.objects.filter(user=upload.user, provider=STRAVA, external_id=external_id).exists():
             ensure_source(activity, STRAVA, external_id)
+
+    # The day is here again. Rows of other providers stay: they block their own id
+    IgnoredSource.objects.filter(
+        Q(external_id=upload.sha256) | Q(pk__in=overlapping_ignored(upload.user, track.start_time, track.end_time)),
+        user=upload.user,
+        provider=ActivitySource.Provider.FILE,
+    ).delete()
 
     upload.source = source
     upload.processed_on = timezone.now()

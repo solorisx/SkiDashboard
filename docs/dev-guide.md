@@ -218,7 +218,7 @@ SkiDashboard/
 ### Activities App
 - **Trip** — Groups of consecutive activities (auto-clustered). Has `name`, `auto_name`, `name_modified` flag, `start_date`, `end_date`
 - **Activity** — Main activity record: GPS data, Strava integration, `ski_area` FK, `trip` FK, `timezone`, `manually_modified`, cost/value money fields
-- **ActivitySource** — Where a day came from: `provider` (`strava`, `file`, `polar`) and its id there. **IgnoredSource** — an import the user deleted; `start` and `end` of the day where known
+- **ActivitySource** — Where a day came from: `provider` (`strava`, `file`, `polar`) and its id there. **IgnoredSource** — an import the user deleted: one row per Strava and Polar id of the day, or one for its file if it has neither; `start` and `end` of the day where known (`is_deleted_day` in `activities/sources.py`)
 - **PolarConnection** — A user's connection to Polar, at most one (see [Polar](#polar)). Save changed fields only
 - **StoredTrack** — The track of a source without a file, one to one. The database deletes it with its source, Django doesn't. Use `defer("data")` in lists
 - **Lap** — Activity segments with `geom` LineString field

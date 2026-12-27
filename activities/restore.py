@@ -8,7 +8,7 @@ from django.db import transaction
 from core.ratelimit import RateLimitResult, hit, refund
 
 from . import strava_link
-from .models import IgnoredSource
+from .models import ActivitySource, IgnoredSource
 from .sources import ImportsRunning, restore_ignored
 from .tasks import sync_strava_activity_task
 
@@ -24,7 +24,7 @@ class Limited(Exception):
 
 @dataclass
 class Restored:
-    """``importing``: with a Strava link an import is queued, else the block is only removed.
+    """``importing``: for a Strava day with a Strava link an import is queued, else the block is only removed.
 
     ``failed`` is set when the queue didn't take the import: the row is there again. It is known once the
     transaction has committed, so for a caller outside one, when ``restore_deleted`` returns.
@@ -35,12 +35,14 @@ class Restored:
 
 
 def restore_deleted(user, pk: int, delay=None, on_queued=None) -> Restored | None:
-    """Remove the user's ignore row ``pk`` and queue the import; ``None`` when the user has no such row.
+    """Remove the user's ignore row ``pk`` and queue its import from Strava, if it is from there and Strava is
+    connected; ``None`` when the user has no such row.
 
     Raises ``ImportsRunning`` or ``Limited``, with the row left and no allowance used. ``delay`` stands in for the
     task's own; ``on_queued(restored)`` is told what came of the queueing.
     """
-    if not strava_link.connected(user):
+    from_strava = IgnoredSource.objects.filter(user=user, pk=pk, provider=ActivitySource.Provider.STRAVA).exists()
+    if not from_strava or not strava_link.connected(user):
         return Restored(importing=False) if restore_ignored(user, pk) is not None else None
     limit = hit("strava_sync", user)
     if not limit.allowed:
@@ -48,10 +50,11 @@ def restore_deleted(user, pk: int, delay=None, on_queued=None) -> Restored | Non
     restored = Restored(importing=True)
 
     def queue_import(ignored):
+        kwargs = {"restored": ignored.ignored_on.isoformat()}
+        if ignored.start and ignored.end:
+            kwargs["span"] = [ignored.start.isoformat(), ignored.end.isoformat()]
         try:
-            (delay or sync_strava_activity_task.delay)(
-                user.id, int(ignored.external_id), restored=ignored.ignored_on.isoformat()
-            )
+            (delay or sync_strava_activity_task.delay)(user.id, int(ignored.external_id), **kwargs)
         except Exception as e:
             # Put the row back so the user can try again
             IgnoredSource.objects.bulk_create([ignored], ignore_conflicts=True)

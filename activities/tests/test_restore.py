@@ -17,7 +17,7 @@ from activities.activity_parser import ActivityParser
 from activities.ingest.uploads import BulkDetails, store_upload
 from activities.models import Activity, IgnoredSource, Trip
 from activities.restore import restore_deleted
-from activities.sources import ensure_source, ignore_again_unless_imported, ignore_strava_ids, lock_user_imports
+from activities.sources import ensure_source, ignore_again_unless_imported, ignore_day, lock_user_imports
 from activities.tasks import (
     MAX_STRAVA_DEFERRALS,
     sync_strava_activity_task,
@@ -53,7 +53,7 @@ class RestoredDayTests(StravaApiMixin, TestCase):
         with self.captureOnCommitCallbacks(execute=True):
             with transaction.atomic():
                 activity = Activity.objects.get()
-                ignore_strava_ids(activity)
+                ignore_day(activity)
                 activity.delete()
         self.assertEqual((self.days(), Trip.objects.count()), (0, 0))
         version = completeness_cache.user_version(self.user.id)
@@ -73,6 +73,7 @@ class RestoredDayTests(StravaApiMixin, TestCase):
         self.assertNotEqual(completeness_cache.user_version(self.user.id), version)
 
 
+SPAN = (datetime(2026, 1, 10, 9, tzinfo=timezone.utc), datetime(2026, 1, 10, 14, 30, tzinfo=timezone.utc))
 DELETED_ON = datetime(2026, 1, 20, 8, 30, 15, 123456, tzinfo=timezone.utc)
 
 
@@ -93,11 +94,13 @@ class RestoredImportTests(QuotaTestMixin, StravaApiMixin, TestCase):
         self.description = self.start_patch("activities.tasks.update_strava_description_task.delay")
         self.start_patch("activities.tasks.refresh_badges_task.delay")
 
-    def restore(self):
+    def restore(self, span=SPAN):
         """Delete the day (again), restore it, and return what was queued."""
         cache.clear()
         IgnoredSource.objects.all().delete()
-        row = IgnoredSource.objects.create(user=self.user, provider="strava", external_id="42", ignored_on=DELETED_ON)
+        row = IgnoredSource.objects.create(
+            user=self.user, provider="strava", external_id="42", ignored_on=DELETED_ON, start=span[0], end=span[1]
+        )
         queued = []
         with self.captureOnCommitCallbacks(execute=True):
             result = restore_deleted(self.user, row.pk, delay=lambda *args, **kwargs: queued.append((args, kwargs)))
@@ -113,10 +116,10 @@ class RestoredImportTests(QuotaTestMixin, StravaApiMixin, TestCase):
             with worker_request(sync_strava_activity_task):
                 return sync_strava_activity_task.run(*args, **kwargs, **extra)
 
-    def assert_deleted_again(self):
+    def assert_deleted_again(self, span=SPAN):
         row = IgnoredSource.objects.get()
         self.assertEqual((row.user, row.provider, row.external_id), (self.user, "strava", "42"))
-        self.assertEqual(row.ignored_on, DELETED_ON)
+        self.assertEqual((row.ignored_on, row.start, row.end), (DELETED_ON, *span))
 
     def assert_no_row(self):
         self.assertFalse(IgnoredSource.objects.exists())
@@ -149,6 +152,26 @@ class RestoredImportTests(QuotaTestMixin, StravaApiMixin, TestCase):
                     self.assertFalse(Activity.objects.exists())
                     self.assert_deleted_again()
         self.restore()
+
+    def test_a_day_without_times_is_queued_as_before_and_put_back_without_them(self):
+        queued = self.restore(span=(None, None))
+        self.assertEqual(queued, ((self.user.id, 42), {"restored": DELETED_ON.isoformat()}))
+        self.load.return_value = strava_payload(type="Run")
+
+        self.run_task(queued)
+
+        self.assert_deleted_again(span=(None, None))
+
+    def test_a_queue_that_is_down_puts_the_day_back_with_its_times(self):
+        self.restore()
+        row = IgnoredSource.objects.create(
+            user=self.user, provider="strava", external_id="42", ignored_on=DELETED_ON, start=SPAN[0], end=SPAN[1]
+        )
+        cache.clear()
+        with self.assertLogs("activities.restore", "ERROR"), self.captureOnCommitCallbacks(execute=True):
+            restore_deleted(self.user, row.pk, delay=mock.Mock(side_effect=OSError("down")))
+
+        self.assert_deleted_again()
 
     def test_the_error_is_still_raised(self):
         queued = self.restore()
@@ -193,7 +216,7 @@ class RestoredImportTests(QuotaTestMixin, StravaApiMixin, TestCase):
 
         self.assertEqual(result.status, "queued")
 
-    def test_while_deferred_there_is_no_row_and_the_retry_keeps_the_date(self):
+    def test_while_deferred_there_is_no_row_and_the_retry_keeps_the_date_and_times(self):
         def usage_high():
             self.observe(read=(95, 10))
 
@@ -210,7 +233,17 @@ class RestoredImportTests(QuotaTestMixin, StravaApiMixin, TestCase):
                         self.run_task(queued, worker=True)
 
                 self.assert_no_row()
-                self.assertEqual(retry.call_args.kwargs["kwargs"]["restored"], DELETED_ON.isoformat())
+                again = retry.call_args.kwargs["kwargs"]
+                self.assertEqual(again["restored"], DELETED_ON.isoformat())
+
+                # The next run gets what the retry sends, and fails
+                self._reset()
+                self.load.side_effect = AccessUnauthorized("401")
+                with self.assertRaises(AccessUnauthorized):
+                    self.run_task(((), again), worker=True)
+
+                self.assert_deleted_again()
+                self.load.side_effect = None
 
     def test_given_up_after_the_last_deferral_puts_the_day_back(self):
         queued = self.restore()

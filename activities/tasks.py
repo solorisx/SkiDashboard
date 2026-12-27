@@ -229,7 +229,16 @@ def run_scheduled_strava_sync(manual=False):
 
 @shared_task(bind=True, max_retries=None, rate_limit="10/m")
 def sync_strava_activity_task(
-    self, user_id, activity_id, update=False, track=False, force=False, _deferrals=0, quiet=False, restored=None
+    self,
+    user_id,
+    activity_id,
+    update=False,
+    track=False,
+    force=False,
+    _deferrals=0,
+    quiet=False,
+    restored=None,
+    span=None,
 ):
     """Import one activity. ``track`` counts it in the user's sync state (only for imports queued by a listing): the
     number of that listing, or ``True`` from a message without one (see ``sync_status``).
@@ -237,7 +246,7 @@ def sync_strava_activity_task(
     ``force`` lets an update replace manual corrections; only the user's own reprocess sets it.
     ``quiet`` (history imports) sends no summary email and writes nothing to Strava.
     ``restored`` (a deleted day brought back) is when it had been deleted: no summary email, and if the task ends
-    without the day, it is deleted again as of then. Not if Strava no longer has it: its file must stay importable.
+    without the day, it is deleted again as of then, with its start and end (``span``, if known). Not if Strava no longer has it: its file must stay importable.
     """
     load_analysis_libraries()
     gone = False
@@ -360,6 +369,8 @@ def sync_strava_activity_task(
         kwargs["quiet"] = True
     if restored:
         kwargs["restored"] = restored
+    if span:
+        kwargs["span"] = span
     on_defer = None
     if track:
         kwargs["track"] = track
@@ -376,7 +387,7 @@ def sync_strava_activity_task(
     finally:
         if restored and not deferred and not gone:
             try:
-                ignore_again_unless_imported(user_id, activity_id, restored)
+                ignore_again_unless_imported(user_id, activity_id, restored, span)
             except Exception as e:  # the task's own error wins
                 logger.error(f"Failed to put back a restored day of user {user_id}: {type(e).__name__}")
 

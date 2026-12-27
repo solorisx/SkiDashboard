@@ -1,5 +1,6 @@
 import threading
 from contextlib import contextmanager
+from datetime import timedelta
 from unittest import mock
 
 from django.contrib.auth.models import User
@@ -9,7 +10,7 @@ from django.test import TestCase, TransactionTestCase, override_settings
 from django.urls import reverse
 
 from activities.delete_day import delete_day
-from activities.models import Activity, IgnoredSource, Lap, LiftRide, PisteRide
+from activities.models import Activity, IgnoredSource, Lap, LiftRide, PisteRide, UploadedFile
 from activities.restore import restore_deleted
 from activities.ride_edits import Busy
 from activities.sources import ensure_source, lock_user_imports
@@ -17,6 +18,7 @@ from api.tests.test_areas import make_covered_area, make_lift, make_piste, ride
 from core.models import UserProfile
 
 from .test_ignored_sources import CACHES, ignored_ids, listed
+from .test_ingest_uploads import START, make_activity
 
 TASK = "activities.tasks.recalculate_completeness_task"
 
@@ -69,6 +71,60 @@ class SameAsTheCurrentPage(TestCase):
             restore_deleted(self.user, row.pk)
 
         self.assertEqual(sorted(listed(self.user, 42, 43, 44)), [42, 43, 44])
+
+
+class WhatIsKept(TestCase):
+    """One row per id of the day at Strava and Polar, or one for its file; each with the day's start and end."""
+
+    TIMES = (START, START + timedelta(minutes=100))
+
+    def setUp(self):
+        self.user = User.objects.create_user("a", "a@example.com")
+        task = mock.patch(TASK)
+        task.start()
+        self.addCleanup(task.stop)
+
+    def kept(self, *sources, **fields):
+        """The rows after deleting a day with ``sources``, the first of them canonical."""
+        activity = make_activity(self.user, **fields)
+        for number, (provider, external_id) in enumerate(sources):
+            ensure_source(activity, provider, external_id, canonical=number == 0)
+        IgnoredSource.objects.all().delete()
+        self.assertTrue(delete_day(self.user, activity.pk))
+        for row in IgnoredSource.objects.all():
+            self.assertEqual((row.start, row.end), self.TIMES)
+        return ignored_ids(self.user)
+
+    def test_each_kind_of_day(self):
+        strava, polar = ("strava", "42"), ("polar", "p-1")
+        files = [("file", "sha-2"), ("file", "sha-1")]
+        self.assertEqual(self.kept(strava, strava_id=42), [strava])
+        self.assertEqual(self.kept(*files), [("file", "sha-2")])  # the oldest one
+        self.assertEqual(self.kept(polar), [polar])
+        self.assertEqual(self.kept(strava, polar, strava_id=42), [polar, strava])
+        self.assertEqual(self.kept(*files, polar), [polar])
+        self.assertEqual(self.kept(*files, strava), [strava])
+        self.assertEqual(self.kept(), [])
+
+    def test_a_file_whose_strava_id_another_day_holds_is_kept_itself(self):
+        UploadedFile.objects.create(
+            user=self.user, sha256="sha", data=b"", size_bytes=1, compressed_bytes=1, strava_id=42, status="done"
+        )
+        make_activity(self.user, start=START - timedelta(days=1), strava_id=42)
+
+        self.assertEqual(self.kept(("file", "sha")), [("file", "sha")])
+
+    def test_a_row_that_is_there_already_gets_the_new_times_and_date(self):
+        activity = make_activity(self.user, strava_id=42)
+        old = IgnoredSource.objects.create(
+            user=self.user, provider="strava", external_id="42", ignored_on=START - timedelta(days=400)
+        )
+
+        delete_day(self.user, activity.pk)
+
+        row = IgnoredSource.objects.get()
+        self.assertEqual((row.pk, row.start, row.end), (old.pk, *self.TIMES))
+        self.assertGreater(row.ignored_on, START)
 
 
 @override_settings(CACHES=CACHES)
