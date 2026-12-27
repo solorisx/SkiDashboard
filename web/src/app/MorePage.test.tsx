@@ -84,6 +84,22 @@ test("says nothing of a version if the page names no commit", () => {
   expect(screen.queryByText(/Version/)).toBeNull();
 });
 
+test.each([
+  ["tag", "Page width corrected: by the tag, 21 Dec 2026, "],
+  ["reload", "Page width corrected: by reloading, 21 Dec 2026, "],
+  ["both", "Page width corrected: by reloading and the tag, 21 Dec 2026, "],
+  ["none", "Page width not corrected (980 of 412), 21 Dec 2026, "],
+])("says under the version what put the width right: %s", (step, text) => {
+  localStorage.setItem("slopelog-width", JSON.stringify({ step, at: "2026-12-21T12:00:00Z", layout: 980, screen: 412 }));
+  render(
+    <MemoryRouter>
+      <MorePage />
+    </MemoryRouter>,
+  );
+  expect(screen.getByText(/^Page width/).textContent).toContain(text);
+  localStorage.clear();
+});
+
 test("has the part that signs out without a signal before the tap; without it nothing breaks", async () => {
   const load = vi.spyOn(wipe, "signedOut").mockRejectedValue(new Error("not stored"));
   render(
