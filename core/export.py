@@ -338,7 +338,13 @@ def _general(user):
         ],
         "ticket_prices": [{"ski_area": _named(p.skiarea), "name": p.name, **_validity(p)} for p in prices],
         "ignored_sources": [
-            {"provider": i.provider, "external_id": i.external_id, "ignored_on": _time(i.ignored_on)}
+            {
+                "provider": i.provider,
+                "external_id": i.external_id,
+                "ignored_on": _time(i.ignored_on),
+                "start": _time(i.start),
+                "end": _time(i.end),
+            }
             for i in IgnoredSource.objects.filter(user=user).order_by("ignored_on", "pk")
         ],
         "uploads": [

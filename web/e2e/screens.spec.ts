@@ -1293,11 +1293,12 @@ const DELETED = "**/api/v1/deleted-days";
 const deletedDays = {
   connected: true,
   total: 14,
-  items: ["2026-01-14", "2026-01-02", "2025-12-20"].map((date, i) => ({
-    id: i + 1,
-    strava_url: `https://www.strava.com/activities/${i + 1}`,
-    deleted_on: `${date}T12:00:00Z`,
-  })),
+  // From Strava, from a file, and one deleted before its day was kept
+  items: [
+    { id: 1, provider: "strava", start: "2026-01-10T08:30:00Z", strava_url: "https://www.strava.com/activities/1", deleted_on: "2026-01-14T12:00:00Z" },
+    { id: 2, provider: "file", start: "2025-12-28T08:30:00Z", strava_url: null, deleted_on: "2026-01-02T12:00:00Z" },
+    { id: 3, provider: "strava", start: null, strava_url: "https://www.strava.com/activities/3", deleted_on: "2025-12-20T12:00:00Z" },
+  ],
 };
 
 for (const theme of ["light", "dark"] as const) {

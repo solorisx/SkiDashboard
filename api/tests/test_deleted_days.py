@@ -1,6 +1,7 @@
 import json
 import threading
-from datetime import timedelta
+from datetime import datetime, timedelta
+from datetime import timezone as dt_timezone
 from unittest import mock
 
 from django.contrib.auth.models import User
@@ -67,6 +68,36 @@ class DeletedDaysTests(Base, TestCase):
         self.assertIn("deleted_on", body["items"][0])
         self.link()
         self.assertIs(self.client.get(LIST).json()["connected"], True)
+
+    def test_says_where_each_is_from_and_when_the_day_was(self):
+        start = datetime(2026, 1, 10, 9, tzinfo=dt_timezone.utc)
+        times = {"start": start, "end": start + timedelta(hours=5)}
+        ignore(self.user, "3")
+        for provider, external_id in (("polar", "p-1"), ("file", "ab" * 32), ("strava", "42")):
+            IgnoredSource.objects.create(user=self.user, provider=provider, external_id=external_id, **times)
+
+        items = self.client.get(LIST).json()["items"]
+
+        self.assertEqual(
+            [(item["provider"], item["strava_url"], item["start"]) for item in items],
+            [
+                ("strava", "https://www.strava.com/activities/42", "2026-01-10T09:00:00Z"),
+                ("file", None, "2026-01-10T09:00:00Z"),
+                ("polar", None, "2026-01-10T09:00:00Z"),
+                ("strava", "https://www.strava.com/activities/3", None),
+            ],
+        )
+
+    def test_a_day_from_a_file_or_polar_is_only_unblocked_with_a_link_too(self):
+        self.link()
+        for provider, external_id in (("file", "ab" * 32), ("polar", "p-1"), ("file", "cd" * 32)):
+            row = IgnoredSource.objects.create(user=self.user, provider=provider, external_id=external_id)
+            self.assertEqual(self.restore(row.pk).json(), {"result": "unblocked"})
+
+        self.assertEqual(IgnoredSource.objects.count(), 0)
+        self.task.delay.assert_not_called()
+        # No allowance used by them
+        self.assertEqual(self.restore(ignore(self.user).pk).json(), {"result": "importing"})
 
     def test_without_a_link_the_day_is_only_unblocked_and_no_limit_counts(self):
         first, second = ignore(self.user, "1"), ignore(self.user, "2")

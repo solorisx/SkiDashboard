@@ -122,7 +122,11 @@ const SCREENS: Screen[] = [
       "deleted-days": {
         connected: true,
         total: 14,
-        items: [{ id: 1, strava_url: "https://www.strava.com/activities/1", deleted_on: "2026-01-14T12:00:00Z" }],
+        items: [
+          { id: 1, provider: "strava", start: "2026-01-10T08:30:00Z", strava_url: "https://www.strava.com/activities/1", deleted_on: "2026-01-14T12:00:00Z" },
+          { id: 2, provider: "file", start: "2025-12-28T08:30:00Z", strava_url: null, deleted_on: "2026-01-02T12:00:00Z" },
+          { id: 3, provider: "strava", start: null, strava_url: "https://www.strava.com/activities/3", deleted_on: "2025-12-20T12:00:00Z" },
+        ],
       },
     },
   },

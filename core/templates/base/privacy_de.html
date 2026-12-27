@@ -1,6 +1,6 @@
 {% extends "base/public.html" %}
 {# A translation of privacy.html. Who changes one changes all three: docs/dev-guide.md #}
-{# English text: 4d12e95c05bc8abf0dd00ebc9e11a441c14e20d34c3e6d76c828526ec3626e28 #}
+{# English text: 468f55057ea49ca834966a1318ae8d00a4c50c26fa293da4fa979e836147d1a2 #}
 
 {% block title %}Slopelog — Datenschutz{% endblock %}
 
@@ -10,7 +10,7 @@
 <article id="privacy-text" class="card">
     <h1>Datenschutz</h1>
     <p id="translation">Das ist eine Übersetzung. Weicht sie vom <a href="{% url 'privacy_policy' %}" hreflang="en">englischen Text</a> ab, gilt der englische.</p>
-    <p class="help">Zuletzt geändert: 26. Dezember 2026</p>
+    <p class="help">Zuletzt geändert: 27. Dezember 2026</p>
 
     <p>Slopelog ist ein Dienst zum Aufzeichnen von Skitagen, der von der Schweiz aus betrieben und bei <a href="https://railway.com/">Railway</a> gehostet wird.</p>
 
@@ -44,7 +44,7 @@
     <ul>
         <li>Ein vorbereiteter Download wird 24 Stunden behalten und dann gelöscht. Bis dahin enthält er, was du beim Vorbereiten hattest, auch wenn du einen Tag löschst. Backups aus dieser Zeit können ihn enthalten.</li>
         <li>Das Trennen löscht die Verbindung zu Strava und die Tokens. Importierte Aktivitäten bleiben.</li>
-        <li>Das Löschen einer Aktivität löscht die dafür hochgeladene Datei. Die Strava-Nummer der Aktivität wird behalten, um einen neuen Import zu verhindern.</li>
+        <li>Das Löschen einer Aktivität löscht die dafür hochgeladene Datei. Ihre Nummer beim Dienst, von dem sie kam, oder eine Prüfsumme ihrer Datei wird mit ihrem Anfang und Ende behalten, bis du sie wiederherstellst, damit sie nicht von selbst zurückkommt.</li>
         <li>Das Löschen deines Kontos löscht alles, was unter «Was gespeichert wird» steht. Serverprotokolle, allfällige Backups, Feedback, das du gesendet hast, und die Meldung deiner Registrierung an den Betreiber (Benutzer- und Profilnummer, Datum und Art der Registrierung) bleiben.</li>
         <li>Konten ohne bestätigte E-Mail-Adresse, ohne Verbindung zu Strava und ohne Aktivitäten werden nach {{ retention_days }} Tagen gelöscht. Das gilt nicht für Konten mit einer Mitgliedschaft.</li>
     </ul>

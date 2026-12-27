@@ -1,6 +1,6 @@
 """The days the user deleted, and letting one be imported again (ADR-0009).
 
-Only the Strava id and the date of deletion are kept of a deleted day. Restoring is ``activities.restore``'s, shared
+Only its id where it came from, its start and end and the date of deletion are kept of a deleted day. Restoring is ``activities.restore``'s, shared
 with the current page; so is the sync limit.
 """
 
@@ -11,7 +11,7 @@ from django.http import Http404
 from ninja import Schema
 
 from activities import strava_link
-from activities.models import IgnoredSource
+from activities.models import ActivitySource, IgnoredSource
 from activities.restore import Limited, restore_deleted
 from activities.sources import ImportsRunning
 
@@ -24,7 +24,9 @@ SHOWN = 50
 
 class DeletedDay(Schema):
     id: int
-    strava_url: str
+    provider: Literal["strava", "file", "polar"]
+    strava_url: str | None  # null unless the day is from Strava
+    start: datetime | None  # of the day itself; null if unknown
     deleted_on: datetime
 
 
@@ -48,7 +50,13 @@ def deleted_days(request):
         "items": [
             {
                 "id": row.pk,
-                "strava_url": f"https://www.strava.com/activities/{row.external_id}",
+                "provider": row.provider,
+                "strava_url": (
+                    f"https://www.strava.com/activities/{row.external_id}"
+                    if row.provider == ActivitySource.Provider.STRAVA
+                    else None
+                ),
+                "start": row.start,
                 "deleted_on": row.ignored_on,
             }
             for row in rows[:SHOWN]
@@ -58,7 +66,7 @@ def deleted_days(request):
 
 @router.post("/deleted-days/{deleted_id}/restore", response={200: RestoreOut, 409: ErrorOut})
 def restore_deleted_day(request, deleted_id: int):
-    """Let a deleted day be imported again. 409 ``import_running``; 429 shares its limit with syncing."""
+    """Let a deleted day be imported again; one from Strava is imported at once if Strava is connected. 409 ``import_running``; 429 shares its limit with syncing."""
     request.scope.get(IgnoredSource, pk=deleted_id)
     try:
         restored = restore_deleted(request.user, deleted_id)

@@ -20,7 +20,10 @@ FIRST = {
     "de": "Das ist eine Übersetzung. Weicht sie vom englischen Text ab, gilt der englische.",
     "fr": "Ceci est une traduction. Si elle diffère du texte anglais, c’est le texte anglais qui fait foi.",
 }
-DATES = ("26 December 2026", "26. Dezember 2026", "26 décembre 2026")
+DATES = {
+    "privacy": ("27 December 2026", "27. Dezember 2026", "27 décembre 2026"),
+    "terms": ("26 December 2026", "26. Dezember 2026", "26 décembre 2026"),
+}
 PARTS = re.compile(r"<(h[1-6]|p|li|ul|ol|table|strong)\b")
 FIRST_SENTENCE = re.compile(r'\s*<p id="translation">(.*?)</p>', re.S)
 
@@ -104,7 +107,7 @@ class SameInAllTests(TestCase):
 
     def test_the_same_date(self):
         for page in PAGES:
-            for language, date in zip(KNOWN, DATES):
+            for language, date in zip(KNOWN, DATES[page]):
                 with self.subTest(page, language=language):
                     said = plain(re.search(r'<p class="help">(.*?)</p>', self.article(page, language))[1])
                     self.assertEqual(said.split(": ")[1], date)

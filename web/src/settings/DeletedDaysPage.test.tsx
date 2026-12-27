@@ -13,6 +13,8 @@ const days = (count: number, total = count) => ({
   total,
   items: Array.from({ length: count }, (_, i) => ({
     id: i + 1,
+    provider: "strava",
+    start: null as string | null,
     strava_url: `https://www.strava.com/activities/${100 + i}`,
     deleted_on: `2026-01-${String(14 - i).padStart(2, "0")}T12:00:00Z`,
   })),
@@ -83,6 +85,32 @@ test("lists each day with its date, its page at Strava and a button that names i
   ]);
   expect(screen.getByText("12 older ones aren't shown.")).toBeDefined();
   expect(screen.getByRole("link", { name: t("more.settings") }).getAttribute("href")).toBe("/settings");
+});
+
+test("says the day itself where it is known, and links only a day from Strava", async () => {
+  const row = { deleted_on: "2026-01-14T12:00:00Z", start: null, strava_url: null };
+  show({
+    connected: true,
+    total: 4,
+    items: [
+      { ...row, id: 1, provider: "strava", start: "2026-01-10T09:00:00Z", strava_url: "https://www.strava.com/activities/1" },
+      { ...row, id: 2, provider: "file", start: "2026-01-08T09:00:00Z" },
+      { ...row, id: 3, provider: "polar", start: "2026-01-06T09:00:00Z" },
+      { ...row, id: 4, provider: "file" },
+    ],
+  });
+  const shown = (await rows()).map((item) => ({
+    lines: [...item.querySelectorAll("p")].map((line) => line.textContent),
+    links: within(item)
+      .queryAllByRole("link")
+      .map((out) => out.getAttribute("href")),
+  }));
+  expect(shown).toEqual([
+    { lines: ["Day of 10 Jan 2026", "Deleted on 14 Jan 2026"], links: ["https://www.strava.com/activities/1"] },
+    { lines: ["Day of 8 Jan 2026", "Deleted on 14 Jan 2026", "From a file"], links: [] },
+    { lines: ["Day of 6 Jan 2026", "Deleted on 14 Jan 2026"], links: [] },
+    { lines: ["Deleted on 14 Jan 2026", "From a file"], links: [] },
+  ]);
 });
 
 test("says when there are none", async () => {
