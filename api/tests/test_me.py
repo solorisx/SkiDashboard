@@ -6,7 +6,10 @@ from django.contrib.auth.models import User
 from django.db import connection
 from django.test import Client, TestCase, override_settings
 from django.test.utils import CaptureQueriesContext
+from django.utils import timezone
 
+from activities.models import PolarConnection
+from activities.sources import ensure_source
 from core.models import UserProfile
 
 from .support import make_activity
@@ -33,8 +36,10 @@ class Me(TestCase):
             "theme": "dark",
             "time_zone": "Europe/Zurich",
             "flags": {"beta_tester": True, "staff": True},
+            "polar": "off",
             "current_season": "2025-2026",
             "read_again": False,
+            "polar_days": False,
         }
         expected_b = {
             "id": b.pk,
@@ -42,12 +47,37 @@ class Me(TestCase):
             "theme": "light",
             "time_zone": "UTC",
             "flags": {"beta_tester": False, "staff": False},
+            "polar": "off",
             "current_season": "2025-2026",
             "read_again": False,
+            "polar_days": False,
         }
         with patch("django.utils.timezone.localdate", return_value=date(2026, 1, 10)):
             self.assertEqual(self.get(a).json(), expected_a)
             self.assertEqual(self.get(b).json(), expected_b)
+
+    def test_polar_days(self):
+        user, other = User.objects.create_user("p"), User.objects.create_user("q")
+        ensure_source(make_activity(other), "polar", "other", canonical=True)
+        # A copy that is only attached to a day from Strava shows nothing of Polar
+        day = make_activity(user)
+        ensure_source(day, "strava", "1", canonical=True)
+        ensure_source(day, "polar", "copy")
+        self.assertIs(self.get(user).json()["polar_days"], False)
+        ensure_source(make_activity(user), "polar", "mine", canonical=True)
+        # Without the settings, and with them but no connection
+        self.assertIs(self.get(user).json()["polar_days"], True)
+        with override_settings(POLAR_CLIENT_ID="invented-id", POLAR_CLIENT_SECRET="invented"):
+            self.assertIs(self.get(user).json()["polar_days"], True)
+
+    def test_one_query_for_the_polar_days(self):
+        user = User.objects.create_user("r")
+        UserProfile.objects.create(user=user)
+        ensure_source(make_activity(user), "polar", "mine", canonical=True)
+        with CaptureQueriesContext(connection) as queries:
+            self.get(user)
+        asked = [q["sql"] for q in queries if "activities_activitysource" in q["sql"]]
+        self.assertEqual(len(asked), 1)
 
     def test_current_season_follows_the_season_start(self):
         default = User.objects.create_user("f")
@@ -104,3 +134,28 @@ class Me(TestCase):
     def months(self, zone):
         """The months of the days listed: Auckland's new season holds only the July day."""
         return {"2026-07"} if zone == "Pacific/Auckland" else {"2026-05", "2026-06"}
+
+
+@override_settings(NEW_CLIENT_ENABLED=True, POLAR_CLIENT_ID="invented", POLAR_CLIENT_SECRET="invented-secret")
+class PolarStateTests(TestCase):
+    def setUp(self):
+        self.user, other = User.objects.create_user("u"), User.objects.create_user("o")
+        self.enterContext(override_settings(NEW_CLIENT_USER_IDS=frozenset({self.user.pk})))
+        self.client.force_login(self.user)
+        PolarConnection.objects.create(user=other, access_token="a", refresh_token="r", expires_at=timezone.now())
+
+    def state(self):
+        return self.client.get("/api/v1/me").json()["polar"]
+
+    def test_polar(self):
+        self.assertEqual(self.state(), "available")  # somebody else's connection
+        row = PolarConnection.objects.create(
+            user=self.user, access_token="a", refresh_token="r", expires_at=timezone.now()
+        )
+        self.assertEqual(self.state(), "connected")
+        row.reconnect = True
+        row.save(update_fields=["reconnect"])
+        self.assertEqual(self.state(), "available")
+        for settings in ({"POLAR_CLIENT_ID": ""}, {"POLAR_CLIENT_SECRET": ""}):
+            with self.subTest(settings), override_settings(**settings):
+                self.assertEqual(self.state(), "off")

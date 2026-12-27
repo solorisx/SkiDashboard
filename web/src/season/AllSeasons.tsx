@@ -3,7 +3,7 @@ import type { ReactNode } from "react";
 import { Link } from "react-router";
 
 import { allAreasQuery, allTotalsQuery } from "../api/areas";
-import { Loading } from "../app/ui";
+import { columns as sideBySide, Loading } from "../app/ui";
 import { short } from "../areas/period";
 import { formatNumber, formatShortMonth } from "../format";
 import type { components } from "../generated/api";
@@ -162,49 +162,53 @@ export function AllSeasons({ recap, children }: { recap: Recap; children: ReactN
   const ridden = totals.data ? riddenText(totals.data.pistes.ridden, totals.data.lifts.ridden) : "";
   const link = `flex min-h-14 items-center justify-between gap-3 px-4 py-2 font-semibold ${focus}`;
   return (
-    <>
-      {ridden && (
-        <p className="pt-5 text-2xl leading-relaxed font-bold text-balance">
-          {ridden}
-        </p>
-      )}
-      <p className={`text-lg leading-snug text-text-secondary ${ridden ? "pt-2" : "pt-5"}`}>{summary(recap)}</p>
-      <Seasons seasons={recap.seasons ?? []} />
-      <BestDays best={recap.best} year />
-      <MostRidden period="" label="" />
-      <Badges />
-      <section aria-labelledby="recap-areas">
-        <div className="flex flex-wrap items-baseline justify-between gap-x-3 pt-7 pb-2">
-          <h2 id="recap-areas" className="text-lg font-bold">
-            {t("recap.areas")}
-          </h2>
-          {recap.areas.length > 1 && <span className="text-sm text-text-muted">{t("recap.mostDays")}</span>}
-        </div>
-        <ul className="rounded-xl border border-border bg-bg-card">
-          {recap.areas.slice(0, TOP_AREAS).map((area) => {
-            const found = completeness.get(area.id);
-            const lines = found
-              ? [
-                  found.lifts.total > 0 && t("recap.ofLifts", { ridden: found.lifts.ridden, total: found.lifts.total }),
-                  found.pistes.total > 0 && t("recap.ofPistes", { ridden: found.pistes.ridden, total: found.pistes.total }),
-                ].filter(Boolean)
-              : [];
-            return (
-              <AreaRow key={area.id} name={area.name} days={area.days} to={area.page ? `/areas/${area.id}` : null}>
-                {lines.length > 0 && <span className="block text-sm text-text-muted">{lines.join(" · ")}</span>}
-              </AreaRow>
-            );
-          })}
-          <li>
-            <Link to="/areas" className={link}>
-              {t("areas.title")}
-              <Arrow />
-            </Link>
-          </li>
-        </ul>
-        {recap.days_without_area > 0 && <p className="pt-2 text-sm text-text-muted">{tn("recap.withoutArea", recap.days_without_area)}</p>}
-      </section>
-      {children}
-    </>
+    <div className={sideBySide.equal}>
+      <div>
+        {ridden && (
+          <p className="pt-5 text-2xl leading-relaxed font-bold text-balance">
+            {ridden}
+          </p>
+        )}
+        <p className={`text-lg leading-snug text-text-secondary ${ridden ? "pt-2" : "pt-5"}`}>{summary(recap)}</p>
+        <Seasons seasons={recap.seasons ?? []} />
+        <BestDays best={recap.best} year />
+      </div>
+      <div>
+        <MostRidden period="" label="" />
+        <Badges />
+        <section aria-labelledby="recap-areas">
+          <div className="flex flex-wrap items-baseline justify-between gap-x-3 pt-7 pb-2">
+            <h2 id="recap-areas" className="text-lg font-bold">
+              {t("recap.areas")}
+            </h2>
+            {recap.areas.length > 1 && <span className="text-sm text-text-muted">{t("recap.mostDays")}</span>}
+          </div>
+          <ul className="rounded-xl border border-border bg-bg-card">
+            {recap.areas.slice(0, TOP_AREAS).map((area) => {
+              const found = completeness.get(area.id);
+              const lines = found
+                ? [
+                    found.lifts.total > 0 && t("recap.ofLifts", { ridden: found.lifts.ridden, total: found.lifts.total }),
+                    found.pistes.total > 0 && t("recap.ofPistes", { ridden: found.pistes.ridden, total: found.pistes.total }),
+                  ].filter(Boolean)
+                : [];
+              return (
+                <AreaRow key={area.id} name={area.name} days={area.days} to={area.page ? `/areas/${area.id}` : null}>
+                  {lines.length > 0 && <span className="block text-sm text-text-muted">{lines.join(" · ")}</span>}
+                </AreaRow>
+              );
+            })}
+            <li>
+              <Link to="/areas" className={link}>
+                {t("areas.title")}
+                <Arrow />
+              </Link>
+            </li>
+          </ul>
+          {recap.days_without_area > 0 && <p className="pt-2 text-sm text-text-muted">{tn("recap.withoutArea", recap.days_without_area)}</p>}
+        </section>
+        {children}
+      </div>
+    </div>
   );
 }

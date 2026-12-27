@@ -42,7 +42,7 @@
       {% if strava_account %}
         {% include "includes/sync_status.html" with return_to="strava" %}
         <div class="alert alert-success">
-          <div class="d-flex justify-content-between align-items-start mb-2">
+          <div class="d-flex flex-wrap justify-content-between align-items-start mb-2">
             <div>
               <strong>{% trans "Connected to Strava" %}</strong>
               <div class="small text-muted">
@@ -62,8 +62,18 @@
                 {% endif %}
               </div>
             </div>
-            <form method="post" action="{% url 'strava-unlink' %}">
+            <form method="post" action="{% url 'strava-unlink' %}"{% if strava_days %} class="w-100 mt-3"{% endif %}>
               {% csrf_token %}
+              {% if strava_days %}
+              <div class="form-check mb-2 text-body">
+                <input class="form-check-input" type="checkbox" name="days" value="1" id="strava-days" checked aria-describedby="strava-days-lost">
+                <label class="form-check-label fw-bold" for="strava-days">Also delete the {% if strava_days == 1 %}ski day{% else %}{{ strava_days }} ski days{% endif %} from Strava</label>
+                <div id="strava-days-lost" class="small">
+                  This can't be undone. Names you gave and rides you corrected are lost. Your passes and prices stay. Days you also have as a file or from another connected service are imported again from there.
+                  {% if first_import_days is not None %}If you connect again, only the last {{ first_import_days }} days come back.{% endif %}
+                </div>
+              </div>
+              {% endif %}
               <button class="btn btn-outline-danger btn-sm">{% trans "Unlink" %}</button>
             </form>
           </div>
@@ -181,7 +191,7 @@
 
     <hr class="my-4">
     <p class="small text-muted mb-0">
-      {% trans "When unlinking, we revoke Strava access and stop future syncs. Existing imported activities remain unless you delete them." %}
+      When unlinking, we revoke Strava access and stop future syncs. You choose whether the days imported from Strava are deleted too.
     </p>
   </div>
 </div>

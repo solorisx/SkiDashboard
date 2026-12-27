@@ -7,15 +7,17 @@ import { meQuery } from "../api/me";
 import { changeSettings, deletedCountQuery, type Settings, type SettingsChange, settingsQuery } from "../api/settings";
 import { canFollow, chooseTheme, notSaved, onSent, themeSent } from "../app/sendTheme";
 import { followedTheme, type Theme, useTheme } from "../app/theme";
-import { action, Failed, Heading, link, Loading, Page } from "../app/ui";
+import { action, columns, Failed, Heading, link, Loading, Page } from "../app/ui";
 import { navigation } from "../app/worker";
 import { LIFT_GROUPS } from "../areas/pistes";
 import { formatDateTime, formatMonthName } from "../format";
 import { LiftSign } from "../lines/signs";
 import { t } from "../messages/settings";
+import { PolarRow } from "./PolarPage";
 import { StravaRow } from "./StravaPage";
 
 // Its own address, in the same part
+export { PolarPage } from "./PolarPage";
 export { StravaPage } from "./StravaPage";
 
 const card = "mt-3 rounded-xl border border-border bg-bg-card px-[min(1rem,4vw)] py-4";
@@ -537,28 +539,33 @@ function Account() {
 
 function Cards({ settings }: { settings: Settings }) {
   return (
-    <>
-      {settings.languages.length > 1 && <LanguageCard settings={settings} />}
-      <Appearance stored={settings.theme} />
-      <Dates settings={settings} />
-      {settings.lift_types.length > 0 && <Lifts settings={settings} />}
-      <Card title={t("settings.mails")} text={t("settings.mailsText")}>
-        <ul className="pt-2">
-          <Mail name="summary_email" label={t("settings.summary")} value={settings.summary_email} />
-          <Mail name="newsletter" label={t("settings.newsletter")} value={settings.newsletter} />
-        </ul>
-      </Card>
-      <DeletedDays />
-      <StravaRow />
-      <Account />
-    </>
+    <div className={columns.equal}>
+      <div>
+        {settings.languages.length > 1 && <LanguageCard settings={settings} />}
+        <Appearance stored={settings.theme} />
+        <Dates settings={settings} />
+        {settings.lift_types.length > 0 && <Lifts settings={settings} />}
+      </div>
+      <div>
+        <Card title={t("settings.mails")} text={t("settings.mailsText")}>
+          <ul className="pt-2">
+            <Mail name="summary_email" label={t("settings.summary")} value={settings.summary_email} />
+            <Mail name="newsletter" label={t("settings.newsletter")} value={settings.newsletter} />
+          </ul>
+        </Card>
+        <DeletedDays />
+        <StravaRow />
+        <PolarRow />
+        <Account />
+      </div>
+    </div>
   );
 }
 
 export function SettingsPage() {
   const settings = useQuery(settingsQuery);
   return (
-    <Page>
+    <Page wide>
       <Heading title={t("more.settings")} className="text-2xl font-bold">
         {t("more.settings")}
       </Heading>

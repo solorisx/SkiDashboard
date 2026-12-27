@@ -35,7 +35,7 @@ const list: TripRow[] = [
   tripRow({ id: 3, name: "First turns", start: "2025-03-09", end: "2025-03-09", season: "2024-2025", days: 1, descent: null }),
 ];
 
-const rows = () => screen.queryAllByRole("link").filter((link) => link.getAttribute("href") !== "/more").map((link) => [link.getAttribute("href"), text(link)]);
+const rows = () => screen.queryAllByRole("link").filter((link) => !link.closest("nav")).map((link) => [link.getAttribute("href"), text(link)]);
 const headings = () => screen.queryAllByRole("heading", { level: 2 }).map((heading) => heading.textContent);
 
 test("lists trips by season in the server's order; single days only with a name, or behind the switch", async () => {
@@ -94,4 +94,14 @@ test.each([
 ])("the automatic name of %j is %s", (names, expected) => {
   expect(tripName({ name: null, areas: names.map(area) })).toBe(expected);
   expect(tripName({ name: "Own", areas: names.map(area) })).toBe("Own");
+});
+
+const fills = () => screen.getByRole("main").classList.contains("side:@container");
+
+test("fills the window with a trip to show, and keeps to one column with none", async () => {
+  show(() => Response.json([tripRow({ days: 1 })]));
+  expect(await screen.findByText(trips("trips.emptyText"))).toBeDefined();
+  expect(fills()).toBe(false);
+  fireEvent.click(screen.getByRole("button", { name: "With single days 1" }));
+  expect(fills()).toBe(true);
 });

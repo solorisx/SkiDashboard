@@ -2,6 +2,7 @@ import logging
 import threading
 
 from allauth.account.signals import user_signed_up
+from allauth.socialaccount.models import SocialAccount
 from allauth.socialaccount.signals import pre_social_login, social_account_added, social_account_updated
 from celery.exceptions import SoftTimeLimitExceeded
 from django.contrib.auth import get_user_model
@@ -12,7 +13,7 @@ from django.dispatch import receiver
 from .badges import ridden_lines, schedule_account_deletion, schedule_badge_refresh
 from .first_import import queue_first_import, queue_private_import
 from .strava_link import note_granted, note_unread_signup
-from .models import Activity, LiftRide, PisteRide
+from .models import Activity, LiftRide, PisteRide, PolarConnection
 from .utils import completeness_cache
 
 logger = logging.getLogger(__name__)
@@ -88,7 +89,8 @@ def invalidate_activity_cache_on_delete(sender, instance, origin=None, **kwargs)
 @receiver(pre_delete, sender=Activity)
 def note_rides_before_delete(sender, instance, origin=None, **kwargs):
     """The rides of the day, for ``refresh_badges_on_delete``: after the delete they are gone."""
-    if not _deleting_account(origin):
+    # ``_rides_gone``: the caller deleted the rides already and has set ``_ridden_before`` from before that
+    if not _deleting_account(origin) and not getattr(instance, "_rides_gone", False):
         instance._ridden_before = ridden_lines(instance.pk)
 
 
@@ -125,6 +127,17 @@ def invalidate_completeness_cache_on_ride_change(sender, instance, origin=None, 
     if _deleting_account(origin):
         return
     completeness_cache.bump(instance.lap.activity.user_id)
+
+
+@receiver(post_save, sender=SocialAccount)
+@receiver(post_save, sender=PolarConnection)
+def keep_days_on_connect(sender, instance, created, **kwargs):
+    """A removal of the days that still waits is off once the source is connected again, however that happened."""
+    provider = "polar" if sender is PolarConnection else instance.provider
+    if created and provider in ("strava", "polar"):
+        from . import source_removal  # it imports the tasks, which import this module's senders
+
+        source_removal.done_removing(instance.user_id, provider)
 
 
 @receiver(social_account_added)

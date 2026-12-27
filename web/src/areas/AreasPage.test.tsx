@@ -775,7 +775,9 @@ test.each([
   const entry = await screen.findByRole("link", { name: t("most.entry") });
   expect(entry.getAttribute("href")).toBe(to);
   // Beside it, all time whatever the period
-  expect(screen.getByRole("link", { name: "Badges" }).getAttribute("href")).toBe("/areas/badges");
+  // In the totals: the row of places has its own
+  const totals = within(document.querySelector<HTMLElement>("[data-totals]")!);
+  expect(totals.getByRole("link", { name: "Badges" }).getAttribute("href")).toBe("/areas/badges");
 });
 
 // Any season: the rows name it by their number of ridden lifts
@@ -873,7 +875,7 @@ test("from an old statistics address a note says where to look, and the address 
   await noteSaid();
   expect(note()!.querySelector("output")).toBe(region);
   expect(screen.getByRole("link", { name: moved("moved.season") }).getAttribute("href")).toBe("/season");
-  expect(screen.getByRole("link", { name: moved("moved.most") }).getAttribute("href")).toBe("/areas/most-ridden");
+  expect(within(note()!).getByRole("link", { name: moved("moved.most") }).getAttribute("href")).toBe("/areas/most-ridden");
   expect(router.state.location.search).toBe("?season=this&sort=name&pass=Any&q=");
   expect(router.state.historyAction).toBe("REPLACE");
   expect(document.activeElement).toBe(heading());
@@ -970,7 +972,7 @@ test.each([
   expect(note()!.compareDocumentPosition(below) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
 });
 
-const wideMain = () => document.querySelector("main")!.classList.contains("side:max-w-6xl");
+const wideMain = () => document.querySelector("main")!.classList.contains("side:@container");
 
 test("a season without areas keeps the width of all time, so the choice stays where it is", async () => {
   show((season) => Response.json(season ? [] : ROWS), "/areas", 0, whole);

@@ -2,7 +2,7 @@
 
 import json
 from datetime import datetime, timezone
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 from urllib.parse import parse_qs, urlsplit
 
 import requests
@@ -13,9 +13,13 @@ from django.contrib.auth.models import User
 from django.core.cache import cache
 from django.test import Client, TestCase, override_settings
 from django.urls import reverse
+from stravalib.exc import AccessUnauthorized
 
-from activities import strava_link, sync_status, write_access
+from activities import strava_link, sync_status, tasks, write_access
+from activities.models import Activity
 from core.models import UserProfile
+
+from .support import make_activity
 
 URL = "/api/v1/strava"
 SYNC = "/api/v1/strava/sync"
@@ -62,6 +66,8 @@ class StravaApiTests(TestCase):
                 "connected": True,
                 "can_connect": True,
                 "first_import_days": 365,
+                "days": 0,
+                "removing": False,
                 "last_synced": "2026-01-10T12:00:00Z",
                 "sync": {
                     "state": "importing",
@@ -349,6 +355,96 @@ class StravaApiTests(TestCase):
         self.assertEqual((found["connected"], found["sync"]["state"], found["may_write"]), (False, "idle", False))
         self.assertEqual(self.disconnect()[0].json(), {"revoked": None})
 
+    def disconnect_with_days(self):
+        with (
+            patch("activities.strava_link.disconnect_strava", return_value=True),
+            patch("activities.tasks.remove_source_task.delay") as queued,
+        ):
+            return self.client.delete(f"{URL}?days=true"), queued
+
+    def state(self):
+        found = self.client.get(URL).json()
+        return found["days"], found["removing"]
+
+    def test_disconnect_keeps_the_days_unless_asked(self):
+        self.link()
+        self.confirm()
+        make_activity(self.user, strava_id=1)
+        make_activity(self.other, strava_id=2)
+        self.assertEqual(self.state(), (1, False))
+        with patch("activities.tasks.remove_source_task.delay") as queued:
+            self.disconnect()
+        queued.assert_not_called()
+        self.assertEqual((self.state(), Activity.objects.count()), ((1, False), 2))
+
+    def test_disconnect_with_the_days(self):
+        self.link()
+        self.confirm()
+        make_activity(self.user, strava_id=1)
+        response, queued = self.disconnect_with_days()
+        self.assertEqual((response.status_code, response.json()), (200, {"revoked": True}))
+        queued.assert_called_once_with(self.user.pk, "strava")
+        self.assertEqual((SocialAccount.objects.count(), self.state()), (0, (1, True)))
+
+    def test_the_days_of_a_link_that_is_gone_need_no_way_in(self):
+        response, queued = self.disconnect_with_days()
+        self.assertEqual((response.status_code, response.json()), (200, {"revoked": None}))
+        queued.assert_called_once_with(self.user.pk, "strava")
+
+    def test_nothing_is_queued_when_the_link_stays(self):
+        self.link()
+        response, queued = self.disconnect_with_days()
+        self.assertEqual((response.status_code, response.json()["error"]["code"]), (409, "no_way_in"))
+        with patch("activities.strava_link.disconnect", side_effect=strava_link.Busy):
+            response, busy = self.disconnect_with_days()
+        self.assertEqual(response.status_code, 503)
+        queued.assert_not_called()
+        busy.assert_not_called()
+        self.assertEqual(SocialAccount.objects.count(), 1)
+
+    def test_connecting_again_ends_a_removal_that_waits(self):
+        self.confirm()
+        make_activity(self.user, strava_id=1)
+
+        def on_the_old_page():
+            with patch("activities.strava_link.disconnect_strava", return_value=True):
+                self.client.post(reverse("strava-unlink"))
+
+        def at_strava():
+            account = self.user.socialaccount_set.get(provider="strava")
+            client = MagicMock()
+            client.get_athlete.side_effect = AccessUnauthorized()
+            with (
+                patch("activities.strava_interface.get_access_token", return_value=SECRETS[1]),
+                patch("activities.strava_interface._client", return_value=client),
+            ):
+                tasks.handle_strava_deauthorization_task.run(self.user.id, int(account.uid))
+
+        for how in (self.disconnect, on_the_old_page, at_strava):
+            with self.subTest(how=how.__name__):
+                self.link()
+                self.disconnect_with_days()
+                self.assertEqual(self.state(), (1, True))
+                self.link()
+                how()
+                self.assertFalse(SocialAccount.objects.filter(user=self.user).exists())
+
+                tasks.remove_source_task(self.user.pk, "strava")
+
+                self.assertEqual((self.state(), Activity.objects.count()), ((1, False), 1))
+
+    def test_a_removal_that_cannot_be_queued(self):
+        self.link()
+        self.confirm()
+        make_activity(self.user, strava_id=1)
+        with (
+            patch("activities.strava_link.disconnect_strava", return_value=True),
+            patch("activities.tasks.remove_source_task.delay", side_effect=OSError("broker")),
+        ):
+            response = self.client.delete(f"{URL}?days=true")
+        self.assertEqual((response.status_code, response.json()["error"]["code"]), (500, "not_removed"))
+        self.assertEqual((SocialAccount.objects.count(), self.state()), (0, (1, False)))
+
     def test_what_the_ways_in_are(self):
         self.confirm(verified=False)
         found = self.client.get(URL).json()
@@ -385,6 +481,58 @@ class StravaApiTests(TestCase):
         response, revoke = self.disconnect(strict)
         self.assertEqual((response.status_code, response.json()["error"]["code"]), (403, "csrf_failed"))
         revoke.assert_not_called()
+        self.assertEqual(SocialAccount.objects.count(), 1)
+
+    def unlink(self, data=None, **queued):
+        with (
+            patch("activities.strava_link.disconnect_strava", return_value=True),
+            patch("activities.tasks.remove_source_task.delay", **queued) as delay,
+        ):
+            return self.client.post(reverse("strava-unlink"), data, follow=True), delay
+
+    @override_settings(NEW_CLIENT_ENABLED=False)
+    def test_the_old_page_asks_with_a_ticked_box_only_with_days(self):
+        self.link()
+        self.confirm()
+        page = reverse("strava-connection")
+        self.assertNotContains(self.client.get(page), 'name="days"')
+        make_activity(self.user, strava_id=1)
+        response = self.client.get(page)
+        self.assertContains(response, 'name="days" value="1" id="strava-days" checked')
+        self.assertContains(response, "Also delete the ski day from Strava")
+        self.assertContains(response, "only the last 365 days come back")
+        make_activity(self.user, strava_id=2)
+        self.assertContains(self.client.get(page), "Also delete the 2 ski days from Strava")
+
+    def test_the_old_page_deletes_the_days_only_when_ticked(self):
+        self.confirm()
+        make_activity(self.user, strava_id=1)
+        self.link()
+        _, delay = self.unlink()
+        delay.assert_not_called()
+        self.assertEqual(self.state(), (1, False))
+        self.link()
+        response, delay = self.unlink({"days": "1"})
+        delay.assert_called_once_with(self.user.pk, "strava")
+        self.assertContains(response, "Strava has been unlinked.")
+        self.assertEqual(self.state(), (1, True))
+        # Unlinked once more and kept: the removal that waits is off
+        self.link()
+        self.unlink()
+        self.assertEqual(self.state(), (1, False))
+
+    def test_the_old_page_says_when_the_days_cannot_be_deleted(self):
+        self.confirm()
+        make_activity(self.user, strava_id=1)
+        self.link()
+        response, _ = self.unlink({"days": "1"}, side_effect=ConnectionError)
+        self.assertContains(response, "Your ski days from Strava were not deleted")
+        self.assertEqual((SocialAccount.objects.count(), self.state()), (0, (1, False)))
+
+    def test_the_old_page_queues_nothing_when_the_link_stays(self):
+        self.link()
+        _, delay = self.unlink({"days": "1"})
+        delay.assert_not_called()
         self.assertEqual(SocialAccount.objects.count(), 1)
 
     def test_the_old_button_keeps_the_way_in(self):

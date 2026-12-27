@@ -9,8 +9,9 @@ from django.core.cache import cache
 from django.test import Client, TestCase, override_settings
 from django.utils import timezone
 
-from activities import polar_sync
+from activities import polar_history, polar_sync, tasks
 from activities.models import Activity, PolarConnection
+from activities.sources import ensure_source
 
 from .support import make_activity
 
@@ -34,7 +35,17 @@ class PolarTests(TestCase):
         )
 
     def test_state(self):
-        empty = {"connected": False, "connected_on": None, "last_looked_on": None, "reconnect": False}
+        empty = {
+            "connected": False,
+            "connected_on": None,
+            "last_looked_on": None,
+            "reconnect": False,
+            "history_running": False,
+            "history_from": None,
+            "days": 0,
+            "removing": False,
+            "first_import_days": None,
+        }
         self.make_connection(self.other)
         self.assertEqual(self.client.get(URL).json(), empty)
         when = timezone.now().replace(microsecond=0)
@@ -45,6 +56,32 @@ class PolarTests(TestCase):
         self.assertEqual(timezone.datetime.fromisoformat(found.json()["connected_on"]), when)
         self.assertNotIn(b"invented", found.content)
 
+    def test_history(self):
+        def state():
+            answer = self.client.get(URL).json()
+            return answer["history_running"], answer["history_from"]
+
+        self.make_connection(self.user)
+        self.assertEqual(state(), (True, None))
+        rows, today = PolarConnection.objects.filter(user=self.user), timezone.now().date()
+        for days, going_on in ((3652, True), (3653, False)):
+            rows.update(history_from=today - timedelta(days=days))
+            self.assertEqual(state(), (going_on, str(today - timedelta(days=days))))
+        with override_settings(PREMIUM_ENABLED=True, FREE_TIER_MAX_SYNC_DAYS=100):
+            for days, going_on in ((99, True), (100, False)):
+                rows.update(history_from=today - timedelta(days=days))
+                self.assertEqual(state()[0], going_on)
+        rows.update(reconnect=True, history_from=today)
+        self.assertEqual(state(), (False, str(today)))
+
+    def test_disconnect_takes_the_window(self):
+        self.make_connection(self.user)
+        for user in (self.user, self.other):
+            cache.set(polar_history.user_key(user.pk), "window")
+        self.client.delete(URL)
+        self.assertIsNone(cache.get(polar_history.user_key(self.user.pk)))
+        self.assertIsNotNone(cache.get(polar_history.user_key(self.other.pk)))
+
     def test_disconnect_keeps_days_and_other_connections(self):
         self.make_connection(self.user)
         self.make_connection(self.other)
@@ -54,6 +91,53 @@ class PolarTests(TestCase):
             self.assertEqual((response.status_code, response.content), (204, b""))
         self.assertEqual(PolarConnection.objects.get().user, self.other)
         self.assertTrue(Activity.objects.filter(pk=day.pk).exists())
+
+    def make_polar_day(self, user):
+        day = make_activity(user)
+        ensure_source(day, "polar", f"polar-{user.pk}", canonical=True)
+
+    def removal(self):
+        found = self.client.get(URL).json()
+        return found["connected"], found["days"], found["removing"]
+
+    def test_disconnect_with_the_days(self):
+        self.make_connection(self.user)
+        self.make_polar_day(self.user)
+        self.make_polar_day(self.other)
+        self.assertEqual(self.removal(), (True, 1, False))
+        with mock.patch("activities.tasks.remove_source_task.delay") as queued:
+            self.assertEqual(self.client.delete(URL).status_code, 204)
+            queued.assert_not_called()
+            self.assertEqual(self.removal(), (False, 1, False))
+            # Also later, when nothing is connected any more
+            self.assertEqual(self.client.delete(f"{URL}?days=true").status_code, 204)
+        queued.assert_called_once_with(self.user.pk, "polar")
+        self.assertEqual(self.removal(), (False, 1, True))
+
+    def test_disconnecting_again_and_keeping_the_days_ends_a_removal_that_waits(self):
+        self.make_connection(self.user)
+        self.make_polar_day(self.user)
+        with mock.patch("activities.tasks.remove_source_task.delay"):
+            self.client.delete(f"{URL}?days=true")
+        self.make_connection(self.user)
+        self.assertEqual(self.client.delete(URL).status_code, 204)
+        self.assertEqual(self.removal(), (False, 1, False))
+
+        tasks.remove_source_task(self.user.pk, "polar")
+
+        self.assertEqual(self.removal(), (False, 1, False))
+
+    def test_a_removal_that_cannot_be_queued(self):
+        self.make_connection(self.user)
+        with mock.patch("activities.tasks.remove_source_task.delay", side_effect=OSError("broker")):
+            response = self.client.delete(f"{URL}?days=true")
+        self.assertEqual((response.status_code, response.json()["error"]["code"]), (500, "not_removed"))
+        self.assertEqual(self.removal(), (False, 0, False))
+        self.assertFalse(PolarConnection.objects.filter(user=self.user).exists())
+
+    def test_first_import_days(self):
+        with override_settings(PREMIUM_ENABLED=True, FREE_TIER_MAX_SYNC_DAYS=100):
+            self.assertEqual(self.client.get(URL).json()["first_import_days"], 100)
 
     def look(self, reason):
         """The status of the answer, and the ``minutes`` of the look it queued, if any."""

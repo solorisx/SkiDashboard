@@ -1122,9 +1122,86 @@ for (const theme of ["light", "dark"] as const) {
       await expect(page.getByRole("button", { name: "Keep connected" })).toBeFocused();
       await checkScreen("settings-strava-disconnect");
       await page.getByRole("button", { name: "Disconnect", exact: true }).press("Enter");
-      await expect(page.getByText("Disconnected here, but Strava didn't answer")).toBeFocused();
+      await expect(page.getByRole("status").filter({ hasText: "Disconnected here, but Strava didn't answer" })).toBeFocused();
       await checkScreen("settings-strava-disconnected");
     });
+  });
+}
+
+/** Strava's answer with days from it, and what a DELETE does to it. */
+async function mockStravaDays(page: Page, answer: Parameters<typeof stravaAnswer>[0] = {}) {
+  let state = stravaAnswer({ days: 42, ...answer });
+  const asked: string[] = [];
+  await page.route("**/api/v1/strava{,?*}", (route) => {
+    if (route.request().method() !== "DELETE") return route.fulfill({ json: state });
+    const { search } = new URL(route.request().url());
+    asked.push(search);
+    state = { ...state, connected: false, removing: search === "?days=true" };
+    return route.fulfill({ json: { revoked: true } });
+  });
+  return {
+    asked,
+    done: () => {
+      state = { ...state, days: 0, removing: false };
+    },
+  };
+}
+
+for (const theme of ["light", "dark"] as const) {
+  test.describe(`${theme}, disconnecting Strava with its days`, () => {
+    test.use({ theme });
+    test("settings-strava-days: the box, ticked and not, then the days going", async ({ page, checkScreen }) => {
+      const server = await mockStravaDays(page);
+      await page.goto("/app/settings/strava");
+      await page.getByRole("button", { name: "Disconnect Strava" }).press("Enter");
+      const box = page.getByRole("checkbox", { name: "Also delete the 42 ski days from Strava" });
+      await expect(box).toBeChecked();
+      await expect(box).toHaveAccessibleDescription(/This can't be undone/);
+      await expect(page.getByRole("button", { name: "Keep connected" })).toBeFocused();
+      await checkScreen("settings-strava-days");
+      await box.press("Space");
+      await expect(page.getByText("This can't be undone.")).toHaveCount(0);
+      await checkScreen("settings-strava-days-unticked");
+      await box.press("Space");
+      await page.getByRole("button", { name: "Disconnect", exact: true }).press("Enter");
+      await expect(page.getByRole("status").filter({ hasText: "are being deleted" })).toBeFocused();
+      expect(server.asked).toEqual(["?days=true"]);
+      await checkScreen("settings-strava-deleting");
+      server.done();
+      // Asked again after 5 s
+      await expect(page.getByRole("status").filter({ hasText: "Strava is disconnected." })).not.toContainText("deleted", { timeout: 10_000 });
+      await expect(page.getByRole("button", { name: /^Delete/ })).toHaveCount(0);
+    });
+
+    test("settings-strava-kept: days that stayed, asked about before they go", async ({ page, checkScreen }) => {
+      const server = await mockStravaDays(page, { connected: false });
+      await page.goto("/app/settings/strava");
+      await expect(page.getByText("42 ski days from Strava are still here.")).toBeVisible();
+      await checkScreen("settings-strava-kept");
+      await page.getByRole("button", { name: "Delete them" }).press("Enter");
+      await expect(page.getByRole("button", { name: "Keep them" })).toBeFocused();
+      await checkScreen("settings-strava-kept-ask");
+      expect(server.asked).toEqual([]);
+    });
+  });
+}
+
+for (const width of [320, 360]) {
+  test(`disconnecting with days: at ${width} px and twice the text size nothing scrolls sideways, and targets are 44 px`, async ({ page }, info) => {
+    test.skip(info.project.name !== "phone", "sets its own window size");
+    await page.setViewportSize({ width, height: 740 });
+    await mockStravaDays(page);
+    await page.goto("/app/settings/strava");
+    await page.getByRole("button", { name: "Disconnect Strava" }).click();
+    await expect(page.getByRole("checkbox")).toBeChecked();
+    for (const size of ["100%", "200%"]) {
+      await page.addStyleTag({ content: `html { font-size: ${size} }` });
+      expect(await overflow(page)).toBeLessThanOrEqual(0);
+      for (const target of await page.locator("main button, main label:has(input)").all()) {
+        expect((await target.boundingBox())!.height, size).toBeGreaterThanOrEqual(43.5);
+      }
+    }
+    await page.screenshot({ path: `e2e-results/screens/settings-strava-days-${width}-large-text.png`, fullPage: true });
   });
 }
 
@@ -1161,6 +1238,118 @@ for (const width of [320, 360]) {
       }
     }
     await page.screenshot({ path: `e2e-results/screens/settings-strava-${width}-large-text.png`, fullPage: true });
+  });
+}
+
+// Polar's answers are made up, and no test follows a link to Polar
+const polarAnswer = (change = {}) => ({
+  connected: true,
+  connected_on: "2026-03-01T10:00:00Z",
+  last_looked_on: "2026-03-20T10:05:00Z",
+  reconnect: false,
+  history_running: false,
+  history_from: "2016-03-01",
+  days: 42,
+  removing: false,
+  first_import_days: null,
+  ...change,
+});
+
+/** `/me` of the server says Polar is off: here it offers it, to one who is connected as `answer` says. */
+async function mockPolar(page: Page, theme: string, answer: () => ReturnType<typeof polarAnswer>) {
+  await page.route("**/api/v1/me", async (route) => {
+    // Playwright's error would print the request headers, the session cookie among them
+    const response = await route.fetch().catch(() => {
+      throw new Error("could not fetch /api/v1/me");
+    });
+    await route.fulfill({ response, json: { ...(await response.json()), theme, polar: answer().connected ? "connected" : "available" } });
+  });
+  await page.route("**/api/v1/polar", (route) => route.fulfill({ json: answer() }));
+  await page.route("**/api/v1/polar/look", (route) => route.fulfill({ status: 204 }));
+}
+
+const polarPages = {
+  "settings-polar-off": polarAnswer({ connected: false, last_looked_on: null, days: 0 }),
+  "settings-polar": polarAnswer(),
+  "settings-polar-ended": polarAnswer({ reconnect: true }),
+  "settings-polar-removing": polarAnswer({ connected: false, removing: true }),
+};
+const polarCards = {
+  "import-polar-off": polarAnswer({ connected: false, last_looked_on: null, days: 0 }),
+  "import-polar-history": polarAnswer({ history_running: true, history_from: "2024-12-03" }),
+  "import-polar-ended": polarAnswer({ reconnect: true }),
+};
+
+for (const theme of ["light", "dark"] as const) {
+  test.describe(`${theme}, Polar`, () => {
+    test.use({ theme });
+    for (const [name, json] of Object.entries(polarPages)) {
+      test(name, async ({ page, checkScreen }) => {
+        await mockPolar(page, theme, () => json);
+        await page.goto("/app/settings/polar");
+        await expect(page.getByRole("heading", { level: 1, name: "Polar" })).toBeFocused();
+        await expect(page.locator("main section, main output").first()).toBeVisible();
+        await checkScreen(name);
+      });
+    }
+    for (const [name, json] of Object.entries(polarCards)) {
+      test(name, async ({ page, checkScreen }) => {
+        await mockPolar(page, theme, () => json);
+        await page.goto("/app/import");
+        await expect(page.locator("[data-polar]")).toBeVisible();
+        await checkScreen(name);
+      });
+    }
+    test("settings-polar-row", async ({ page, checkScreen }) => {
+      await mockPolar(page, theme, () => polarAnswer());
+      await page.goto("/app/settings");
+      await expect(page.getByRole("link", { name: "Polar Connected" })).toBeVisible();
+      await checkScreen("settings-polar-row");
+    });
+    test("import-polar-looking", async ({ page, checkScreen }) => {
+      await mockPolar(page, theme, () => polarAnswer());
+      await page.goto("/app/import");
+      await page.getByRole("button", { name: "Look for new days" }).press("Enter");
+      await expect(page.getByText("Looking. New days appear")).toBeVisible();
+      await checkScreen("import-polar-looking");
+    });
+    test("settings-polar-disconnect", async ({ page, checkScreen }) => {
+      let gone = false;
+      await mockPolar(page, theme, () => polarAnswer(gone ? { connected: false, days: 0 } : {}));
+      await page.route("**/api/v1/polar?days=true", (route) => {
+        gone = true;
+        return route.fulfill({ status: 204 });
+      });
+      await page.goto("/app/settings/polar");
+      await page.getByRole("button", { name: "Disconnect Polar" }).press("Enter");
+      await expect(page.getByRole("button", { name: "Keep connected" })).toBeFocused();
+      await checkScreen("settings-polar-disconnect");
+      await page.getByRole("button", { name: "Disconnect", exact: true }).press("Enter");
+      await expect(page.getByRole("link", { name: "Polar account" })).toBeVisible();
+      await checkScreen("settings-polar-disconnected");
+    });
+  });
+}
+
+for (const width of [320, 360]) {
+  test(`Polar: at ${width} px and twice the text size nothing scrolls sideways`, async ({ page }, info) => {
+    test.skip(info.project.name !== "phone", "sets its own window size");
+    await page.setViewportSize({ width, height: 740 });
+    await mockPolar(page, "light", () => polarAnswer({ history_running: true }));
+    for (const [path, open, targets] of [
+      ["/app/settings/polar", "Disconnect Polar", "main button, main a"],
+      ["/app/import", "Look for new days", "[data-polar] button, [data-polar] a"],
+    ] as const) {
+      await page.goto(path);
+      await page.getByRole("button", { name: open }).click();
+      for (const size of ["100%", "200%"]) {
+        await page.addStyleTag({ content: `html { font-size: ${size} }` });
+        expect(await overflow(page), `${path} ${size}`).toBeLessThanOrEqual(0);
+        for (const target of await page.locator(targets).all()) {
+          expect((await target.boundingBox())!.height, `${path} ${size}`).toBeGreaterThanOrEqual(43.5);
+        }
+      }
+    }
   });
 }
 
@@ -1294,13 +1483,92 @@ const DELETED = "**/api/v1/deleted-days";
 const deletedDays = {
   connected: true,
   total: 14,
-  // From Strava, from a file, and one deleted before its day was kept
+  // From Strava, from a file, one deleted before its day was kept, and one from Polar
   items: [
     { id: 1, provider: "strava", start: "2026-01-10T08:30:00Z", strava_url: "https://www.strava.com/activities/1", deleted_on: "2026-01-14T12:00:00Z" },
     { id: 2, provider: "file", start: "2025-12-28T08:30:00Z", strava_url: null, deleted_on: "2026-01-02T12:00:00Z" },
     { id: 3, provider: "strava", start: null, strava_url: "https://www.strava.com/activities/3", deleted_on: "2025-12-20T12:00:00Z" },
+    { id: 4, provider: "polar", start: "2025-12-14T08:30:00Z", strava_url: null, deleted_on: "2025-12-19T12:00:00Z" },
   ],
 };
+
+/** The seeded account's `/me` with something else in it; `theme` again, as this answers instead of the fixture's. */
+const changeMe = (page: Page, change: object) =>
+  page.route("**/api/v1/me", async (route) => {
+    // Playwright's error would print the request headers, the session cookie among them
+    const response = await route.fetch().catch(() => {
+      throw new Error("could not fetch /api/v1/me");
+    });
+    await route.fulfill({ response, json: { ...(await response.json()), ...change } });
+  });
+
+const CREDIT = "With data from Polar.";
+
+for (const theme of ["light", "dark"] as const) {
+  test.describe(`${theme}, the credit for Polar`, () => {
+    test.use({ theme });
+    test("credit for Polar: once, at the bottom of the days and the season", async ({ page, checkScreen }) => {
+      await changeMe(page, { theme, polar_days: true });
+      for (const [path, name] of [
+        ["/app/", "polar-days"],
+        ["/app/season", "polar-season"],
+      ] as const) {
+        await page.goto(path);
+        await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
+        await expect(page.getByText(CREDIT)).toHaveCount(1);
+        await checkScreen(name);
+      }
+    });
+  });
+}
+
+for (const width of [320, 360]) {
+  test(`credit for Polar: at ${width} px and twice the text size it is above the navigation bar`, async ({ page }, info) => {
+    test.skip(info.project.name !== "phone", "sets its own window size");
+    await page.setViewportSize({ width, height: 640 });
+    await changeMe(page, { polar_days: true });
+    for (const path of ["/app/", "/app/more", "/app/feedback"]) {
+      await page.goto(path);
+      await expect(page.getByText(CREDIT)).toHaveCount(1);
+      await page.addStyleTag({ content: "html { font-size: 200% }" });
+      // Again until the screen has its answers, which make it longer
+      const under = async () => {
+        await toEnd(page);
+        const line = (await page.getByText(CREDIT).boundingBox())!;
+        return line.y + line.height - (await box(page, "nav")).y;
+      };
+      await expect.poll(under, { message: path }).toBeLessThanOrEqual(0);
+      expect(await overflow(page), path).toBeLessThanOrEqual(0);
+    }
+  });
+}
+
+test("credit for Polar: beside a map it stands under the text, and the map stays in its place", async ({ page }, info) => {
+  test.skip(info.project.name !== "desktop", "the map is beside the text from 1100 px");
+  await changeMe(page, { polar_days: true });
+  await openDay(page);
+  await expect(page.locator("[data-ready]")).toBeVisible();
+  for (const size of ["100%", "200%"]) {
+    await page.evaluate((value) => (document.documentElement.style.fontSize = value), size);
+    await expect
+      .poll(async () => {
+        await toEnd(page);
+        return Math.abs((await box(page, ".hero")).y);
+      }, { message: size })
+      // Up to a pixel of rounding, as without the credit
+      .toBeLessThanOrEqual(1);
+    const column = await box(page, "main:has(.hero) > div:last-child");
+    for (const selector of ["[data-credit]", 'a[href="/app/feedback"]']) {
+      const at = await box(page, selector);
+      expect(at.x, size).toBeGreaterThanOrEqual(column.x);
+      expect(at.y + at.height, size).toBeLessThanOrEqual(800);
+    }
+    const link = await box(page, 'a[href="/app/feedback"]');
+    const line = await box(page, "[data-credit]");
+    expect(line.y + line.height, size).toBeLessThanOrEqual(link.y + 1);
+  }
+  await page.screenshot({ path: "e2e-results/screens/polar-day-desktop.png" });
+});
 
 for (const theme of ["light", "dark"] as const) {
   test.describe(`${theme}, deleted days`, () => {
@@ -1316,7 +1584,7 @@ for (const theme of ["light", "dark"] as const) {
       await page.goto("/app/settings");
       await page.getByRole("link", { name: "Deleted days (14)" }).click();
       await expect(page.getByRole("heading", { level: 1, name: "Deleted days" })).toBeFocused();
-      await expect(page.getByText("11 older ones aren't shown.")).toBeVisible();
+      await expect(page.getByText("10 older ones aren't shown.")).toBeVisible();
       await checkScreen("deleted-days");
       const first = page.getByRole("button", { name: "Restore, deleted on 14 Jan 2026" });
       await first.press("Enter");
@@ -1991,6 +2259,9 @@ test("season: a day of the calendar opens by keyboard, and Back returns to the s
   await page.route("**/api/v1/recap?*", (route) => route.fulfill({ json: calendar(120) }));
   await page.goto("/app/season?season=2025-2026");
   const mark = page.getByRole("link", { name: "19 March 2026, Fictive Peak, 4 new" });
+  await expect(mark).toBeVisible();
+  // What stands beside the calendar is there first: it sets how far the page scrolls
+  await page.waitForLoadState("networkidle");
   await mark.focus();
   const before = await page.evaluate(() => window.scrollY);
   expect(before).toBeGreaterThan(0);
@@ -3118,7 +3389,7 @@ test.describe("navigation", () => {
     await page.goto("/app/more");
     await expect(page.getByRole("heading", { level: 1, name: "More" })).toBeVisible();
     const check = async () => {
-      for (const target of await page.locator("a, button, select").all()) {
+      for (const target of await page.locator("a:visible, button:visible, select:visible").all()) {
         const size = await target.boundingBox();
         expect(size?.height).toBeGreaterThanOrEqual(44);
         expect(size?.width).toBeGreaterThanOrEqual(44);
@@ -3494,11 +3765,10 @@ test.describe("navigation", () => {
     await expect(page.getByRole("main")).toContainText(said);
   });
 
-  test("from the totals to the most ridden, and on to a lift's own page with the same figures", async ({ page }) => {
+  test("from the areas to the most ridden, and on to a lift's own page with the same figures", async ({ page }) => {
     await page.goto("/app/areas");
-    const entry = page.getByRole("link", { name: "Most ridden lifts and pistes" });
+    const entry = page.getByRole("main").getByRole("link", { name: "Most ridden", exact: true });
     await expect(entry).toBeVisible();
-    // Also on a phone, where it shares its line with the share of the piste length
     expect((await entry.boundingBox())!.height).toBeGreaterThanOrEqual(44);
     await entry.click();
     await expect(page.getByRole("heading", { level: 1, name: "Most ridden" })).toBeFocused();
@@ -3757,7 +4027,7 @@ test.describe("navigation", () => {
     await expect(season).toHaveValue("2024-2025");
     await page.goBack();
     await listed();
-    await page.getByRole("link", { name: "Most ridden lifts and pistes" }).tap();
+    await page.getByRole("main").getByRole("link", { name: "Most ridden", exact: true }).tap();
     await expect(page).toHaveURL(/\/most-ridden\?season=2024-2025$/);
     await expect(season).toHaveValue("2024-2025");
     const first = page.locator("main ol li a").first();
@@ -3978,7 +4248,7 @@ test.describe("navigation", () => {
   test("every link in More answers 200", async ({ page }) => {
     await page.goto("/app/more");
     const links = page.getByRole("main").getByRole("link");
-    await expect(links).toHaveCount(11);
+    await expect(links).toHaveCount(12);
     for (const href of await links.evaluateAll((all) => all.map((link) => link.getAttribute("href")!))) {
       const response = await page.request.get(href);
       expect(response.status(), href).toBe(200);
@@ -5806,7 +6076,7 @@ for (const theme of ["light", "dark"] as const) {
       await expect(bar).toHaveAttribute("content", "#0f172a");
       await page.getByRole("link", { name: "Badges" }).click();
       await expect(bar).toHaveAttribute("content", theme === "dark" ? "#0f172a" : "#f8fafc");
-      await page.getByRole("navigation").getByRole("link", { name: "More" }).click();
+      await nav(page).getByRole("link", { name: "More" }).click();
       await expect(bar).toHaveAttribute("content", "#0f172a");
       // From 640 px there is no band
       await page.setViewportSize({ width: 640, height: 740 });
@@ -5815,7 +6085,7 @@ for (const theme of ["light", "dark"] as const) {
       await page.setViewportSize({ width: 320, height: 740 });
       await page.addStyleTag({ content: "html { font-size: 200% }" });
       for (const [name] of MAIN_PAGES) {
-        await page.getByRole("navigation").getByRole("link", { name: new RegExp(`^${name}$`, "i") }).click();
+        await nav(page).getByRole("link", { name: new RegExp(`^${name}$`, "i") }).click();
         await expect(page.locator(".sl-band h1")).toBeVisible();
         await expect(page.locator(".sl-back img")).toBeHidden();
         expect(await overflow(page), name).toBeLessThanOrEqual(0);
@@ -6303,7 +6573,7 @@ for (const theme of ["light", "dark"] as const) {
         // The last figure can be brought above the tab bar
         await toEnd(page);
         const last = (await page.locator("main > :last-child").boundingBox())!;
-        const bar = (await page.getByRole("navigation").boundingBox())!;
+        const bar = (await nav(page).boundingBox())!;
         expect(last.y + last.height).toBeLessThanOrEqual(bar.width < size.width ? size.height : bar.y);
       });
     }
@@ -6325,14 +6595,16 @@ for (const theme of ["light", "dark"] as const) {
 
 test("the season's page is reached from the days, and keeps its season through an area, Back and a reload", async ({ page }, info) => {
   await page.goto("/app/");
-  await page.getByRole("link", { name: "The season in full" }).click();
+  // Below 992 px the row of places has the way
+  const inFull = info.project.name === "desktop" ? "The season in full" : "Season";
+  await page.getByRole("main").getByRole("link", { name: inFull, exact: true }).click();
   await expect(page).toHaveURL(/\/app\/season$/);
   const heading = page.getByRole("heading", { level: 1 });
   await expect(heading).toHaveText("Season 2025/26");
   await expect(heading).toBeFocused();
   // In the rail the season has a place of its own
   const place = info.project.name === "desktop" ? "Season" : "Days";
-  await expect(page.getByRole("navigation").getByRole("link", { name: place })).toHaveAttribute("aria-current", "page");
+  await expect(nav(page).getByRole("link", { name: place })).toHaveAttribute("aria-current", "page");
   const season = page.getByRole("combobox", { name: "Period" });
   await expect(season).toHaveValue("this");
   await season.selectOption("2024-2025");
@@ -6588,11 +6860,13 @@ test.describe("the rail's own places", () => {
     expect(await overflow(page)).toBeLessThanOrEqual(0);
   });
 
-  test("the pages with a place of their own have no link up, and a resize brings both back without a reload", async ({ page }) => {
-    const rows = ["Badges", "Most ridden", "Trips"].map((name) => page.getByRole("main").getByRole("link", { name, exact: true }));
-    for (const [path, up, place, bar] of [
+  test("from 992 px no row of places, below it on each of the six, and a resize brings both back without a reload", async ({ page }) => {
+    const rows = ["Season", "Trips", "Badges", "Most ridden"].map((name) => page.getByRole("main").getByRole("link", { name, exact: true }));
+    for (const [path, group, place, bar] of [
+      ["/app/", "Your ski days", "Days", "Days"],
       ["/app/season", "Your ski days", "Season", "Days"],
-      ["/app/trips", "More", "Trips", "More"],
+      ["/app/trips", "Your ski days", "Trips", "Days"],
+      ["/app/areas", "Your ski areas", "Areas", "Areas"],
       ["/app/areas/badges", "Your ski areas", "Badges", "Areas"],
       ["/app/areas/most-ridden", "Your ski areas", "Most ridden", "Areas"],
     ] as const) {
@@ -6600,15 +6874,21 @@ test.describe("the rail's own places", () => {
       await page.goto(path);
       await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
       await page.evaluate(() => (document.body.dataset.same = ""));
-      const link = page.getByRole("main").getByRole("link", { name: up, exact: true });
-      await expect(link).toHaveCount(0);
+      const row = page.getByRole("navigation", { name: group, exact: true });
+      await expect(row).toHaveCount(0);
       await expect(marked(page)).toHaveText([place]);
       await page.setViewportSize({ width: 991, height: 600 });
-      await expect(link).toBeVisible();
+      await expect(row.getByRole("link")).toHaveCount(3);
+      await expect(row.locator("[aria-current=page]")).toHaveText([place]);
       await expect(nav(page).getByRole("link")).toHaveText(BAR);
       await expect(marked(page)).toHaveText([bar]);
+      // Neither the link one level up nor a second way to a place beside the row
+      await expect(page.locator("main > a")).toHaveCount(0);
+      await expect(page.getByRole("link", { name: "The season in full" })).toHaveCount(0);
+      // The season's own page keeps its link to the most ridden: its row has no place for them
+      await expect(page.locator("[data-totals] a:visible")).toHaveCount(0);
       await page.setViewportSize({ width: 992, height: 600 });
-      await expect(link).toHaveCount(0);
+      await expect(row).toHaveCount(0);
       await expect(marked(page)).toHaveText([place]);
       await expect(page.locator("body[data-same]")).toHaveCount(1);
     }
@@ -6620,11 +6900,38 @@ test.describe("the rail's own places", () => {
     for (const row of rows) await expect(row).toBeVisible();
   });
 
+  test("from 1100 to 1920 px no word of the two links in the totals is broken", async ({ page }) => {
+    await page.goto("/app/areas");
+    await expect(page.locator("main [data-totals]")).toBeVisible();
+    for (const width of [992, 1099, 1100, 1280, 1440, 1920]) {
+      await page.setViewportSize({ width, height: 800 });
+      for (const link of await page.locator('[data-totals] a span:visible').all()) {
+        expect(await brokenWords(link), `${width}`).toEqual([]);
+      }
+      expect(await page.locator("[data-totals] a").count()).toBe(2);
+      expect(await overflow(page), `${width}`).toBeLessThanOrEqual(0);
+    }
+  });
+
   test("a trip keeps its link to the trips", async ({ page }) => {
     await page.goto("/app/trips/999999");
     await expect(page.getByRole("main").getByRole("link", { name: "Your trips" })).toBeVisible();
   });
 });
+
+/** The words of an element that stand on more than one line. */
+const brokenWords = (locator: Locator) =>
+  locator.evaluate((element) => {
+    const node = element.firstChild!;
+    return [...node.textContent!.matchAll(/[^ -]+/g)]
+      .filter((word) => {
+        const range = document.createRange();
+        range.setStart(node, word.index);
+        range.setEnd(node, word.index + word[0].length);
+        return new Set([...range.getClientRects()].filter((at) => at.width > 1).map((at) => Math.round(at.top))).size > 1;
+      })
+      .map((word) => word[0]);
+  });
 
 const upTo = (page: Page, name: string) => page.getByRole("main").getByRole("link", { name, exact: true });
 const entry = (page: Page) => page.evaluate(() => window.history.state.idx as number);
@@ -6723,16 +7030,13 @@ test.describe("the link one level up", () => {
   });
 });
 
-/** Every page below the five places, with its link one level up. */
+/** Every page below the places, with its link one level up. */
 const SUB_PAGES: [string, string, string][] = [
-  ["season", "/app/season", "Your ski days"],
-  ["most-ridden", "/app/areas/most-ridden", "Your ski areas"],
   ["area", "/app/areas/1", "Your ski areas"],
   ["area-gone", "/app/areas/999999", "Your ski areas"],
   ["pass-gone", "/app/passes/999999", "Your passes"],
   ["pass-new", "/app/passes/new", "Your passes"],
   ["without", "/app/passes/without", "Your passes"],
-  ["trips", "/app/trips", "More"],
   ["trip-gone", "/app/trips/999999", "Your trips"],
   ["import", "/app/import", "More"],
   ["feedback", "/app/feedback", "More"],
@@ -6973,6 +7277,12 @@ const WIDE_PAGES = [
   },
   { name: "badges", path: "/app/areas/badges", first: "#near", second: "#earned", mock: (page: Page) => mockBadges(page) },
   { name: "trip", path: "/app/trips/1", first: "main h1", second: "main h2 >> text=Days", mock: (page: Page) => mockTrips(page) },
+  { name: "season", path: "/app/season?season=2025-2026", first: "main p.text-lg >> nth=0", second: "#recap-most", mock: (page: Page) => mockHighlights(page) },
+  { name: "season-all", path: "/app/season?season=all", first: "main p.text-lg >> nth=0", second: "#recap-most", mock: (page: Page) => mockHighlights(page) },
+  { name: "trips", path: "/app/trips", first: "main li >> nth=0", second: "main li >> nth=1", mock: (page: Page) => mockTrips(page) },
+  { name: "next", path: "/app/next", first: "[data-card]", second: "main h2:text-is('Then')", mock: (page: Page) => page.route(NEXT, (route) => route.fulfill({ json: manyNext })) },
+  { name: "passes", path: "/app/passes", first: "[data-card] >> nth=0", second: "[data-earlier]", mock: (page: Page) => page.route(PASSES, (route) => route.fulfill({ json: allPasses })) },
+  { name: "settings", path: "/app/settings", first: "main section >> nth=0", second: "main h2:text-is('Mails')", mock: (page: Page) => mockSettings(page) },
 ];
 
 /** Whether the second thing stands right of the first and not below it. */
@@ -7015,6 +7325,70 @@ for (const theme of ["light", "dark"] as const) {
   });
 }
 
+/** The widest of what `main` holds, through the wrappers that are gone from the layout. */
+const widest = (page: Page) =>
+  page.locator("main").evaluate((main) => {
+    const of = (element: Element): number =>
+      getComputedStyle(element).display === "contents" ? Math.max(0, ...[...element.children].map(of)) : element.getBoundingClientRect().width;
+    return Math.max(...[...main.children].map(of));
+  });
+
+/** Lists of `count` rows: the lines of a card, by the row's place. */
+const linesOf = (page: Page) =>
+  page.locator("main ul >> nth=0").evaluate((list) =>
+    [...list.children].map((row) => {
+      const at = row.getBoundingClientRect();
+      const style = getComputedStyle(row);
+      const link = row.firstElementChild!.getBoundingClientRect();
+      return { x: at.x, y: at.y, right: style.borderRightWidth, bottom: style.borderBottomWidth, filled: Math.abs(at.height - link.height - parseFloat(style.borderBottomWidth)) < 1 };
+    }),
+  );
+
+for (const count of [1, 2, 3, 60]) {
+  test(`a list of ${count} rows side by side: one line between two, none below the last`, async ({ page }, info) => {
+    test.skip(info.project.name !== "desktop", "sets its own window size");
+    const name = "Unterwegs-mit-der-ganzen-Verwandtschaft-im-Gletschergebiet";
+    await mockTrips(page, Array.from({ length: count }, (_, i) => tripRow(i + 1, "2026-02-14", "2026-02-20", 6, i % 4, i % 3 === 1 ? name : null)));
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto("/app/trips");
+    await expect(page.locator("main li")).toHaveCount(count);
+    const rows = await linesOf(page);
+    for (const [i, row] of rows.entries()) {
+      // Read from left to right
+      expect(row.x > rows[0]!.x).toBe(i % 2 === 1);
+      expect(row.filled).toBe(true);
+      expect(row.right).toBe(i % 2 === 0 && count > 1 ? "1px" : "0px");
+      expect(row.bottom).toBe(Math.floor(i / 2) === Math.floor((count - 1) / 2) ? "0px" : "1px");
+    }
+    expect(await overflow(page)).toBeLessThanOrEqual(0);
+  });
+}
+
+test("the title starts at the same place on every page, and a page of one part keeps to 42 rem there", async ({ page }, info) => {
+  test.skip(info.project.name !== "desktop", "sets its own window size");
+  await page.route(DAY_LIST, (route) => route.fulfill({ json: wideDays }));
+  await page.route(SEASON, (route) => route.fulfill({ json: seasonAnswer(every(160, 4, 22), every(165, 7, 18)) }));
+  await mockTrips(page);
+  await page.route(PASSES, (route) => route.fulfill({ json: [seasonPass()] }));
+  await page.route(NEXT, (route) => route.fulfill({ json: { ...manyNext, areas: manyNext.areas.slice(0, 1) } }));
+  await mockSettings(page);
+  for (const width of [1920, 1100]) {
+    await page.setViewportSize({ width, height: 900 });
+    const starts = new Set<number>();
+    for (const path of ["/app/", "/app/trips", "/app/settings", "/app/next", "/app/passes", "/app/more", "/app/feedback", "/app/passes/new", "/app/areas/badges"]) {
+      await page.goto(path);
+      const title = page.locator("main h1");
+      await expect(title).toBeVisible();
+      await expect(page.locator("main output", { hasText: "Loading" })).toHaveCount(0);
+      starts.add((await title.boundingBox())!.x);
+      if (["/app/next", "/app/passes", "/app/more", "/app/feedback", "/app/passes/new"].includes(path)) {
+        expect(await widest(page), path).toBeLessThanOrEqual(672);
+      }
+    }
+    expect([...starts]).toHaveLength(1);
+  }
+});
+
 test("days without a season card are one column of the usual width", async ({ page }, info) => {
   test.skip(info.project.name !== "desktop", "sets its own window size");
   await page.route(DAY_LIST, (route) => route.fulfill({ json: wideDays }));
@@ -7022,7 +7396,8 @@ test("days without a season card are one column of the usual width", async ({ pa
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto("/app/");
   await expect(page.getByRole("heading", { level: 2 }).first()).toBeVisible();
-  await expect.poll(async () => (await page.locator("main").boundingBox())!.width).toBe(672);
+  // The heading's row too, which `Lead` holds
+  await expect.poll(() => widest(page)).toBe(672);
 });
 
 /** Answers for the numbers asked, as the server would. */
@@ -7368,3 +7743,159 @@ for (const [device, setting, told] of [
     });
   });
 }
+
+const PAGES_WITH_ROW = [
+  ["days", "/app/", "Your ski days", "Days"],
+  ["season", "/app/season", "Your ski days", "Season"],
+  ["trips", "/app/trips", "Your ski days", "Trips"],
+  ["areas", "/app/areas", "Your ski areas", "Areas"],
+  ["badges", "/app/areas/badges", "Your ski areas", "Badges"],
+  ["most-ridden", "/app/areas/most-ridden", "Your ski areas", "Most ridden"],
+] as const;
+
+/** How the places of a row stand: their lines, whether icons show, and what is cut or leaves the window. */
+const rowShape = (row: Locator) =>
+  row.evaluate((element) => {
+    const links = [...element.querySelectorAll("a")];
+    return {
+      lines: new Set(links.map((link) => Math.round(link.getBoundingClientRect().top))).size,
+      icons: links.filter((link) => link.querySelector("svg")!.getClientRects().length).length,
+      low: links.filter((link) => link.getBoundingClientRect().height < 43.5).length,
+      narrow: links.filter((link) => link.getBoundingClientRect().width < 43.5).length,
+      cut: links.filter((link) => {
+        const { left, right } = link.getBoundingClientRect();
+        return left < 0 || right > document.documentElement.clientWidth || link.scrollWidth > link.clientWidth;
+      }).length,
+    };
+  });
+
+test.describe("the row of places", () => {
+  // oxlint-disable-next-line no-empty-pattern -- as in "navigation"
+  test.beforeEach(({}, info) => test.skip(info.project.name !== "phone", "below 992 px"));
+
+  for (const theme of ["light", "dark"] as const) {
+    test.describe(theme, () => {
+      test.use({ theme });
+      test("is the first of each of the six pages, with one place marked, and the bar marks its tab", async ({ page, checkScreen }) => {
+        await page.setViewportSize({ width: 390, height: 844 });
+        for (const [name, path, group, place] of PAGES_WITH_ROW) {
+          await page.goto(path);
+          await expect(page.getByRole("heading", { level: 1 }), name).toBeFocused();
+          const row = page.getByRole("navigation", { name: group, exact: true });
+          await expect(row.locator("[aria-current=page]"), name).toHaveText([place]);
+          await expect(marked(page), name).toHaveText([group === "Your ski days" ? "Days" : "Areas"]);
+          expect(await rowShape(row), name).toEqual({ lines: 1, icons: 3, low: 0, narrow: 0, cut: 0 });
+          await expect(page.getByRole("main").getByText("Loading…"), name).toHaveCount(0);
+          await expect(page.locator('[data-season="loading"]'), name).toHaveCount(0);
+          // The first control of the page, and the next after the heading
+          expect(
+            await page.locator("main").evaluate((main) => main.querySelector("a, button, input, select")!.closest("nav") !== null),
+            name,
+          ).toBe(true);
+          await checkScreen(`row-${name}`);
+        }
+      });
+
+      test("More has an icon in every row", async ({ page, checkScreen }) => {
+        await page.goto("/app/more");
+        const rows = page.getByRole("main").getByRole("listitem");
+        await expect(rows.first()).toHaveText("Season");
+        for (const row of await rows.all()) await expect(row.locator('svg[aria-hidden="true"]')).toBeVisible();
+        await checkScreen("row-more");
+        await page.setViewportSize({ width: 320, height: 640 });
+        await page.addStyleTag({ content: "html { font-size: 200% }" });
+        expect(await overflow(page)).toBeLessThanOrEqual(0);
+        for (const row of await rows.all()) await expect(row.locator("svg")).toBeHidden();
+      });
+    });
+  }
+
+  test("is on no other page, and not on the welcome", async ({ page }) => {
+    const rows = page.getByRole("main").getByRole("navigation");
+    for (const path of ["/app/more", "/app/next", "/app/passes", "/app/trips/999999", "/app/areas/1", "/app/days/999999"]) {
+      await page.goto(path);
+      await expect(page.getByRole("heading", { level: 1 }), path).toBeFocused();
+      await expect(rows, path).toHaveCount(0);
+    }
+    await page.route("**/api/v1/days?*", (route) => route.fulfill({ json: { items: [], count: 0 } }));
+    await page.goto("/app/");
+    await expect(page.getByText("Add your first day")).toBeVisible();
+    await expect(rows).toHaveCount(0);
+  });
+
+  test("a trip marks Days in the bar", async ({ page }) => {
+    await page.goto("/app/trips/999999");
+    await expect(marked(page)).toHaveText(["Days"]);
+  });
+
+  for (const width of [360, 320]) {
+    test(`at ${width} px one line ${width === 360 ? "with" : "without"} icons; with twice the text size nothing is cut`, async ({ page }) => {
+      await page.setViewportSize({ width, height: 740 });
+      for (const [name, path, group] of PAGES_WITH_ROW) {
+        await page.goto(path);
+        const row = page.getByRole("navigation", { name: group, exact: true });
+        await expect(page.getByRole("heading", { level: 1 }), name).toBeFocused();
+        expect(await rowShape(row), name).toEqual({ lines: 1, icons: width === 360 ? 3 : 0, low: 0, narrow: 0, cut: 0 });
+        if (width === 360) continue;
+        await page.addStyleTag({ content: "html { font-size: 200% }" });
+        expect(await overflow(page), name).toBeLessThanOrEqual(0);
+        expect(await rowShape(row), name).toMatchObject({ icons: 0, low: 0, narrow: 0, cut: 0 });
+      }
+    });
+  }
+
+  test("from the areas with sorting and place to the badges and back: both are kept", async ({ page }) => {
+    await page.setViewportSize({ width: 360, height: 500 });
+    await page.goto("/app/areas?sort=name");
+    await expect(page.locator("main li a").first()).toBeVisible();
+    await expect(page.getByRole("heading", { level: 1 })).toBeFocused();
+    await page.evaluate(() => window.scrollTo(0, 30));
+    const place = await page.evaluate(() => window.scrollY);
+    expect(place).toBe(30);
+    const row = page.getByRole("navigation", { name: "Your ski areas", exact: true });
+    // Not `click`, which would scroll the row into view first
+    await row.getByRole("link", { name: "Badges" }).dispatchEvent("click");
+    await expect(page.getByRole("heading", { level: 1, name: "Badges" })).toBeFocused();
+    await row.getByRole("link", { name: "Areas" }).dispatchEvent("click");
+    await expect(page).toHaveURL(/\/app\/areas\?sort=name$/);
+    await expect(page.getByRole("heading", { level: 1 })).toBeFocused();
+    await expect.poll(() => page.evaluate(() => window.scrollY)).toBe(place);
+    expect(await entry(page)).toBe(0);
+  });
+
+  test("opened on the badges, its first place leads to the areas", async ({ page }) => {
+    await page.goto("/app/areas/badges");
+    await page.getByRole("main").getByRole("link", { name: "Areas", exact: true }).click();
+    await expect(page).toHaveURL(/\/app\/areas$/);
+    expect(await entry(page)).toBe(1);
+  });
+
+  test("a season chosen on the areas is kept to the most ridden and back, also one chosen there", async ({ page }) => {
+    await page.goto("/app/areas?sort=name");
+    const season = page.getByRole("combobox", { name: "Period" });
+    await season.selectOption("2024-2025");
+    await expect(page).toHaveURL(/season=2024-2025/);
+    const row = page.getByRole("navigation", { name: "Your ski areas", exact: true });
+    await row.getByRole("link", { name: "Most ridden" }).click();
+    await expect(page).toHaveURL(/\/most-ridden\?season=2024-2025$/);
+    await expect(season).toHaveValue("2024-2025");
+    await row.getByRole("link", { name: "Areas" }).click();
+    await expect(page).toHaveURL(/\/app\/areas\?sort=name&season=2024-2025$/);
+    await expect(season).toHaveValue("2024-2025");
+    expect(await entry(page)).toBe(0);
+    await row.getByRole("link", { name: "Most ridden" }).click();
+    await season.selectOption("this");
+    await expect(page).toHaveURL(/season=this/);
+    await row.getByRole("link", { name: "Areas" }).click();
+    await expect(page).toHaveURL(/\/app\/areas\?sort=name&season=this$/);
+    await expect(season).toHaveValue("this");
+  });
+
+  test("with forced colours only the shown place has its line", async ({ page }) => {
+    await page.emulateMedia({ forcedColors: "active" });
+    await page.goto("/app/areas/badges");
+    const lines = page.getByRole("main").getByRole("navigation").getByRole("link");
+    await expect(lines).toHaveCount(3);
+    expect(await lines.evaluateAll((all) => all.map((link) => getComputedStyle(link).borderBottomWidth))).toEqual(["0px", "2px", "0px"]);
+  });
+});

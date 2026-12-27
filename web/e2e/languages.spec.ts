@@ -64,8 +64,9 @@ type Ids = Awaited<ReturnType<typeof askIds>>;
 // `mock`: answers that the seeded account doesn't have
 // `open`: what to tap first
 // `staff`: the account is one of staff
+// `polar`: `/me` offers Polar
 // `words`: short labels whose words must stay whole, at both widths; with `large` also at twice the text size
-type Screen = { name: string; path: (ids: Ids) => string; shows: string; mock?: Record<string, unknown>; open?: (page: Page) => Promise<void>; words?: string; large?: boolean; staff?: boolean };
+type Screen = { name: string; path: (ids: Ids) => string; shows: string; mock?: Record<string, unknown>; open?: (page: Page) => Promise<void>; words?: string; large?: boolean; staff?: boolean; polar?: boolean };
 
 const answered = "main :is(section, ul, ol, table, form, [role=status]) >> visible=true";
 
@@ -126,6 +127,7 @@ const SCREENS: Screen[] = [
           { id: 1, provider: "strava", start: "2026-01-10T08:30:00Z", strava_url: "https://www.strava.com/activities/1", deleted_on: "2026-01-14T12:00:00Z" },
           { id: 2, provider: "file", start: "2025-12-28T08:30:00Z", strava_url: null, deleted_on: "2026-01-02T12:00:00Z" },
           { id: 3, provider: "strava", start: null, strava_url: "https://www.strava.com/activities/3", deleted_on: "2025-12-20T12:00:00Z" },
+          { id: 4, provider: "polar", start: "2025-12-14T08:30:00Z", strava_url: null, deleted_on: "2025-12-19T12:00:00Z" },
         ],
       },
     },
@@ -135,6 +137,15 @@ const SCREENS: Screen[] = [
     path: () => "/app/settings/strava",
     shows: "main button",
     mock: { strava: strava({ may_write: true, may_read_private: true, missing: ["read", "write"], has_password: false }) },
+  },
+  {
+    name: "polar",
+    path: () => "/app/settings/polar",
+    shows: "main button",
+    polar: true,
+    mock: {
+      polar: { connected: true, connected_on: "2026-03-01T10:00:00Z", last_looked_on: null, reconnect: true, history_running: false, history_from: null, days: 3, removing: false, first_import_days: 365 },
+    },
   },
   { name: "feedback", path: () => "/app/feedback", shows: "main form" },
   { name: "not-found", path: () => "/app/nope", shows: "main h1" },
@@ -291,12 +302,12 @@ for (const language of ["de", "fr"] as const) {
       await api.dispose();
     });
 
-    for (const { name, path, shows, mock, open, words, large, staff } of SCREENS) {
+    for (const { name, path, shows, mock, open, words, large, staff, polar } of SCREENS) {
       test(`${language}: ${name}`, async ({ page, checkScreen }) => {
         const ids = await seeded(page);
         for (const [url, json] of Object.entries(mock ?? {})) await page.route(`**/api/v1/${url}`, (route) => route.fulfill({ json }));
-        if (staff) {
-          const me = { ...(await read(page, "me")), flags: { beta_tester: false, staff } };
+        if (staff || polar) {
+          const me = { ...(await read(page, "me")), flags: { beta_tester: false, staff: !!staff }, ...(polar && { polar: "connected" }) };
           await page.route("**/api/v1/me", (route) => route.fulfill({ json: me }));
         }
         const settled = apiReads(page);
@@ -329,6 +340,44 @@ for (const language of ["de", "fr"] as const) {
         }
       });
     }
+
+    test(`${language}: the row of places is one line, with icons at 360 px and without at 320 px`, async ({ page }) => {
+      for (const path of ["/app/", "/app/season", "/app/trips", "/app/areas", "/app/areas/badges", "/app/areas/most-ridden"]) {
+        const row = page.locator("main nav a");
+        for (const [width, size] of [[360, "100%"], [320, "100%"], [320, "200%"]] as const) {
+          await page.setViewportSize({ width, height: 740 });
+          await page.goto(path);
+          await expect(page.locator("html")).toHaveAttribute("lang", language);
+          await expect(row).toHaveCount(3);
+          await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
+          await page.evaluate((to) => void (document.documentElement.style.fontSize = to), size);
+          const shape = await row.evaluateAll((links) => ({
+            lines: new Set(links.map((link) => Math.round(link.getBoundingClientRect().top))).size,
+            icons: links.filter((link) => link.querySelector("svg")!.getClientRects().length).length,
+            cut: links.filter(
+              (link) => link.getBoundingClientRect().right > document.documentElement.clientWidth || link.scrollWidth > link.clientWidth,
+            ).length,
+          }));
+          const at = `${path} ${width} ${size}`;
+          // With large text the row wraps before anything is cut
+          if (size === "200%") expect(shape, at).toMatchObject({ icons: 0, cut: 0 });
+          else expect(shape, at).toEqual({ lines: 1, icons: width === 360 ? 3 : 0, cut: 0 });
+          expect(await overflow(page), at).toBeLessThanOrEqual(0);
+          if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/${language}-row-${path.split("/").at(-1)}-${width}-${size.slice(0, -1)}.png` });
+        }
+      }
+    });
+
+    test(`${language}: from 1100 to 1920 px no word of the two links in the totals is broken`, async ({ page }) => {
+      await page.goto("/app/areas");
+      await expect(page.locator("html")).toHaveAttribute("lang", language);
+      await expect(page.locator("main [data-totals] a")).toHaveCount(2);
+      for (const width of [992, 1099, 1100, 1280, 1440, 1920]) {
+        await page.setViewportSize({ width, height: 800 });
+        expect(await broken(page, "main [data-totals] a span:not(.sm\\:hidden)"), `${width}`).toEqual([]);
+        expect(await overflow(page), `${width}`).toBeLessThanOrEqual(0);
+      }
+    });
 
     test(`${language}: the rail's nine places fit a low window, their words uncut`, async ({ page }) => {
       await page.setViewportSize({ width: 992, height: 600 });

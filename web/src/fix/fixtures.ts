@@ -24,6 +24,7 @@ export const fixDay = (change: Partial<Day> = {}): Day => ({
   season_pass: null,
   season_pass_id: null,
   corrected: false,
+  from_polar: false,
   strava_url: null,
   uncovered_start: null,
   device: null,

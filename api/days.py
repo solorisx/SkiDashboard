@@ -5,7 +5,7 @@ from collections import defaultdict
 from typing import Literal
 
 from django.contrib.gis.db.models.functions import Area
-from django.db.models import BigIntegerField, Case, F, Func, OuterRef, Subquery, Value, When
+from django.db.models import BigIntegerField, Case, Exists, F, Func, OuterRef, Subquery, Value, When
 from django.db.models.functions import Cast
 from django.http import Http404
 from ninja import Schema, Status
@@ -15,7 +15,7 @@ from activities.badges import BADGE_CONFIGS, shown
 from activities.delete_day import delete_day
 from activities.ride_edits import Busy
 from activities.devices import shown_device
-from activities.models import Activity, ActivityBadge, Lap, LiftRide, PisteRide, Trip
+from activities.models import Activity, ActivityBadge, ActivitySource, Lap, LiftRide, PisteRide, Trip
 from activities.utils.seasons import activity_timezone, local_date
 from core.premium import get_current_season_label, is_premium_user
 from cost.models import SeasonPass
@@ -143,6 +143,7 @@ class DayOut(DayRow):
     season_pass: str | None
     season_pass_id: int | None
     corrected: bool
+    from_polar: bool  # made from Polar's data, not only holding a copy of it
     strava_url: str | None
     uncovered_start: StartPoint | None
 
@@ -352,7 +353,10 @@ def list_days(
 
 def _day(request, day_id):
     """The user's activity, or 404; 403 ``plan_limit`` for a season outside the plan."""
-    activity = _activities(request).filter(pk=day_id).first()
+    polar = request.scope.mine(Activity).filter(
+        pk=OuterRef("pk"), sources__provider=ActivitySource.Provider.POLAR, sources__canonical=True
+    )
+    activity = _activities(request).annotate(from_polar=Exists(polar)).filter(pk=day_id).first()
     if activity is None:
         raise Http404
     if not is_premium_user(request.user):
@@ -513,6 +517,7 @@ def get_day(request, day_id: int):
         "badges": _badges(request.scope, activity, figures["area"]),
         **_season_pass(request, activity),
         "corrected": activity.manually_modified,
+        "from_polar": activity.from_polar,
         "strava_url": activity.get_strava_url(),
         "uncovered_start": {"lat": round(start.y, 2), "lon": round(start.x, 2)} if uncovered else None,
     }

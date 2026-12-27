@@ -1,8 +1,9 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useRef } from "react";
+import { useId, useRef } from "react";
 import { Link } from "react-router";
 
 import { ApiError } from "../api/client";
+import { meQuery } from "../api/me";
 import { deletedDaysQuery, type Restored, restoreDeletedDay } from "../api/settings";
 import { action, Failed, Heading, link, Loading, Page } from "../app/ui";
 import { deviceZone, formatDate, formatTime } from "../format";
@@ -11,10 +12,14 @@ import { t, tn } from "../messages/settings";
 
 const card = "mt-3 rounded-xl border border-border bg-bg-card px-[min(1rem,4vw)] py-4";
 
-/** What came of a try, as said in the row. */
-function said(restored: Restored | undefined, error: unknown): string {
+type Polar = components["schemas"]["MeOut"]["polar"];
+// What a freed day from Polar waits for: by whether Polar can be connected
+const freed = { connected: "deleted.polarSoon", available: "deleted.polarConnect", off: "deleted.free" } as const;
+
+/** What came of a try, as said in the row. `polar`: of a day from Polar, how Polar stands. */
+function said(restored: Restored | undefined, error: unknown, polar: Polar | undefined): string {
   if (restored) {
-    if ("result" in restored) return t(`deleted.${restored.result}`);
+    if ("result" in restored) return t(polar && restored.result === "unblocked" ? freed[polar] : `deleted.${restored.result}`);
     return restored.again ? t("deleted.again", { time: formatTime(new Date(restored.again), deviceZone()) }) : t("deleted.againLater");
   }
   if (!error) return "";
@@ -26,6 +31,10 @@ function said(restored: Restored | undefined, error: unknown): string {
 function Row({ day }: { day: components["schemas"]["DeletedDay"] }) {
   const date = formatDate(day.deleted_on, deviceZone());
   const client = useQueryClient();
+  const me = useQuery(meQuery);
+  const polar = day.provider === "polar" ? (me.data?.polar ?? "off") : undefined;
+  // Days deleted on one date have buttons of one name: the day tells them apart
+  const of = useId();
   // Set at once, so that a second click doesn't send again before the page has shown the first
   const sending = useRef(false);
   const restore = useMutation({
@@ -41,7 +50,7 @@ function Row({ day }: { day: components["schemas"]["DeletedDay"] }) {
   });
   const done = restore.data !== undefined && "result" in restore.data;
   const unblocked = restore.data !== undefined && "result" in restore.data && restore.data.result === "unblocked";
-  const text = said(restore.data, restore.error);
+  const text = said(restore.data, restore.error, polar);
   const press = () => {
     if (done || sending.current) return;
     sending.current = true;
@@ -49,7 +58,7 @@ function Row({ day }: { day: components["schemas"]["DeletedDay"] }) {
   };
   return (
     <li className={card}>
-      {day.start && <p className="font-semibold">{t("deleted.day", { date: formatDate(day.start, deviceZone()) })}</p>}
+      {day.start && <p id={of} className="font-semibold">{t("deleted.day", { date: formatDate(day.start, deviceZone()) })}</p>}
       <p className={day.start ? "" : "font-semibold"}>{t("deleted.on", { date })}</p>
       <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 pt-2">
         {day.strava_url && (
@@ -58,12 +67,14 @@ function Row({ day }: { day: components["schemas"]["DeletedDay"] }) {
           </a>
         )}
         {day.provider === "file" && <p>{t("deleted.file")}</p>}
+        {polar && <p>{t("deleted.polar")}</p>}
         {/* Stays after it has worked, with the focus on it */}
         <button
           type="button"
           className={`${action} ${done || restore.isPending ? "opacity-60" : ""}`}
           aria-disabled={done || restore.isPending || undefined}
           aria-label={t("deleted.restoreNamed", { date })}
+          aria-describedby={day.start ? of : undefined}
           onClick={press}
         >
           {t(restore.isPending ? "deleted.restoring" : "deleted.restore")}
@@ -71,9 +82,14 @@ function Row({ day }: { day: components["schemas"]["DeletedDay"] }) {
       </div>
       {/* There while empty, so that what comes is announced */}
       <output className={text ? "block pt-2 text-sm font-semibold" : "sr-only"}>{restore.isPending ? "" : text}</output>
-      {unblocked && (
+      {unblocked && !polar && (
         <Link className={link} to="/import">
           {t("deleted.import")}
+        </Link>
+      )}
+      {unblocked && polar === "available" && (
+        <Link className={link} to="/settings/polar">
+          {t("deleted.connectPolar")}
         </Link>
       )}
     </li>

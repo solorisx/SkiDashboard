@@ -646,10 +646,10 @@ CASES = {
     ("PATCH", "/api/v1/strava"): Case(
         make=with_strava, shared_setup=all_linked, plain={"body.may_write": False, "body.may_read_private": False}
     ),
-    ("DELETE", "/api/v1/strava"): Case(make=with_strava, shared_setup=all_disconnectable),
+    ("DELETE", "/api/v1/strava"): Case(make=with_strava, shared_setup=all_disconnectable, plain={"query.days": True}),
     ("POST", "/api/v1/strava/sync"): Case(make=with_strava, shared_setup=all_linked),
     ("GET", "/api/v1/polar"): Case(make=connect_polar, shared_setup=no_polar),
-    ("DELETE", "/api/v1/polar"): Case(make=connect_polar, shared_setup=no_polar),
+    ("DELETE", "/api/v1/polar"): Case(make=connect_polar, shared_setup=no_polar, plain={"query.days": True}),
     ("POST", "/api/v1/polar/connect"): Case(make=plain_make),
     ("POST", "/api/v1/polar/look"): Case(make=plain_make, shared_setup=all_on_polar, plain={"body.reason": "opened"}),
     ("POST", "/api/v1/feedback"): Case(make=plain_make, plain={"body.text": "Walk", "body.page": "/"}),
@@ -680,6 +680,10 @@ class RealApiWalk(TestCase):
         look = patch("activities.tasks.look_at_polar_task.apply_async")
         look.start()
         self.addCleanup(look.stop)
+        # Nor a removal of days
+        removal = patch("activities.tasks.remove_source_task.delay")
+        removal.start()
+        self.addCleanup(removal.stop)
         # A disconnect revokes nothing: there is no token, and no way out
         revoke = patch("activities.strava_link.disconnect_strava", return_value=True)
         revoke.start()

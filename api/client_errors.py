@@ -65,6 +65,7 @@ class ClientErrorIn(Schema):
         "/settings",
         "/settings/deleted-days",
         "/settings/strava",
+        "/settings/polar",
         "*",
     ]
     # The folders of a language and of what isn't stored, and no other "/": the name cannot leave the asset folder

@@ -7,6 +7,7 @@ export const remove: Texts<typeof english> = {
   "delete.open": "Supprimer cette journée",
   "delete.title": "Supprimer la journée du {date} ?",
   "delete.text": "Ses remontées et ses pistes ne compteront plus.",
+  "delete.polar": "Elle reste chez Polar et ne sera plus importée. Tout fichier que vous avez ajouté pour elle est aussi supprimé. Pour la récupérer, restaurez-la sous Réglages, Journées supprimées. Le nom que vous lui avez donné et les trajets que vous avez corrigés ne reviennent pas.",
   "delete.strava":
     "Elle reste sur Strava et ne sera plus importée. Tout fichier que vous avez ajouté pour elle est aussi supprimé. Pour la récupérer, restaurez-la sous Réglages, Journées supprimées, et ajoutez à nouveau ce fichier. Le nom que vous lui avez donné et les trajets que vous avez corrigés ne reviennent pas.",
   "delete.file":

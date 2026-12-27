@@ -50,6 +50,13 @@ export function App() {
   useEffect(() => void (season && import("../offline/ahead").then((ahead) => ahead.start(season)).catch(() => {})), [season]);
   const unset = me.data?.time_zone === "UTC";
   useEffect(() => void (unset && import("./detectZone").then((zone) => zone.detect(client)).catch(() => {})), [unset, client]);
+  const polar = me.data?.polar === "connected";
+  useEffect(() => {
+    if (!polar) return;
+    const watching = import("./polarLook").then((look) => look.watch());
+    watching.catch(() => {});
+    return () => void watching.then((stop) => stop(), () => {});
+  }, [polar]);
   const location = useLocation();
   const { pathname } = location;
   // For the link one level up: what the history holds. Each entry, also one with the same path
@@ -80,11 +87,19 @@ export function App() {
           <div className="flex-1">
             <Outlet />
           </div>
-          {!/^\/feedback\/?$/.test(pathname) && (
+          {/* One paragraph for both: beside a map it has its place under the text (styles.css) */}
+          {(me.data.polar_days || !/^\/feedback\/?$/.test(pathname)) && (
             <p className="px-4 pb-2 text-center">
-              <Link to="/feedback" state={{ from: pathname }} className={`${link} text-sm`} style={{ color: "var(--sl-text-muted)" }}>
-                {t("feedback.link")}
-              </Link>
+              {me.data.polar_days && (
+                <span data-credit className="block pb-2 text-sm text-text-muted">
+                  {t("app.polarCredit")}
+                </span>
+              )}
+              {!/^\/feedback\/?$/.test(pathname) && (
+                <Link to="/feedback" state={{ from: pathname }} className={`${link} text-sm`} style={{ color: "var(--sl-text-muted)" }}>
+                  {t("feedback.link")}
+                </Link>
+              )}
             </p>
           )}
         </Frame>

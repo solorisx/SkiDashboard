@@ -8,6 +8,7 @@ import { t } from "../messages";
 import { signedOut } from "../offline/wipe";
 import { Lead } from "./look";
 import { Mark } from "./Mark";
+import { PLACES, Sign } from "./Nav";
 import { Heading, link, Page } from "./ui";
 import { lastWidth } from "./width";
 
@@ -20,12 +21,14 @@ const ABOUT = [
 ];
 // Screens of this app, above signing out
 const HERE = [
-  ["/settings", t("more.settings")],
-  ["/feedback", t("feedback.title")],
+  // Two sliders
+  ["/settings", t("more.settings"), "M4 7h8M18 7h2M4 17h2M12 17h8M12 7a3 3 0 1 0 6 0a3 3 0 1 0-6 0M6 17a3 3 0 1 0 6 0a3 3 0 1 0-6 0"],
+  // A speech bubble
+  ["/feedback", t("feedback.title"), "M4 4h16v12H10l-5 4v-4H4Z"],
 ] as const;
 
 const row =
-  "flex min-h-14 items-center px-4 font-semibold focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-link";
+  "flex min-h-14 items-center gap-3 px-4 font-semibold focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-link";
 
 /**
  * With a signal a link to the page that only asks: its answer signs out, and has the device cleared, here and in the
@@ -48,6 +51,9 @@ function SignOut() {
   return (
     asked ?? (
       <a className={row} href={href} onClick={ask}>
+        <Sign>
+          <path d="M10 4H4v16h6M9 12h12M17 8l4 4-4 4" />
+        </Sign>
         {t("more.signOut")}
       </a>
     )
@@ -65,33 +71,32 @@ export function MorePage() {
           {t("nav.more")}
         </Heading>
       </Lead>
-      <ul className="rounded-xl border border-border bg-bg-card">
-        {/* From 992 px these two and the trips are in the rail */}
-        <li className="min-[992px]:hidden">
-          <Link className={row} to="/areas/badges">
-            {t("badges.title")}
-          </Link>
-        </li>
-        <li className="border-t border-border min-[992px]:hidden">
-          <Link className={row} to="/areas/most-ridden">
-            {t("most.title")}
-          </Link>
-        </li>
-        <li className="border-t border-border min-[992px]:border-t-0">
+      <ul className="@container rounded-xl border border-border bg-bg-card">
+        {/* From 992 px these are in the rail */}
+        {PLACES.filter((place) => place.of).map(({ to, label, stroke, icon }) => (
+          <li key={to} className="border-b border-border min-[992px]:hidden">
+            <Link className={row} to={to}>
+              <Sign stroke={stroke}>{icon}</Sign>
+              {label}
+            </Link>
+          </li>
+        ))}
+        <li>
           <Link className={row} to="/import">
+            <Sign>
+              <path d="M12 3v12M7 10l5 5 5-5M4 17v4h16v-4" />
+            </Sign>
             {t("more.import")}
           </Link>
         </li>
-        <li className="border-t border-border min-[992px]:hidden">
-          <Link className={row} to="/trips">
-            {t("more.trips")}
-          </Link>
-        </li>
       </ul>
-      <ul className="mt-6 rounded-xl border border-border bg-bg-card">
-        {HERE.map(([to, label]) => (
+      <ul className="@container mt-6 rounded-xl border border-border bg-bg-card">
+        {HERE.map(([to, label, d]) => (
           <li key={to} className="border-b border-border">
             <Link className={row} to={to}>
+              <Sign>
+                <path d={d} />
+              </Sign>
               {label}
             </Link>
           </li>

@@ -14,7 +14,7 @@ import { navigation as page } from "./worker";
 
 vi.mock("../days/DayMap", () => ({ DayMap: () => null }));
 
-const me = { id: 1, display_name: "Lea", theme: "dark", time_zone: "Europe/Zurich", flags: { beta_tester: false, staff: true } };
+const me = { id: 1, display_name: "Lea", theme: "dark", time_zone: "Europe/Zurich", flags: { beta_tester: false, staff: true }, polar: "available" };
 
 const row = {
   id: 7,
@@ -327,6 +327,7 @@ describe.each([
     "/settings",
     "/settings/deleted-days",
     "/settings/strava",
+    "/settings/polar",
   ])("%s starts with its link one level up", async (path) => {
     vi.stubGlobal("fetch", async (request: Request) => (new URL(request.url).pathname === "/api/v1/me" ? Response.json(me) : answer()));
     client = createQueryClient();
@@ -449,4 +450,21 @@ describe("an account without a time zone", () => {
     expect(sent).toEqual([]);
     vi.restoreAllMocks();
   });
+});
+
+const credits = () => screen.queryAllByText(t("app.polarCredit"));
+
+test.each(["/", "/days/7", "/more", "/feedback", "/nowhere"])("%s: with a day from Polar it is credited once, above the feedback link", async (path) => {
+  show(200, { ...me, polar: "off", polar_days: true }, path);
+  await vi.waitFor(() => expect(credits()).toHaveLength(1));
+  const feedback = screen.queryByRole("link", { name: t("feedback.link") });
+  expect(feedback === null).toBe(path === "/feedback");
+  // In one paragraph, the credit first
+  expect(credits()[0]!.nextElementSibling).toBe(feedback);
+});
+
+test.each(["/", "/feedback"])("%s: without one Polar is nowhere named", async (path) => {
+  show(200, { ...me, polar: "connected", polar_days: false }, path);
+  await screen.findAllByRole("navigation");
+  expect(credits()).toEqual([]);
 });

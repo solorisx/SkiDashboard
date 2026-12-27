@@ -59,6 +59,11 @@ test("leads to the season's page once it has a ski day", () => {
   expect(screen.queryByRole("link")).toBeNull();
 });
 
+test("that way is from 992 px only: below, the row of places has it", () => {
+  show(season(3, 1));
+  expect(screen.getByRole("link", { name: t("season.inFull") }).className).toContain("max-[992px]:hidden");
+});
+
 test("no card without a day in either season", () => {
   expect(show(season(0, null)).textContent).toBe("");
 });
@@ -92,4 +97,11 @@ test("keeps its room while loading, and offers the request again when it failed"
   expect(screen.getByRole("alert").textContent).toContain(t("season.error"));
   fireEvent.click(screen.getByRole("button", { name: t("app.retry") }));
   expect(refetch).toHaveBeenCalledOnce();
+});
+
+test("while loading it keeps the room of the card, which from 992 px has the link at its end", () => {
+  show(undefined, { isPending: true });
+  const room = document.querySelector('[data-season="loading"]')!.className.split(" ");
+  // Each below 992 px ends there: else `sm:` would win over the height from 992 px
+  expect(room.filter((name) => /(^|:)h-/.test(name))).toEqual(["h-72", "sm:max-[992px]:h-62", "min-[992px]:h-70"]);
 });

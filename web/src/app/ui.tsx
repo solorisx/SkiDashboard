@@ -19,6 +19,13 @@ export const secondary =
 export const danger = "text-danger-text";
 
 /*
+ * From 1100 px all pages share one frame, so that the title starts at the same place. Without `wide` what stands in it
+ * keeps 42 rem, at the left; from 640 px the wrappers of `Lead` are gone from the layout, so what they hold is named too.
+ */
+const frame = "side:w-full side:max-w-[90rem] side:px-8";
+const narrow = "side:*:max-w-2xl side:[&>.sl-band>div>*]:max-w-2xl";
+
+/*
  * Two columns from 1100 px, on a `wide` page. Told by the room in rem, not by the window alone, so that large text gets
  * one column. The order in the code is that of the phone.
  */
@@ -32,15 +39,27 @@ export const columns = {
   equal: `${beside} @min-[56rem]:grid-cols-2`,
 };
 
+/** A card of rows, two side by side where the card itself has the room, read from left to right. */
+export function Rows({ children, className = "" }: { children: ReactNode; className?: string }) {
+  return (
+    <div className={`@container ${className}`}>
+      {/* A row fills its cell; not under the query, which would ask the row itself. One line between two, none below the last pair */}
+      <ul className="rounded-xl border border-border bg-bg-card @min-[52rem]:grid @min-[52rem]:grid-cols-2 @min-[52rem]:*:flex @min-[52rem]:*:flex-col *:*:grow @min-[52rem]:[&>:nth-child(odd):not(:only-child)]:border-r @min-[52rem]:[&>:nth-last-child(2):nth-child(odd)]:border-b-0">
+        {children}
+      </ul>
+    </div>
+  );
+}
+
 /**
  * A screen's `main`, with the link one level up first where the page has a parent (app/up.tsx), or `up` of its own.
- * `wide`: the page has two columns (`columns`), and from 1100 px the room for them.
+ * `wide`: the page has two columns (`columns`) or `Rows`, and from 1100 px all of the frame.
  */
 export function Page({ children, up, wide }: { children: ReactNode; up?: Parent | undefined; wide?: boolean }) {
   // Signing out without a signal shows its screen without the router
   const routed = useInRouterContext();
   return (
-    <main className={`mx-auto max-w-2xl px-4 pt-4 pb-12 wrap-anywhere ${wide ? "side:@container side:w-full side:max-w-6xl" : ""}`}>
+    <main className={`mx-auto max-w-2xl px-4 pt-4 pb-12 wrap-anywhere ${frame} ${wide ? "side:@container" : narrow}`}>
       {up ? <Up {...up} /> : routed && <PageUp />}
       {children}
     </main>

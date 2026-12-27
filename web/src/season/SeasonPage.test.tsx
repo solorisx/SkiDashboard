@@ -512,3 +512,24 @@ test("coming back to the window doesn't ask for them again", async () => {
     focusManager.setFocused(undefined);
   }
 });
+
+const fills = () => screen.getByRole("main").classList.contains("side:@container");
+/** The parts side by side, each as the text of its headings. */
+const parts = () => [...document.querySelectorAll("main > div > div")].map((part) => [...part.querySelectorAll("h2")].map((h2) => h2.textContent));
+
+test("two columns with ski days: the areas right of the best days, which stand first", async () => {
+  show("/season?season=2025-2026");
+  expect(fills()).toBe(false);
+  await vi.waitFor(() => expect(rows().length).toBeGreaterThan(0));
+  expect(fills()).toBe(true);
+  const [left, right] = parts();
+  expect(left!.join()).not.toContain(t("recap.areas"));
+  expect(right).toContain(t("recap.areas"));
+  expect(records()[0]!.compareDocumentPosition(rows()[0]!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+});
+
+test.each([["a season", "/season?season=2025-2026"], ["all seasons", "/season?season=all"]])("one column without a ski day: %s", async (_, address) => {
+  show(address, () => Response.json(noRecap("2025-2026")));
+  await vi.waitFor(() => expect(main()).toContain(t(address.endsWith("all") ? "recap.noneYet" : "recap.none")));
+  expect(fills()).toBe(false);
+});

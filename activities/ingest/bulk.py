@@ -142,9 +142,10 @@ def _import_next(after_user: int) -> tuple[int, bool]:
     busy = False
     if tries >= MAX_TRIES:
         logger.error("Bulk import: upload %s did not finish %s times, giving up", pk, tries)
-        _pending().filter(pk=pk).update(
-            status=UploadedFile.Status.FAILED, error=MSG_STALE, data=b"", processed_on=timezone.now()
-        )
+        failed = {"status": UploadedFile.Status.FAILED, "error": MSG_STALE}
+        # A kept file (``processed_on`` set already) keeps its data: ``requeue_lost`` tries it again
+        _pending().filter(pk=pk, processed_on__isnull=False).update(**failed, processed_on=timezone.now())
+        _pending().filter(pk=pk).update(**failed, data=b"", processed_on=timezone.now())
     else:
         # Written before the import and without expiry: it must outlive a killed worker
         cache.set(ATTEMPT_KEY, {"pk": pk, "tries": tries + 1, "held": held}, None)
@@ -216,8 +217,11 @@ def cancel_waiting(user) -> int:
     """Delete the user's waiting bulk files, with their busy notes, and return the number of files.
 
     Never waits: the row an import is writing is locked and stays, so that file ends up complete.
+    Kept files (``processed_on`` set already) were a day once and stay.
     """
-    waiting = dict(_pending().filter(user=user).select_for_update(skip_locked=True).values_list("pk", "sha256"))
+    waiting = dict(
+        _pending().filter(user=user, processed_on=None).select_for_update(skip_locked=True).values_list("pk", "sha256")
+    )
     UploadedFile.objects.filter(pk__in=waiting).delete()
     delete_failed_uploads(user=user, sha256__in=waiting.values(), error=MSG_BUSY)
     return len(waiting)

@@ -6,6 +6,7 @@ import { afterEach, expect, test, vi } from "vitest";
 import { t } from "../messages";
 import { routes as appRoutes } from "./routes";
 import { dangerLink, link } from "./ui";
+import { Group } from "./Nav";
 import { parentOf, remember, Up } from "./up";
 
 const [LIST, AREA, OPEN, CHOOSE, FILTER] = ["list", "area", "to area", "choose", "filter"];
@@ -22,10 +23,29 @@ const routes = [
     element: <Shell />,
     children: [
       {
+        path: "/areas/badges",
+        element: <Group />,
+      },
+      {
+        path: "/areas/most-ridden",
+        element: (
+          <>
+            <Group />
+            <Link to="/areas/most-ridden?season=2024-2025" replace>
+              {CHOOSE}
+            </Link>
+            <Link to="/areas/most-ridden" replace>
+              {FILTER}
+            </Link>
+          </>
+        ),
+      },
+      {
         path: "/areas",
         element: (
           <>
             <h1>{LIST}</h1>
+            <Group />
             <Link to="/areas/3">{OPEN}</Link>
             <Link to="/areas?season=all" replace>
               {CHOOSE}
@@ -165,9 +185,6 @@ test("a page left by Back and another in its place: up doesn't go by what was th
 });
 
 test.each([
-  ["/season", "/", "days.title"],
-  ["/areas/most-ridden", "/areas", "areas.title"],
-  ["/areas/badges", "/areas", "areas.title"],
   ["/areas/3", "/areas", "areas.title"],
   ["/areas/3/lifts/4", "/areas/3", "area.title"],
   ["/areas/3/pistes/4/", "/areas/3", "area.title"],
@@ -178,26 +195,25 @@ test.each([
   ["/passes/next", "/passes", "passes.title"],
   ["/passes/7/edit", "/passes/7", "pass.yours"],
   ["/trips/5", "/trips", "trips.title"],
-  ["/trips", "/more", "nav.more"],
   ["/import", "/more", "nav.more"],
   ["/settings", "/more", "nav.more"],
   ["/feedback/", "/more", "nav.more"],
   ["/settings/strava", "/settings", "more.settings"],
+  ["/settings/polar", "/settings", "more.settings"],
   ["/settings/deleted-days", "/settings", "more.settings"],
 ] as const)("the parent of %s is %s", (path, to, label) => {
   expect(parentOf(path)).toMatchObject({ to, label: t(label) });
 });
 
-test("season, trips, badges and most ridden have a link for the bar alone: the rail has a place for each", () => {
-  for (const path of ["/season", "/trips", "/areas/badges", "/areas/most-ridden"]) expect(parentOf(path)?.bar).toBe(true);
-  for (const path of ["/trips/5", "/import", "/settings", "/feedback", "/areas/3"]) expect(parentOf(path)?.bar).toBeFalsy();
+test("season, trips, badges and most ridden have no parent: the row of places is there", () => {
+  for (const path of ["/season", "/trips", "/areas/badges", "/areas/most-ridden"]) expect(parentOf(path)).toBeUndefined();
 });
 
-// The five places have none; the pages of a day draw their own link; "*" is the unknown address
-const PLACES = ["/", "/areas", "/next", "/passes", "/more"];
+// The places have none; the pages of a day draw their own link; "*" is the unknown address
+const PLACES = ["/", "/season", "/trips", "/areas", "/areas/badges", "/areas/most-ridden", "/next", "/passes", "/more"];
 const OWN = ["days/:id", "days/:id/fix", "days/:id/pistes", "*"];
 
-test("every route is one of the five places, in the table, or a named exception", () => {
+test("every route is a place, in the table, or a named exception", () => {
   const paths = appRoutes[0]!.children!.map((route) => route.path ?? "");
   const undecided = paths.filter((path) => {
     const sample = `/${path.replace(/:\w+/g, "1")}`;
@@ -205,4 +221,48 @@ test("every route is one of the five places, in the table, or a named exception"
     return decisions.filter(Boolean).length !== 1;
   });
   expect(undecided).toEqual([]);
+});
+
+// The row of places: its first one goes back as the link one level up does
+const place = (name: "nav.areas" | "nav.most" | "badges.title") => tap(t(name));
+
+test("the row's first place goes back where the entry before is that page, with its choices", async () => {
+  const begin = start("/areas?season=2024-2025&sort=name");
+  await place("badges.title");
+  await at("/areas/badges?season=2024-2025", begin + 1);
+  await place("nav.areas");
+  await at("/areas?season=2024-2025&sort=name", begin);
+  expect(screen.getByRole("heading").textContent).toBe(LIST);
+});
+
+test("after another place, the first one opens its page with the season", async () => {
+  const begin = start("/areas?season=2024-2025");
+  await place("badges.title");
+  await at("/areas/badges?season=2024-2025", begin + 1);
+  await place("nav.most");
+  await at("/areas/most-ridden?season=2024-2025", begin + 2);
+  await place("nav.areas");
+  await at("/areas?season=2024-2025", begin + 3);
+  expect(idx()).toBe(begin + 3);
+});
+
+test("opened directly, the first place leads to its page", async () => {
+  const begin = start("/areas/badges");
+  await place("nav.areas");
+  await at("/areas", begin + 1);
+  expect(address()).toBe("/areas");
+});
+
+test.each([
+  [CHOOSE, "/areas?sort=name&season=2024-2025"],
+  [FILTER, "/areas?sort=name"],
+])("another season chosen since (%s): the areas with it and their other choices, not back", async (choice, expected) => {
+  const begin = start(choice === CHOOSE ? "/areas?sort=name" : "/areas?sort=name&season=this");
+  await place("nav.most");
+  await at(choice === CHOOSE ? "/areas/most-ridden" : "/areas/most-ridden?season=this", begin + 1);
+  await tap(choice);
+  await at(choice === CHOOSE ? "/areas/most-ridden?season=2024-2025" : "/areas/most-ridden", begin + 1);
+  await place("nav.areas");
+  await at(expected, begin + 2);
+  expect(address()).toBe(expected);
 });
