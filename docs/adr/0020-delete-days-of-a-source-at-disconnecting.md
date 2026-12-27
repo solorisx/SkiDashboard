@@ -34,7 +34,7 @@ One more choice in the question. The command for all users becomes a loop over t
 
 **A day that also has another copy** comes back from it, without names and corrections: from the uploaded file at once, from Strava or Polar in the next hours, if still connected. A copy that can't be fetched any more is lost.
 
-**Connecting again** brings the days back, as far back as a first connection does. The removal therefore leaves no note that keeps them away (ADR-0009). Days the user had deleted one by one stay deleted.
+**Connecting again** brings the days back, as far back as a first connection does. Without a membership, older days may not come back; the question says so. The removal therefore leaves no note that keeps them away (ADR-0009). Days the user had deleted one by one stay deleted.
 
 **In the background:** the connection ends at once, the days go in one task per user, all or nothing. It waits for a running import. Until it is done the page says so and offers no new connection. If the user is connected again before it starts, nothing is deleted.
 
@@ -50,7 +50,7 @@ One more choice in the question. The command for all users becomes a loop over t
 - One path for the user's choice and the end of the agreement, so the rare case is tested by the common one.
 - Days from Polar that also exist at Strava cost Strava requests when they come back.
 - A Strava day that was being imported while the days went can stay behind; the page then still shows it.
-- The old Strava page keeps disconnecting without the question; days stay there.
+- The old Strava page gets the same box, without the rest.
 - Privacy page: two sentences change, in all three languages.
 - Follow-ups: the function, task, API and command; the question on Strava's page; the same on Polar's page.
 
