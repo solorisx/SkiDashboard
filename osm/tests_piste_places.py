@@ -113,7 +113,7 @@ class Rule(PlacesTestCase):
     def test_lifts_without_a_name_excluded_or_gone_are_never_named(self):
         for name in (None, "", " ", "Unnamed aerialway 17"):
             self.lift(name=name)
-        for kind in ("magic_carpet", "rope_tow", "goods", "construction"):
+        for kind in ("magic_carpet", "rope_tow", "goods", "construction", "avalanche"):
             self.lift(aerialway=kind)
         self.lift(verified_on=GONE)
         self.assertEqual(self.place(self.run_down((10, 1000), (10, 0)), cutoff=CUTOFF), (None, None))

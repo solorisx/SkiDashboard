@@ -18,7 +18,7 @@ from .models import LiftFilterConfig
 
 END_M = 150
 NEAR_M = 500
-EXCLUDED_LIFT_TYPES = LiftFilterConfig.GLOBAL_EXCLUDED_LIFT_TYPES | {"magic_carpet", "rope_tow"}
+EXCLUDED_LIFT_TYPES = LiftFilterConfig.GLOBAL_EXCLUDED_LIFT_TYPES | {"magic_carpet", "rope_tow", "avalanche"}
 _DEGREE_M = 111_200
 
 

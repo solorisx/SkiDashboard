@@ -203,8 +203,8 @@ test("without a lift, and in an answer stored before there were any, it is unnam
 });
 
 test("the length stands beside the colour only without name and number, and not where it would read as zero", () => {
-  expect(beside("red", { name: null, ref: null, length: 2100 })).toBe("red · 2.1 km");
-  expect(beside("", { name: null, ref: null, length: 130 })).toBe("0.1 km");
+  expect(beside("red", { name: null, ref: null, length: 2100 })).toBe("red · 2.1 km long");
+  expect(beside("", { name: null, ref: null, length: 130 })).toBe("0.1 km long");
   for (const other of [{ name: "Egg", ref: null, length: 2100 }, { name: null, ref: "4", length: 2100 }, { name: null, ref: null, length: 30 }, { name: null, ref: null }]) {
     expect(beside("red", other)).toBe("red");
   }

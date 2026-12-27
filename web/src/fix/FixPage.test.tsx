@@ -1132,7 +1132,7 @@ test("the piste picker: a piste without name and number is found by its lift", a
   press(ADD_PISTE);
   await vi.waitFor(() => expect(rows()).not.toEqual([]));
   typePiste("sonnbahn");
-  expect(rows()).toEqual(["Piste from Sonnbahnblue · 2.1 km · 30 m"]);
+  expect(rows()).toEqual(["Piste from Sonnbahnblue · 2.1 km long · 30 m"]);
 });
 
 test("the piste picker: by name or number, the number itself first", async () => {

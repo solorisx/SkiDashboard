@@ -28,7 +28,7 @@ _places = count()
 
 def make_covered_area(name="Alp", **fields):
     """A square area of its own, so that no line of another area is inside."""
-    x = 7.0 + next(_places) * 0.2
+    x = 7.0 + next(_places) % 800 * 0.2  # round again, or late in the whole suite it is past 180°
     geom = MultiPolygon(Polygon.from_bbox((x, 46.0, x + 0.1, 46.1)), srid=4326)
     return SkiArea.objects.create(osm_id=next(_ids), name=name, geom=geom, **fields)
 

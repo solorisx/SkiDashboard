@@ -1,6 +1,5 @@
 """The same words for a piste without name and number on every page: ``place`` and ``length`` in the answers."""
 
-from itertools import count
 from unittest.mock import patch
 
 from django.contrib.gis.geos import LineString, Point
@@ -18,7 +17,6 @@ from osm.models import Piste
 from osm.tests_piste_groups import line_piste, position
 from osm.tests_piste_places import make_lift
 
-from . import test_areas
 from .test_areas import AreasTestCase, at, make_covered_area, piste_groups_queued, ride
 
 # Lanes, metres east of the area's corner, each with a piste running 800 m south from 1 000 m north
@@ -30,9 +28,7 @@ class PlacesInAnswers(AreasTestCase):
     def setUp(self):
         super().setUp()
         piste_groups_queued()
-        # Each call goes further east: late in the whole suite that is past 180°, where nothing is near anything
-        with patch.object(test_areas, "_places", count()):
-            self.area = make_covered_area()
+        self.area = make_covered_area()
         self.area.corner = self.area.geom.extent[0] + 0.01, self.area.geom.extent[1] + 0.01
         make_lift(self.area, [(FROM - 400, 200), (FROM, 1030)], "Sonnbahn")
         make_lift(self.area, [(TO, 170), (TO + 400, 900)], "Talbahn")

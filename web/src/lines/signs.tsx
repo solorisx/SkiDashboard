@@ -81,7 +81,7 @@ const numberOf = ({ ref }: Pick<Piste, "ref">) => (ref && ref.length <= 3 ? ref 
 const numberBeside = (piste: Pick<Piste, "name" | "ref">) => (piste.name && piste.ref && !numberOf(piste) ? t("day.pisteNumber", { ref: piste.ref }) : "");
 /** The length of a piste without name and number, which tells two apart; "" under 50 m, which would read as zero. */
 const lengthOf = ({ name, ref, length }: Pick<Piste, "name" | "ref" | "length">) =>
-  !name && !ref && length && length >= 50 ? t("stat.kilometres", { kilometres: formatNumber(length / 1000, 1) }) : "";
+  !name && !ref && length && length >= 50 ? t("day.length", { kilometres: formatNumber(length / 1000, 1) }) : "";
 /** The line beside or below a piste's name: its colour, then what else tells it from others. */
 export const beside = (colour: string, piste: Pick<Piste, "name" | "ref" | "length">) =>
   [colour, numberBeside(piste), lengthOf(piste)].filter(Boolean).join(" · ");
