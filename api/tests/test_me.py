@@ -56,23 +56,6 @@ class Me(TestCase):
             self.assertEqual(self.get(a).json(), expected_a)
             self.assertEqual(self.get(b).json(), expected_b)
 
-    def test_polar(self):
-        user = User.objects.create_user("p")
-        other = User.objects.create_user("q")
-        settings = {"POLAR_CLIENT_ID": "invented-id", "POLAR_CLIENT_SECRET": "invented"}
-        now = datetime(2026, 1, 10, tzinfo=dt_timezone.utc)
-        PolarConnection.objects.create(user=other, access_token="a", refresh_token="r", expires_at=now)
-        for missing in settings:
-            with self.subTest(missing=missing), override_settings(**{**settings, missing: ""}):
-                self.assertEqual(self.get(other).json()["polar"], "off")
-        with override_settings(**settings):
-            self.assertEqual(self.get(user).json()["polar"], "available")
-            row = PolarConnection.objects.create(user=user, access_token="a", refresh_token="r", expires_at=now)
-            self.assertEqual(self.get(user).json()["polar"], "connected")
-            row.reconnect = True
-            row.save(update_fields=["reconnect"])
-            self.assertEqual(self.get(user).json()["polar"], "available")
-
     def test_polar_days(self):
         user, other = User.objects.create_user("p"), User.objects.create_user("q")
         ensure_source(make_activity(other), "polar", "other", canonical=True)
@@ -172,7 +155,7 @@ class PolarStateTests(TestCase):
         self.assertEqual(self.state(), "connected")
         row.reconnect = True
         row.save(update_fields=["reconnect"])
-        self.assertEqual(self.state(), "connected")
+        self.assertEqual(self.state(), "available")
         for settings in ({"POLAR_CLIENT_ID": ""}, {"POLAR_CLIENT_SECRET": ""}):
             with self.subTest(settings), override_settings(**settings):
                 self.assertEqual(self.state(), "off")
