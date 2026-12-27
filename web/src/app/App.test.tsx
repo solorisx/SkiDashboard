@@ -451,3 +451,19 @@ describe("an account without a time zone", () => {
     vi.restoreAllMocks();
   });
 });
+
+const credits = () => screen.queryAllByText(t("app.polarCredit"));
+
+test.each(["/", "/days/7", "/more", "/feedback", "/nowhere"])("%s: with a day from Polar it is credited once, above the feedback link", async (path) => {
+  show(200, { ...me, polar: "off", polar_days: true }, path);
+  await vi.waitFor(() => expect(credits()).toHaveLength(1));
+  const feedback = screen.queryByRole("link", { name: t("feedback.link") });
+  expect(feedback === null).toBe(path === "/feedback");
+  expect(credits()[0]!.nextElementSibling).toBe(feedback?.parentElement ?? document.querySelector("div.sticky[aria-live]"));
+});
+
+test.each(["/", "/feedback"])("%s: without one Polar is nowhere named", async (path) => {
+  show(200, { ...me, polar: "connected", polar_days: false }, path);
+  await screen.findByRole("navigation");
+  expect(credits()).toEqual([]);
+});

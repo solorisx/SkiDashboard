@@ -21,7 +21,7 @@ afterEach(() => {
 
 function show() {
   const client = createQueryClient();
-  client.setQueryData(meQuery.queryKey, { id: 1, display_name: "Lea", theme: "light", time_zone: "Europe/Zurich", current_season: "2025-2026", read_again: false, polar: "off", flags: { beta_tester: false, staff: false } });
+  client.setQueryData(meQuery.queryKey, { id: 1, display_name: "Lea", theme: "light", time_zone: "Europe/Zurich", current_season: "2025-2026", read_again: false, polar: "off", polar_days: false, flags: { beta_tester: false, staff: false } });
   const router = createMemoryRouter([{ path: "*", element: <OfflineLine /> }]);
   const { container } = render(
     <QueryClientProvider client={client}>

@@ -11,6 +11,7 @@ export const app = {
   "app.oldApp": "Go to the current app",
   "app.notFound": "This page doesn't exist.",
   "app.home": "Go to your ski days",
+  "app.polarCredit": "With data from Polar.",
   "version.ready": "A new version is ready.",
   "version.reload": "Reload",
   "nav.title": "Main",

@@ -5,6 +5,7 @@ import { useNavigate } from "react-router";
 
 import { ApiError } from "../api/client";
 import { type Day, deleteDay } from "../api/days";
+import { meQuery } from "../api/me";
 import { action, danger, dangerLink, secondary } from "../app/ui";
 import { formatDate } from "../format";
 import { t } from "../messages/delete";
@@ -32,6 +33,8 @@ function Question({ day, onClose }: { day: Day; onClose: () => void }) {
       client.removeQueries({ queryKey: ["days", day.id] });
       // What is on screen, as the list after a tap on Days meanwhile, is asked again
       for (const key of STALE) void client.resetQueries({ queryKey: [key] });
+      // It may have been the last day from Polar, and with it the credit goes. Not reset: the app stands on it
+      if (day.from_polar) void client.invalidateQueries({ queryKey: meQuery.queryKey });
     },
   });
   const busy = remove.isPending || remove.isSuccess;
@@ -61,7 +64,7 @@ function Question({ day, onClose }: { day: Day; onClose: () => void }) {
       </p>
       <div id={`${id}-text`}>
         <p className="pt-2">{t("delete.text")}</p>
-        <p className="pt-2">{t(day.strava_url ? "delete.strava" : "delete.file")}</p>
+        <p className="pt-2">{t(day.from_polar ? "delete.polar" : day.strava_url ? "delete.strava" : "delete.file")}</p>
       </div>
       <p role="alert" className={remove.isError ? `pt-2 font-semibold ${danger}` : "sr-only"}>
         {remove.isError ? t(remove.error instanceof ApiError && remove.error.status === 409 ? "delete.busy" : "delete.failed") : ""}

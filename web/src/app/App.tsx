@@ -87,6 +87,7 @@ export function App() {
           <div className="flex-1">
             <Outlet />
           </div>
+          {me.data.polar_days && <p className="px-4 pb-2 text-center text-sm text-text-muted">{t("app.polarCredit")}</p>}
           {!/^\/feedback\/?$/.test(pathname) && (
             <p className="px-4 pb-2 text-center">
               <Link to="/feedback" state={{ from: pathname }} className={`${link} text-sm`} style={{ color: "var(--sl-text-muted)" }}>

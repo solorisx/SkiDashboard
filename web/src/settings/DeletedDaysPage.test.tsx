@@ -40,7 +40,13 @@ const answer = (status: number, code = "x", headers?: Record<string, string>) =>
   Response.json({ error: { code, message: "x", fields: [] } }, { status, ...(headers && { headers }) });
 const restored = (result: string) => async () => Response.json({ result });
 
-function show(list: object = days(2), write: () => Promise<Response> = restored("importing"), page = <DeletedDaysPage />, at = "/settings/deleted-days") {
+function show(
+  list: object = days(2),
+  write: () => Promise<Response> = restored("importing"),
+  page = <DeletedDaysPage />,
+  at = "/settings/deleted-days",
+  polar = "off",
+) {
   sent = [];
   vi.stubGlobal("fetch", async (request: Request) => {
     const { pathname } = new URL(request.url);
@@ -52,7 +58,7 @@ function show(list: object = days(2), write: () => Promise<Response> = restored(
     return new Promise<Response>(() => {});
   });
   client = createQueryClient();
-  client.setQueryData(["me"], { time_zone: "Europe/Zurich" });
+  client.setQueryData(["me"], { time_zone: "Europe/Zurich", polar });
   for (const key of ["days", "areas", "passes"]) client.setQueryData([key], {});
   render(
     <QueryClientProvider client={client}>
@@ -108,9 +114,46 @@ test("says the day itself where it is known, and links only a day from Strava", 
   expect(shown).toEqual([
     { lines: ["Day of 10 Jan 2026", "Deleted on 14 Jan 2026"], links: ["https://www.strava.com/activities/1"] },
     { lines: ["Day of 8 Jan 2026", "Deleted on 14 Jan 2026", "From a file"], links: [] },
-    { lines: ["Day of 6 Jan 2026", "Deleted on 14 Jan 2026"], links: [] },
+    { lines: ["Day of 6 Jan 2026", "Deleted on 14 Jan 2026", "From Polar"], links: [] },
     { lines: ["Deleted on 14 Jan 2026", "From a file"], links: [] },
   ]);
+});
+
+const oneOfEach = {
+  connected: true,
+  total: 3,
+  items: ["polar", "file", "strava"].map((provider, i) => ({
+    id: i + 1,
+    provider,
+    start: "2026-01-10T09:00:00Z",
+    strava_url: provider === "strava" ? "https://www.strava.com/activities/1" : null,
+    deleted_on: "2026-01-14T12:00:00Z",
+  })),
+};
+
+test.each([
+  ["connected", "Free again. It comes back within a few hours, if Polar still has it.", null],
+  ["available", "Free again. Connect Polar to bring it back.", "/settings/polar"],
+  ["off", "Free again.", null],
+])("a freed day from Polar, with Polar %s: what brings it back, and never the file import", async (polar, text, way) => {
+  show(oneOfEach, restored("unblocked"), undefined, undefined, polar);
+  const [row, file] = await rows();
+  fireEvent.click(button(row!));
+  await vi.waitFor(() => expect(said(row!)).toBe(text));
+  const links = within(row!).queryAllByRole("link");
+  expect(links.map((out) => [out.getAttribute("href"), out.textContent])).toEqual(way ? [[way, t("deleted.connectPolar")]] : []);
+  // The other sources keep their words
+  fireEvent.click(button(file!));
+  await vi.waitFor(() => expect(said(file!)).toBe(t("deleted.unblocked")));
+  expect(within(file!).getByRole("link", { name: t("deleted.import") })).toBeDefined();
+});
+
+test("each button is described by its day, also where two were deleted on one date", async () => {
+  const [first, second] = oneOfEach.items;
+  const bare = { ...first!, id: 3, start: null };
+  show({ connected: true, total: 3, items: [first, { ...second!, start: "2026-01-08T09:00:00Z" }, bare] });
+  const described = (await rows()).map((row) => document.getElementById(button(row).getAttribute("aria-describedby") ?? "")?.textContent ?? null);
+  expect(described).toEqual(["Day of 10 Jan 2026", "Day of 8 Jan 2026", null]);
 });
 
 test("says when there are none", async () => {
