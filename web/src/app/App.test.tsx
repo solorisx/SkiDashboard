@@ -465,6 +465,6 @@ test.each(["/", "/days/7", "/more", "/feedback", "/nowhere"])("%s: with a day fr
 
 test.each(["/", "/feedback"])("%s: without one Polar is nowhere named", async (path) => {
   show(200, { ...me, polar: "connected", polar_days: false }, path);
-  await screen.findByRole("navigation");
+  await screen.findAllByRole("navigation");
   expect(credits()).toEqual([]);
 });
