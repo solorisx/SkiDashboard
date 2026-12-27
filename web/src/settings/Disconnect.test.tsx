@@ -9,17 +9,22 @@ import { DisconnectQuestion, Disconnected, removalInterval, type SourceDays, use
 
 const KEY = ["a source"];
 const source = "Polar";
-const THERE = "there";
 
 /** What the server would answer, what was sent to it, and what a `send` does. */
 let server: SourceDays;
 let sent: boolean[] = [];
 let reply: (days: boolean) => Promise<null>;
 let client: ReturnType<typeof createQueryClient>;
+let offline = false;
+
+const read = () => {
+  if (offline) throw new TypeError("Failed to fetch");
+  return { ...server };
+};
 
 /** As a page uses it. */
 function Page({ note }: { note?: string }) {
-  const { data } = useQuery({ queryKey: KEY, queryFn: () => ({ ...server }), refetchInterval: (query) => removalInterval(query.state.data) });
+  const { data } = useQuery({ queryKey: KEY, queryFn: read, refetchInterval: (query) => removalInterval(query.state.data) });
   const remove = useDisconnect<SourceDays, null>(KEY, (days) => {
     sent.push(days);
     return reply(days);
@@ -28,13 +33,14 @@ function Page({ note }: { note?: string }) {
   return data.connected ? (
     <DisconnectQuestion source={source} data={data} remove={remove} />
   ) : (
-    <Disconnected source={source} data={data} remove={remove} note={note} reconnect={<a href="/there">{THERE}</a>} />
+    <Disconnected source={source} data={data} remove={remove} note={note} />
   );
 }
 
 /** By default the server does it, and the days are gone at once or are being deleted. */
 function show(data: SourceDays, note?: string) {
   server = data;
+  offline = false;
   sent = [];
   reply = async (days) => {
     server = { ...server, connected: false, removing: days };
@@ -65,11 +71,15 @@ test("the box is ticked whenever the question opens, its text read with it, and 
   expect(box().checked).toBe(true);
   expect(screen.getByRole("checkbox", { name: tn("source.box", 42, { source }) })).toBeDefined();
   expect(document.getElementById(box().getAttribute("aria-describedby")!)!.textContent).toBe(t("source.lost"));
+  // The deletion is heard with the question and with its answer
+  const said = `${t("source.stops")} ${tn("source.box", 42, { source })} ${t("source.lost")}`;
+  expect(screen.getByRole("region", { description: said })).toBeDefined();
+  expect(screen.getByRole("button", { name: t("source.disconnectYes"), description: said })).toBeDefined();
   expect(screen.queryByText(t("source.stay"), { exact: false })).toBeNull();
   expect(document.activeElement?.textContent).toBe(t("source.keep"));
   fireEvent.click(box());
   expect(screen.queryByText(t("source.lost"))).toBeNull();
-  expect(screen.getByText(`${t("source.stops")} ${t("source.stay")}`)).toBeDefined();
+  expect(screen.getByRole("button", { name: t("source.disconnectYes"), description: `${t("source.stops")} ${t("source.stay")}` })).toBeDefined();
   press(t("source.keep"));
   await open();
   expect(box().checked).toBe(true);
@@ -114,7 +124,7 @@ test("ticked: sent once after a double tap, followed until the days are gone", a
   await vi.waitFor(() => expect(status().textContent).toBe(t("source.removing", { source })));
   expect(sent).toEqual([true]);
   expect(client.getQueryData(["days", 1])).toBeUndefined();
-  expect(screen.getByRole("link", { name: THERE })).toBeDefined();
+  expect(screen.queryByRole("link")).toBeNull();
   expect(screen.queryByRole("button")).toBeNull();
   // Read meanwhile: asked again once the days are gone
   client.setQueryData(["days", 1], {});
@@ -122,7 +132,6 @@ test("ticked: sent once after a double tap, followed until the days are gone", a
   await act(() => vi.advanceTimersByTimeAsync(5000));
   await vi.waitFor(() => expect(status().textContent).toBe(t("source.disconnected", { source })));
   expect(client.getQueryData(["days", 1])).toBeUndefined();
-  expect(screen.queryByRole("link", { name: THERE })).toBeNull();
   expect(screen.queryByRole("button")).toBeNull();
 });
 
@@ -161,7 +170,7 @@ test("kept days are asked about, without a box, and then deleted", async () => {
 });
 
 test.each([
-  ["offline", () => new TypeError("Failed to fetch"), "settings.offline"],
+  ["a lost answer", () => new TypeError("Failed to fetch"), "settings.unknown"],
   ["busy", () => new ApiError(503, { code: "busy", message: "", fields: [] }), "source.busy"],
   ["a server error", () => new ApiError(500), "settings.failed"],
 ] as const)("%s is said, and nothing claims to be deleted", async (_, error, key) => {
@@ -200,4 +209,41 @@ test("what the page has to say comes instead of that the days stay", async () =>
   await open();
   yes();
   await vi.waitFor(() => expect(status().textContent).toBe(`a note${t("source.removing", { source })}`));
+});
+
+test("days that arrive while the question is open get an unticked box", async () => {
+  show({ connected: true, days: 0 });
+  await open();
+  server = { connected: true, days: 5 };
+  await act(() => client.invalidateQueries({ queryKey: KEY }));
+  expect((await screen.findByRole<HTMLInputElement>("checkbox")).checked).toBe(false);
+  yes();
+  await vi.waitFor(() => expect(sent).toEqual([false]));
+});
+
+test("connected meanwhile elsewhere: deleting kept days sends nothing and the connection shows", async () => {
+  show({ connected: false, days: 3 });
+  await vi.waitFor(() => screen.getByRole("button", { name: tn("source.delete", 3) }));
+  press(tn("source.delete", 3));
+  server = { connected: true, days: 3 };
+  press(tn("source.delete", 3));
+  await open();
+  expect(sent).toEqual([]);
+  expect(screen.queryByRole("status")).toBeNull();
+  // The question of the new connection answers as usual
+  expect(box().checked).toBe(true);
+  yes();
+  await vi.waitFor(() => expect(sent).toEqual([true]));
+});
+
+test("kept days can't be read again: nothing is sent, and that is said", async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  show({ connected: false, days: 3 });
+  await vi.waitFor(() => screen.getByRole("button", { name: tn("source.delete", 3) }));
+  press(tn("source.delete", 3));
+  offline = true;
+  press(tn("source.delete", 3));
+  await act(() => vi.advanceTimersByTimeAsync(10_000));
+  await vi.waitFor(() => expect(screen.getByRole("alert").textContent).toBe(t("settings.offline")));
+  expect(sent).toEqual([]);
 });

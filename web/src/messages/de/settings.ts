@@ -63,7 +63,6 @@ export const settings: Texts<typeof english> = {
   "source.gone": "{source} ist getrennt. Deine Skitage bleiben.",
   "source.disconnected": "{source} ist getrennt.",
   "source.removing": "{source} ist getrennt. Die Skitage von dort werden gelöscht. Das kann einige Minuten dauern.",
-  "source.reconnect": "Verbindest du wieder, bevor sie gelöscht sind, bleiben sie.",
   "source.kept.one": "{count} Skitag von {source} ist noch da.",
   "source.kept.other": "{count} Skitage von {source} sind noch da.",
   "source.delete.one": "Löschen",

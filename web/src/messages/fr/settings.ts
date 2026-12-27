@@ -62,7 +62,6 @@ export const settings: Texts<typeof english> = {
   "source.gone": "{source} est déconnecté. Vos journées de ski restent.",
   "source.disconnected": "{source} est déconnecté.",
   "source.removing": "{source} est déconnecté. Les journées de ski qui en viennent sont en cours de suppression. Cela peut prendre quelques minutes.",
-  "source.reconnect": "Si vous reconnectez avant qu’elles soient supprimées, elles restent.",
   "source.kept.one": "{count} journée de ski de {source} est encore là.",
   "source.kept.other": "{count} journées de ski de {source} sont encore là.",
   "source.delete.one": "La supprimer",

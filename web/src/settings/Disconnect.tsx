@@ -42,6 +42,9 @@ function forgetDays(client: QueryClient) {
 
 const notRemoved = (error: Error | null) => error instanceof ApiError && error.code === "not_removed";
 
+/** Days were to be deleted, but the source turned out to be connected: nothing was sent. */
+const CONNECTED = Symbol("connected");
+
 /**
  * `send(days)` disconnects, and with `days` also deletes them; on a source that isn't connected it only deletes them.
  * `off` is the page's answer as it then is, shown until the server says it itself.
@@ -56,11 +59,27 @@ export function useDisconnect<Data extends SourceDays, Answer>(
   const sending = useRef(false);
   const gone = (removing: boolean) =>
     client.setQueryData<Data>(queryKey, (before) => before && { ...off(before), connected: false, removing });
+  /**
+   * On a source that isn't connected the answer is read again first: it may have been connected meanwhile, on another
+   * device, and sending would end that connection too.
+   */
+  const sendUnlessConnected = async (days: boolean): Promise<Answer | typeof CONNECTED> => {
+    if (client.getQueryData<Data>(queryKey)?.connected !== false) return send(days);
+    try {
+      await client.cancelQueries({ queryKey });
+      await client.refetchQueries({ queryKey, exact: true }, { throwOnError: true });
+    } catch (error) {
+      // Unlike an answer of `send` that got lost, this says that nothing was done
+      throw error instanceof ApiError ? error : new ApiError(0, { code: "not_sent", message: "", fields: [] });
+    }
+    return client.getQueryData<Data>(queryKey)?.connected ? CONNECTED : send(days);
+  };
   const mutation = useMutation({
-    mutationFn: send,
+    mutationFn: sendUnlessConnected,
     // Offline it fails at once instead of waiting for a connection
     networkMode: "always",
-    onSuccess: async (_, days) => {
+    onSuccess: async (answer, days) => {
+      if (answer === CONNECTED) return;
       await client.cancelQueries({ queryKey });
       // Gone from the page at once, whether or not it can be asked again
       gone(days);
@@ -77,8 +96,11 @@ export function useDisconnect<Data extends SourceDays, Answer>(
       sending.current = false;
     },
   });
+  const { data, isSuccess } = mutation;
   return {
     ...mutation,
+    data: data === CONNECTED ? undefined : data,
+    isSuccess: isSuccess && data !== CONNECTED,
     send: (days: boolean) => {
       if (sending.current) return;
       sending.current = true;
@@ -98,7 +120,9 @@ export type Removal = {
 };
 
 const reason = (error: Error) => {
-  if (!(error instanceof ApiError)) return t("settings.offline");
+  // No answer: it may have been done
+  if (!(error instanceof ApiError)) return t("settings.unknown");
+  if (error.code === "not_sent") return t("settings.offline");
   if (error.code === "busy") return t("source.busy");
   // The hint that the page now shows says why
   return error.code === "no_way_in" ? "" : t("settings.failed");
@@ -192,6 +216,7 @@ function Ask(props: {
       <div className="flex flex-wrap items-center gap-2 pt-3">
         <button
           type="button"
+          aria-describedby={describedBy}
           aria-disabled={busy || undefined}
           className={`${secondary} ${danger} ${busy ? "opacity-60" : ""}`}
           style={dangerBorder}
@@ -211,7 +236,7 @@ function Ask(props: {
 
 /**
  * For a connected source: the button, then the question. With days of it there is a box that deletes them too, ticked
- * each time the question opens. `also`: a sentence of this source. `before`: what the page says above.
+ * each time the question opens with them. `also`: a sentence of this source. `before`: what the page says above.
  */
 export function DisconnectQuestion({
   source,
@@ -227,7 +252,8 @@ export function DisconnectQuestion({
   before?: ReactNode;
 }) {
   const [open, setOpen] = useState(false);
-  const [ticked, setTicked] = useState(true);
+  // Days that arrive while the question is open leave the box unticked: nobody has seen it ticked
+  const [ticked, setTicked] = useState(false);
   const id = useId();
   const days = data.days ?? 0;
   const deleting = days > 0 && ticked;
@@ -237,13 +263,14 @@ export function DisconnectQuestion({
       <Ask
         open={open}
         onOpen={(next) => {
-          if (next) setTicked(true);
+          if (next) setTicked(days > 0);
           setOpen(next);
         }}
         opener={t("source.disconnect", { source })}
         openerDanger
         title={t("source.disconnectTitle", { source })}
-        describedBy={`${id}-text`}
+        // What goes is read with the question and with its answer
+        describedBy={deleting ? `${id}-text ${id}-box ${id}-lost` : `${id}-text`}
         yes={t("source.disconnectYes")}
         yesBusy={t("source.disconnecting")}
         no={t("source.keep")}
@@ -267,7 +294,7 @@ export function DisconnectQuestion({
                   if (!busy) setTicked(event.target.checked);
                 }}
               />
-              <span className="min-w-0">{tn("source.box", days, { count: formatNumber(days), source })}</span>
+              <span id={`${id}-box`} className="min-w-0">{tn("source.box", days, { count: formatNumber(days), source })}</span>
             </label>
             {ticked && <Lost id={`${id}-lost`} data={data} />}
           </div>
@@ -281,9 +308,8 @@ export function DisconnectQuestion({
  * For a source that isn't connected: what came of disconnecting, the days being deleted, and days that are still here,
  * also after access was ended at the source itself. Renders nothing for a source without any of these.
  *
- * `note`: what the page has to say about disconnecting, instead of that the days stay. `more`: follows it.
- * `reconnect`: a way to connect, offered while the days are being deleted, as that can get stuck; connecting calls the
- * removal off.
+ * `note`: what the page has to say about disconnecting, instead of that the days stay. `more`: follows it. While the
+ * days are being deleted no connection is offered (ADR-0020).
  */
 export function Disconnected({
   source,
@@ -291,14 +317,12 @@ export function Disconnected({
   remove,
   note,
   more,
-  reconnect,
 }: {
   source: Source;
   data: SourceDays;
   remove: Removal;
   note?: string | undefined;
   more?: ReactNode;
-  reconnect?: ReactNode;
 }) {
   const client = useQueryClient();
   const removing = !!data.removing;
@@ -326,12 +350,6 @@ export function Disconnected({
           {removing ? <span className="block">{t("source.removing", { source })}</span> : !note && after}
           {!removing && more}
         </output>
-      )}
-      {removing && reconnect && (
-        <div className={`${card} text-sm`}>
-          <p>{t("source.reconnect")}</p>
-          {reconnect}
-        </div>
       )}
       {!removing && days > 0 && <Kept source={source} data={data} remove={remove} />}
     </>

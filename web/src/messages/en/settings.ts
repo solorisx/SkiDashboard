@@ -57,7 +57,6 @@ export const settings = {
   "source.gone": "{source} is disconnected. Your ski days stay.",
   "source.disconnected": "{source} is disconnected.",
   "source.removing": "{source} is disconnected. Its ski days are being deleted. This can take some minutes.",
-  "source.reconnect": "Connecting again before they are deleted keeps them.",
   "source.kept.one": "{count} ski day from {source} is still here.",
   "source.kept.other": "{count} ski days from {source} are still here.",
   "source.delete.one": "Delete it",
