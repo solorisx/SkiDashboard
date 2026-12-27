@@ -904,6 +904,10 @@ def _run_pass(handler_class, file_path, progress, refused=None, **apply_options)
     handler.apply_file(file_path, **apply_options)
     handler.flush()
     if kind == "ways":
+        from .piste_relations import label_ways  # which uses this module's rules for tags
+
+        # Before the confirmation, which renews the map version
+        label_ways(file_path, handler.piste_ids)
         if not confirm_lifts_and_pistes(handler) and refused:
             refused()
         # Only now are all ways written; earlier, nodes of later ways would still look like orphans

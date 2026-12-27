@@ -8,7 +8,7 @@ from unittest import mock
 import requests
 from django.test import SimpleTestCase, TestCase
 
-from osm import osm_downloader, osm_parser
+from osm import osm_downloader, osm_parser, piste_relations
 from osm.models import Aerialway, Node, Piste, SkiArea, SkiAreaBoundary, Station, Way, WayNode
 
 FIXTURE = str(Path(__file__).parent / "testdata" / "pistes_small.osm")
@@ -117,6 +117,12 @@ class StreamingImportTests(TestCase):
         index_type, path = applied[3]["idx"].split(",", 1)
         self.assertEqual(index_type, "sparse_file_array")
         self.assertFalse(os.path.exists(os.path.dirname(path)))
+
+    def test_relation_labels_are_read_once_and_only_with_ways(self):
+        for scope, reads in ((ALL, 1), ((True, False, True, True), 0)):
+            with mock.patch.object(piste_relations.RelationLabelHandler, "apply_file") as read:
+                self.run_import(1000, scope)
+            self.assertEqual(read.call_count, reads)
 
     def test_disabled_scopes_are_not_read(self):
         counts, events, applied = self.run_import(1000, (True, False, False, False))
