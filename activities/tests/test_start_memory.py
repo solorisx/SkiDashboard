@@ -61,6 +61,10 @@ class StartMemoryTests(SimpleTestCase):
         ).stdout
         return json.loads(output.splitlines()[-1])
 
+    def frozen_at_start(self):
+        """What a bare interpreter already counts as frozen (some Python versions freeze objects of their own)."""
+        return self.run_python("print(json.dumps(gc.get_freeze_count()))")
+
     def test_loading_the_app_leaves_the_large_libraries_out(self):
         loaded = self.run_python(
             "import core.wsgi, core.urls\n"
@@ -85,11 +89,13 @@ class StartMemoryTests(SimpleTestCase):
             "    threading.active_count()]))"
         )
 
-        self.assertGreater(frozen, 0)
+        self.assertGreater(frozen, self.frozen_at_start())
         self.assertEqual((connected, threads), ([], 1))
 
     def test_the_web_server_freezes_nothing(self):
-        self.assertEqual(self.run_python("import core.wsgi\nprint(json.dumps(gc.get_freeze_count()))"), 0)
+        frozen = self.run_python("import core.wsgi\nprint(json.dumps(gc.get_freeze_count()))")
+
+        self.assertEqual(frozen, self.frozen_at_start())
 
     def test_the_helper_loads_the_library(self):
         self.assertTrue(

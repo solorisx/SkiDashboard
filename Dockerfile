@@ -9,7 +9,7 @@ COPY web/ ./
 RUN node scripts/generate.mjs && node scripts/build.mjs
 
 # Pinned to Debian trixie for GDAL 3.10 (bookworm ships 3.6, too old for Django's GIS fixes)
-FROM python:3.11-slim-trixie@sha256:460ebf263e489b10d56154d7e3f4380623a3dbbb28c1c71d49a0a9766864801d
+FROM python:3.12-slim-trixie@sha256:df5f432ededef71dda688441d1e57f631b2427541ac6cce5cf65da41745d3f76
 
 # --- System deps (GDAL/GEOS/PROJ + build tools) ---
 ENV DEBIAN_FRONTEND=noninteractive

@@ -1,13 +1,13 @@
 [tool.black]
 line-length = 120
-target-version = ["py311"]
+target-version = ["py312"]
 extend-exclude = '''
 /(migrations|venv|staticfiles)/
 '''
 
 [tool.ruff]
 line-length = 120
-target-version = "py311"
+target-version = "py312"
 extend-exclude = ["*/migrations/*", "venv", "staticfiles"]
 
 [tool.ruff.lint]

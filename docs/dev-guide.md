@@ -6,7 +6,7 @@ Setup, structure, configuration, deployment and troubleshooting reference. Moved
 
 ### Prerequisites
 - Docker and Docker Compose installed
-- Python 3.11 (for local development outside Docker)
+- Python 3.12 (for local development outside Docker; after pulling the change from an older Python, make a new `venv`)
 
 ### Docker Development Setup (Recommended)
 
@@ -970,7 +970,7 @@ Lint & format, Dependency audit, Tests, Secret scan and Client are required on `
 
 **Last Updated:** 2026-03-01
 **Django Version:** 5.2.6
-**Python Version:** 3.11
+**Python Version:** 3.12
 **PostgreSQL Version:** 16
 **PostGIS Version:** 3.4
 
