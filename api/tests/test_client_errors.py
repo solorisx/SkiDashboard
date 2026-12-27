@@ -125,7 +125,7 @@ class AcceptedTests(ClientErrorTestCase):
                 with self.queue() as queued:
                     self.assertEqual(self.post(self.body(asset=name)).status_code, 204)
                 send_error_report(queued[0])
-                self.assertEqual(mail.outbox[-1].subject, f"[SlopeLog] TypeError in static/app/assets/{name}")
+                self.assertEqual(mail.outbox[-1].subject, f"[Slopelog] TypeError in static/app/assets/{name}")
 
     def test_every_name_route_and_script(self):
         fields = ClientErrorIn.model_json_schema()["properties"]
