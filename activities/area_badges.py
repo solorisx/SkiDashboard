@@ -235,7 +235,7 @@ def _build(area_ids):
 
 def _areas(area_ids):
     """``_build``, from the cache where this map version has it."""
-    stamp = (FORMAT, topology.map_version())  # before the reads: a map that changes meanwhile has another one
+    stamp = (FORMAT, piste_groups.RULE, topology.map_version())  # before the reads, as the map may change
     keys = {KEPT_KEY.format(pk): pk for pk in area_ids}
     found = {keys[key]: area for key, (kept_for, area) in cache.get_many(keys).items() if kept_for == stamp}
     missing = [pk for pk in area_ids if pk not in found]

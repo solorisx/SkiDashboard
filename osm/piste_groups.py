@@ -1,8 +1,9 @@
 """Which ways are one piste, for the whole map: one answer for the day, the area map and the totals.
 
 The rules are those at ``area_map.SAME_PISTE_M``, ``TOUCH_M`` and ``NUMBER_PATTERN``; ``area_map.join_pistes``
-and then ``area_map.split_unnamed`` decide. The grouping of all living ways is built once per map version by a task and kept in the cache. Without an
-entry for this version and rule, a walk from the asked ways gives the same answer, only slower, and the task is queued.
+and then ``area_map.split_unnamed`` decide. The grouping of all living ways is built once per map version by a task
+and kept in the cache. Without an entry for this version and rule, a walk from the asked ways gives the same answer,
+only slower, and the task is queued.
 
 Ways that are gone from OSM (``history``) are in neither. A user's gone ways are joined afterwards, by label alone, so
 their numbers count for nothing.
