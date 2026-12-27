@@ -669,8 +669,6 @@ class ErrorTests(SyncTestCase):
         cases = {
             "no route": self.answer_with([{**self.sessions[0], "exercises": []}]),
             "not there": self.answer_with([]),
-            "text": httpx.Response(200, text="foreign-text"),
-            "another shape": httpx.Response(200, json={"trainingSessions": [{"foreign-text": 1}]}),
         }
         for name, self.fetch in cases.items():
             with self.subTest(name):
@@ -682,6 +680,20 @@ class ErrorTests(SyncTestCase):
                 self.look()
                 self.assertEqual(self.asked(), [False])
                 self.assertFalse(Activity.objects.exists())
+
+    def test_an_answer_nobody_can_read_is_no_try(self):
+        """As with a 503: the page of a maintenance says nothing about the day."""
+        for self.fetch in (
+            httpx.Response(200, text="foreign-text"),
+            httpx.Response(200, json={"trainingSessions": [{"foreign-text": 1}]}),
+        ):
+            for _ in range(4):
+                self.assertIsNone(self.look_logged())
+                self.assertEqual(self.row().tries, {})
+                self.assertIsNotNone(self.row().last_looked_on)
+        self.fetch = None
+        self.look()
+        self.assertEqual(Activity.objects.count(), 1)
 
     def test_too_large(self):
         body = json.dumps({"trainingSessions": self.sessions}).encode() + b" " * 100_000
@@ -909,6 +921,13 @@ class WhenTests(SyncTestCase):
         self.assertEqual(self.requests, [])
         self.look()
         self.assertEqual(len(self.requests), 1)
+
+    def test_a_look_that_finds_the_user_taken(self):
+        """Only behind another look it is dropped. None: the history has just let go."""
+        for value, queued in ((True, False), (polar_sync.HISTORY, True), (None, True)):
+            with self.subTest(value), mock.patch.object(polar_sync, "add_if_free", return_value=False):
+                cache.set(polar_sync.LEASE_KEY % self.user.pk, value, 300)
+                self.assertEqual(self.look() is not None, queued)
 
     def test_not_set_up(self):
         self.sessions = [simple_session(1, self.start)]

@@ -2,10 +2,12 @@
 
 import threading
 from collections import Counter
+from contextlib import nullcontext
 from datetime import date, datetime, timedelta, timezone
 from unittest import mock
 
 import httpx
+from celery.exceptions import SoftTimeLimitExceeded
 from django.core.cache import cache
 from django.db import DatabaseError
 from django.test import override_settings
@@ -104,6 +106,7 @@ class HistoryTestCase(SyncTestCase):
         with self.assertLogs("activities.polar_sync", "WARNING") as logs:
             self.step()
         self.assertEqual([record.levelname for record in logs.records], [level])
+        self.assertIn("a step of the history", logs.output[0])
         self.assert_nothing_secret(logs.output)
 
 
@@ -426,6 +429,45 @@ class TroubleTests(HistoryTestCase):
         self.run_out()
         self.assertEqual(self.days(), ["session-1", "session-2"])
 
+    def test_an_answer_nobody_can_read_or_too_little_time_costs_no_day(self):
+        slow = mock.patch.object(polar_sync, "process_track", side_effect=SoftTimeLimitExceeded)
+        for fetch, processing, level in (
+            (httpx.Response(200, text="<html>foreign-text"), nullcontext(), "WARNING"),
+            (None, slow, "ERROR"),
+        ):
+            with self.subTest(level):
+                cache.clear()
+                Activity.objects.all().delete()
+                PolarConnection.objects.update(history_from=TODAY - 100 * DAY)
+                self.step()
+                self.fetch = fetch
+                with processing:
+                    for _ in range(5):
+                        self.step_logged(level)
+                        self.assertFalse(self.step(), "the user rests")
+                        self.now += HOUR
+                self.assertEqual({number for number, _ in self.window()["tries"].values()}, {1})
+                self.fetch = None
+                self.run_out()
+                self.assertEqual(self.days(), ["session-1", "session-2"])
+
+    def test_a_list_that_stops_the_worker(self):
+        with mock.patch.object(polar_sync, "ask", side_effect=SystemExit), self.assertRaises(SystemExit):
+            self.step()
+        cache.delete(polar_history.CHAIN_KEY)  # as once its time is over
+        self.steps.reset_mock()
+        self.assertFalse(self.step(), "the user rests")
+        self.now += HOUR
+        self.run_out()
+        self.assertEqual(self.days(), ["session-1", "session-2"])
+
+    def test_no_rest_if_an_import_starts_during_the_list(self):
+        with mock.patch.object(polar_sync, "without_known_days", side_effect=polar_sync.ImportsRunning):
+            self.assertTrue(self.step())
+        self.assertIsNone(self.window()["rest_until"])
+        self.run_out()
+        self.assertEqual(self.days(), ["session-1", "session-2"])
+
     def test_what_is_not_counted(self):
         self.step()
         before = self.window()
@@ -455,6 +497,7 @@ class TroubleTests(HistoryTestCase):
             self.now += HOUR
         self.answer = httpx.Response(429)
         self.step_logged()
+        self.assertIsNone(self.window()["rest_until"], "the pause is enough")
         cache.delete(polar_sync.PAUSE_KEY)
         self.assertEqual(self.row().history_from, TODAY - 100 * DAY)
         self.answer = good

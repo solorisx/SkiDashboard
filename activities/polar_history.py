@@ -14,6 +14,7 @@ import logging
 import uuid
 from datetime import timedelta
 
+from celery.exceptions import SoftTimeLimitExceeded
 from django.conf import settings
 from django.core.cache import cache
 from django.db import DatabaseError, transaction
@@ -202,8 +203,10 @@ def _list(connection, window):
     user = connection.user
     before = connection.history_from or _today()
     start = max(before + DAY - WINDOW, _end(connection))
-    with transaction.atomic():  # before the request, which would be for nothing. The lock ends with the block
-        polar_sync.lock_imports(user)
+    # Before the request, for the case that the worker doesn't survive it
+    resting = _new_window(connection, start, None, _rested())
+    if not _write(connection, window, resting, wait=False):
+        return
     try:
         sessions = polar.listed(polar_sync.ask(polar_link.access_token(user), start, before + DAY))
         # One lock for both: a day restored in between would be missing
@@ -213,13 +216,13 @@ def _list(connection, window):
             sessions = [s for s in sessions if s.id not in known and connection.tries.get(s.id, 0) < MAX_TRIES]
             sessions = polar_sync.without_known_days(connection, sessions)
             days = [(session.id, session.day) for session in sessions]
-            _write(connection, window, _new_window(connection, start, days))
-    except ImportsRunning:
-        raise
+            _write(connection, resting, _new_window(connection, start, days))
     except Exception as exc:
-        polar_sync.polar_trouble(connection, exc)
-        if not _refused(exc):
-            _write(connection, window, _new_window(connection, start, None, _rested()))
+        busy = isinstance(exc, ImportsRunning)
+        if not busy:
+            polar_sync.polar_trouble(connection, exc)
+        if busy or _refused(exc):
+            _write(connection, resting, {**resting, "rest_until": None})
 
 
 def _refused(exc):
@@ -230,7 +233,7 @@ def _refused(exc):
 def _import_day(connection, window):
     """Import the first of the days that are left. With trouble it goes to the end, and is given up after three tries.
 
-    Of the tries that failed on Polar's side only one a day counts: an outage of some hours costs no day.
+    Of the tries that say nothing about the day itself only one a day counts: an outage of some hours costs no day.
     """
     known = polar_sync.known_ids(connection.user)
     tries, today = window["tries"], _today()
@@ -261,7 +264,7 @@ def _import_day(connection, window):
         polars = polar_sync.polar_trouble(connection, exc)
         if _refused(exc):
             after = window
-        elif polars or isinstance(exc, DatabaseError):
+        elif polars or isinstance(exc, (DatabaseError, SoftTimeLimitExceeded)):
             after = {**counted, "rest_until": _rested()}
             if last == today:
                 after["tries"] = tries

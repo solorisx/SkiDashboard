@@ -94,7 +94,8 @@ def look(user_id, minutes=0, tried=()):
     if not enabled() or paused() or (minutes and cache.get(MORE_KEY % user_id)):
         return
     if not add_if_free(LEASE_KEY % user_id, True, LEASE_SECONDS):
-        if cache.get(LEASE_KEY % user_id) == HISTORY:  # which is at work often, but never for long
+        # Behind another look there is nothing to do. The history is at work often, but never for long
+        if cache.get(LEASE_KEY % user_id) is not True:
             queue(user_id, minutes, tried, countdown=random.randint(*WAIT_SECONDS))
         return
     again = None
@@ -194,9 +195,9 @@ def known_ids(user):
 def polar_trouble(connection, exc):
     """Log an error of a request or an import, pause after a 429, have the user connect again after a 403.
 
-    Returns whether it is Polar's trouble. Else the session has no usable track.
+    Returns whether it is Polar's trouble, also an answer nobody can read. Else the session has no usable track.
     """
-    from arcticlink import AccessLinkError, APIError, TransportError
+    from arcticlink import AccessLinkError, APIError, ResponseValidationError, TransportError
 
     status = getattr(exc, "status_code", None)
     if status == 429:
@@ -205,11 +206,11 @@ def polar_trouble(connection, exc):
         _save(connection, reconnect=True)
     expected = isinstance(exc, (AccessLinkError, FileParseError, polar_link.NoAccess))
     _log(connection.user_id, exc, logging.WARNING if expected else logging.ERROR)
-    return isinstance(exc, (APIError, TransportError))
+    return isinstance(exc, (APIError, ResponseValidationError, TransportError))
 
 
 def _log(user_id, exc, level):
-    logger.log(level, "Polar: a look for user %s failed: %s", user_id, type(exc).__name__)
+    logger.log(level, "Polar: a look or a step of the history for user %s failed: %s", user_id, type(exc).__name__)
 
 
 def without_known_days(connection, sessions):
