@@ -55,8 +55,8 @@ const card = "mb-1 rounded-xl border border-border bg-bg-card p-4";
 /** This season so far, against last season by the same day. Above the list of days. */
 export function SeasonCard({ query }: { query: UseQueryResult<Season> }) {
   const season = query.data;
-  // The room of the card, so that the list doesn't jump
-  if (query.isPending) return <div data-season="loading" className={`${card} h-80 sm:h-70`} aria-hidden="true" />;
+  // The room of the card, so that the list doesn't jump. Below 992 px it has no link at its end
+  if (query.isPending) return <div data-season="loading" className={`${card} h-72 sm:h-62 min-[992px]:h-70`} aria-hidden="true" />;
   if (!season) {
     return (
       <div role="alert" className={card}>
@@ -79,7 +79,7 @@ export function SeasonCard({ query }: { query: UseQueryResult<Season> }) {
       <SeasonLine season={season} />
       {season.now.days > 0 && <Figures season={season} />}
       {season.now.days > 0 && (
-        <Link to="/season" className={`${link} -mb-3 font-semibold`}>
+        <Link to="/season" className={`${link} -mb-3 font-semibold max-[992px]:hidden`}>
           {t("season.inFull")}
         </Link>
       )}

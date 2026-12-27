@@ -59,6 +59,11 @@ test("leads to the season's page once it has a ski day", () => {
   expect(screen.queryByRole("link")).toBeNull();
 });
 
+test("that way is from 992 px only: below, the row of places has it", () => {
+  show(season(3, 1));
+  expect(screen.getByRole("link", { name: t("season.inFull") }).className).toContain("max-[992px]:hidden");
+});
+
 test("no card without a day in either season", () => {
   expect(show(season(0, null)).textContent).toBe("");
 });

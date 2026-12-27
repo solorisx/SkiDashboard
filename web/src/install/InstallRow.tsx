@@ -1,5 +1,6 @@
 import { useState } from "react";
 
+import { Sign } from "../app/Nav";
 import { t } from "../messages/install";
 import { install } from "./InstallHint";
 import { way } from "./prompt";
@@ -20,8 +21,12 @@ export function InstallRow() {
         aria-expanded={asks ? undefined : open}
         aria-controls={asks ? undefined : "install-row-how"}
         onClick={() => (asks ? void install() : setOpen(!open))}
-        className="flex min-h-14 w-full items-center px-4 text-left font-semibold focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-link"
+        className="flex min-h-14 w-full items-center gap-3 px-4 text-left font-semibold focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-link"
       >
+        {/* A phone with a plus */}
+        <Sign>
+          <path d="M7 3h10v18H7ZM12 9v6M9 12h6" />
+        </Sign>
         {t("install.row")}
       </button>
       {!asks && open && (

@@ -8,17 +8,21 @@ import { MorePage } from "./MorePage";
 
 afterEach(cleanup);
 
-test("leads to badges and most ridden, the screens of this app, the trips and signing out", () => {
+const show = () =>
   render(
-    <MemoryRouter>
+    <MemoryRouter initialEntries={["/more"]}>
       <MorePage />
     </MemoryRouter>,
   );
+
+test("leads to the places of the rail in its order, the screens of this app and signing out", () => {
+  show();
   expect(screen.getAllByRole("link").map((link) => [link.textContent, link.getAttribute("href")])).toEqual([
-    [t("badges.title"), "/areas/badges"],
-    [t("most.title"), "/areas/most-ridden"],
-    [t("more.import"), "/import"],
+    [t("nav.season"), "/season"],
     [t("more.trips"), "/trips"],
+    [t("badges.title"), "/areas/badges"],
+    [t("nav.most"), "/areas/most-ridden"],
+    [t("more.import"), "/import"],
     [t("more.settings"), "/settings"],
     [t("feedback.title"), "/feedback"],
     [t("more.signOut"), "/accounts/logout/"],
@@ -29,19 +33,21 @@ test("leads to badges and most ridden, the screens of this app, the trips and si
   ]);
 });
 
-test("the rows of badges, most ridden and the trips go where the rail has them, and only those", () => {
-  render(
-    <MemoryRouter>
-      <MorePage />
-    </MemoryRouter>,
-  );
+test("the rows of the places go where the rail has them, and only those", () => {
+  show();
   const rows = screen.getAllByRole("listitem").filter((item) => item.className.includes("min-[992px]:hidden"));
-  expect(rows.map((item) => item.textContent)).toEqual([t("badges.title"), t("most.title"), t("more.trips")]);
+  expect(rows.map((item) => item.textContent)).toEqual([t("nav.season"), t("more.trips"), t("badges.title"), t("nav.most")]);
+});
+
+test("every row has an icon that a screen reader doesn't hear", () => {
+  show();
+  const rows = screen.getAllByRole("listitem").map((item) => item.querySelectorAll('svg[aria-hidden="true"]').length);
+  expect(rows).toEqual(Array.from({ length: 8 }, () => 1));
 });
 
 test("is named and takes the focus", async () => {
   render(
-    <MemoryRouter>
+    <MemoryRouter initialEntries={["/more"]}>
       <MorePage />
     </MemoryRouter>,
   );
@@ -52,7 +58,7 @@ test("is named and takes the focus", async () => {
 
 test("ends with the mark and the name, the picture silent", () => {
   render(
-    <MemoryRouter>
+    <MemoryRouter initialEntries={["/more"]}>
       <MorePage />
     </MemoryRouter>,
   );
@@ -65,7 +71,7 @@ test("names the commit of the page below the links", () => {
   const tag = document.head.appendChild(Object.assign(document.createElement("meta"), { name: "app-commit" }));
   tag.content = "d0d24d30";
   render(
-    <MemoryRouter>
+    <MemoryRouter initialEntries={["/more"]}>
       <MorePage />
     </MemoryRouter>,
   );
@@ -77,7 +83,7 @@ test("names the commit of the page below the links", () => {
 
 test("says nothing of a version if the page names no commit", () => {
   render(
-    <MemoryRouter>
+    <MemoryRouter initialEntries={["/more"]}>
       <MorePage />
     </MemoryRouter>,
   );
@@ -92,7 +98,7 @@ test.each([
 ])("says under the version what put the width right: %s", (step, text) => {
   localStorage.setItem("slopelog-width", JSON.stringify({ step, at: "2026-12-21T12:00:00Z", layout: 980, screen: 412 }));
   render(
-    <MemoryRouter>
+    <MemoryRouter initialEntries={["/more"]}>
       <MorePage />
     </MemoryRouter>,
   );
@@ -103,7 +109,7 @@ test.each([
 test("has the part that signs out without a signal before the tap; without it nothing breaks", async () => {
   const load = vi.spyOn(wipe, "signedOut").mockRejectedValue(new Error("not stored"));
   render(
-    <MemoryRouter>
+    <MemoryRouter initialEntries={["/more"]}>
       <MorePage />
     </MemoryRouter>,
   );
