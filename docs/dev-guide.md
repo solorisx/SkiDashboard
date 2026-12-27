@@ -669,7 +669,7 @@ python3 manage.py shell
 - `STRAVA_CLIENT_SECRET`
 
 **Polar** (see [Polar](#polar)):
-- `POLAR_CLIENT_ID`, `POLAR_CLIENT_SECRET` (default empty: off) — set both for web, worker and beat, and restart all three. Empty them only before the first connection or after solorisx/slopelog-planning#655: without them the privacy page says nothing about Polar, while its data stays stored
+- `POLAR_CLIENT_ID`, `POLAR_CLIENT_SECRET` (default empty: off) — set both for web, worker and beat, and restart all three. Empty them only before the first connection or after `remove_polar_data --apply` ([If Polar's agreement ends](#if-polars-agreement-ends)): without them the privacy page says nothing about Polar, while its data stays stored
 
 **Email (Mailgun):**
 - `MAILGUN_API_KEY`
@@ -896,6 +896,17 @@ A finding is an `ERROR`, so it is mailed with its class name, on the first day, 
 - `access_token(user)` refreshes under a lock on the row, in a transaction of its own: call it outside any other. It raises `NoAccess`; `reconnect` on the row says that the user has to connect again
 - `refused` in an ERROR of `activities.polar_link`: Polar doesn't take the client id or secret, for anybody
 - Both foreign keys are `ON DELETE CASCADE` in the database, so that a release that doesn't know the tables can delete accounts and days
+
+#### If Polar's agreement ends
+
+`python3 manage.py remove_polar_data` (`activities/polar_removal.py`) counts what there is of Polar and changes nothing. Every step can be stopped and run again.
+
+1. Look at the numbers, then run it with `--apply`. It deletes all connections, tracks, days and noted deleted days from Polar, and prepared data downloads of these users. Days recorded by Strava or a file lose only the attached copy. Exit code 1: some users are left, mostly because an import was running; run it again
+2. Empty both Polar settings and restart web, worker and beat. Then `--apply` once more: all numbers have to be zero
+3. `--rebuild` imports the removed days that have a file or a copy at Strava, without mails and without their corrections. It stops at Strava's limit: repeat it on later days until the numbers stop falling. The Strava days that are left stand among the users' deleted days, as deleted on 1 January 2000, and can be restored there
+4. Make a new backup and delete the older ones that hold Polar data
+
+Until its import a file waits as a pending bulk file: with `BULK_IMPORT_ENABLED` the bulk import may take it first, and its user can cancel it. A file that can't be read is emptied, as with any upload, and counted. A day that Strava no longer has doesn't come back, and leaves no row.
 
 ## Performance Optimization
 
