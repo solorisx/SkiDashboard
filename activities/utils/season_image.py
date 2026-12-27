@@ -100,7 +100,7 @@ def _areas(picture, areas, y):
         picture.text(LEFT, y - 22, count_text("more areas", len(areas) - AREAS_SHOWN), get_font(36), COLOR_MUTED)
 
 
-def season_image(label, recap, *, so_far, from_garmin, cost=None):
+def season_image(label, recap, *, so_far, from_garmin, from_polar, cost=None):
     """The picture as a PIL image.
 
     ``recap`` and ``cost`` are the answers of ``api.recap``; without ``cost``, or without a figure per day in it,
@@ -121,16 +121,18 @@ def season_image(label, recap, *, so_far, from_garmin, cost=None):
         descent = gettext("%(metres)s m down") % {"metres": num(recap["descent"])}
         picture.text(LEFT, 1810, descent, get_font(34), COLOR_MUTED)
     picture.text(RIGHT, 1810, "slopelog.com", get_font(34, bold=True), anchor="rm")
-    if from_garmin:
-        picture.text(LEFT, 1862, GARMIN_SENTENCE, get_font(28), COLOR_MUTED)
+    credits = [GARMIN_SENTENCE] if from_garmin else []
+    if from_polar:
+        credits.append(gettext("With data from Polar."))
+    for y, line in zip((1850, 1884) if len(credits) == 2 else (1862,), credits):
+        picture.text(LEFT, y, line, get_font(28), COLOR_MUTED)
     return picture.image
 
 
-def season_image_bytes(label, recap, *, so_far, from_garmin, cost=None):
+def season_image_bytes(label, recap, *, so_far, from_garmin, from_polar, cost=None):
     """The picture as a PNG in a BytesIO."""
     buffer = io.BytesIO()
-    season_image(label, recap, so_far=so_far, from_garmin=from_garmin, cost=cost).save(
-        buffer, format="PNG", optimize=True
-    )
+    image = season_image(label, recap, so_far=so_far, from_garmin=from_garmin, from_polar=from_polar, cost=cost)
+    image.save(buffer, format="PNG", optimize=True)
     buffer.seek(0)
     return buffer

@@ -16,6 +16,9 @@
     <ul>
         <li>Account: name, email, password hash, settings and membership status.</li>
         <li>Strava, if connected: profile, access tokens and alpine ski and snowboard activities with GPS track, times, heart rate, calories and device.</li>
+        {% if polar %}
+        <li>Polar, if connected: access tokens and alpine ski and snowboard days with GPS track, times, heights, heart rate and device. Also Polar's numbers for recent ski sessions without a track.</li>
+        {% endif %}
         <li>Uploads: original file, until you delete the activity or your account. If an import fails, only the file's details and the error are kept.{% if bulk_import %} From a Strava export, only files counted as ski or snowboard days are sent, with their name, type and Strava number. This includes private activities. Without the export's activity list, all chosen GPX and FIT files are sent.{% endif %}</li>
         <li>Lifts, pistes, trips, badges, your corrections, season passes and ticket prices.</li>
     </ul>
@@ -24,6 +27,11 @@
     <h2>Strava</h2>
     <p>Slopelog reads your activity list and imports only alpine skiing and snowboarding. Activities only you can see are requested only if you switch that on. Tracks then include the start and end you hide on Strava, even after switching it off, until you connect again. Tracks already here keep them. If you delete an imported activity on Strava or make it private there, it is deleted here too. With private activities on, and until you connect again after switching them off, those made private stay. Days imported from your own file stay. With write access on, Slopelog can add your lifts to a Strava description.</p>
 
+    {% if polar %}
+    <h2>Polar</h2>
+    <p>Slopelog reads the list of your training sessions, up to ten years back. Polar sends all sports in it, with heart rate and notes. Only alpine skiing and snowboarding is imported; the rest is not stored. If you delete a session at Polar, its day stays here until you delete it here. A day you deleted on Strava can come from Polar if it is still there.</p>
+
+    {% endif %}
     <h2>Other services</h2>
     <p>An email service receives your address, the messages sent to you and the feedback you send.{% if error_reports %} It also sends the operator error reports: type, code location, page or job.{% endif %}</p>
     <p>The old app loads files from Google Fonts, jsDelivr, cdnjs, unpkg, jQuery and Font Awesome. Maps load tiles from {% if tiles_are_osm %}<a href="https://wiki.osmfoundation.org/wiki/Privacy_Policy">OpenStreetMap</a>{% else %}{{ tile_host }}{% endif %}. These services receive your IP address, user agent and sometimes this site's address, but no account data. Tile requests reveal the area you view. For the picture of a ski day, Slopelog loads the tiles itself: the map service learns the area, but not your IP address.</p>
@@ -42,6 +50,9 @@
     <ul>
         <li>A prepared download is kept for 24 hours and then deleted. Until then it holds what you had when you prepared it, even if you delete a day. Backups made in that time can contain it.</li>
         <li>Disconnecting deletes the Strava link and tokens. Imported activities stay.</li>
+        {% if polar %}
+        <li>Disconnecting Polar deletes the connection and tokens here. Imported days stay. To withdraw the access at Polar too, use your Polar account.</li>
+        {% endif %}
         <li>Deleting an activity deletes its uploaded file. Its number at the service it came from, or a checksum of its file, is kept with its start and end until you restore it, so that it doesn't come back by itself.</li>
         <li>Deleting your account deletes everything under "What is stored". Server logs, any backups, feedback you sent and the operator's sign-up notice (account and profile number, date and way of sign-up) stay.</li>
         <li>Accounts with no confirmed email, Strava link or activities are deleted after {{ retention_days }} days. This doesn't apply to accounts with a membership.</li>
