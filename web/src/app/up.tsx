@@ -16,7 +16,8 @@ export type Parent = {
 
 /**
  * The parent of each page below the places, where `Page` shows the link by itself (the pages of a day draw their
- * own). A page with a place of its own has none: `Group` (app/Nav.tsx) is there. `$1` is the first group of the path. A page that knows better passes `up` to `Page`.
+ * own). A page with a place of its own has none: `Group` (app/Nav.tsx) is there. `$1` is the first group of the path.
+ * A page that knows better passes `up` to `Page`.
  */
 const PARENTS: [RegExp, string, string][] = [
   [/^\/areas\/\d{1,15}$/, "/areas", t("areas.title")],

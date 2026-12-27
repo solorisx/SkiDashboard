@@ -330,6 +330,44 @@ for (const language of ["de", "fr"] as const) {
       });
     }
 
+    test(`${language}: the row of places is one line, with icons at 360 px and without at 320 px`, async ({ page }) => {
+      for (const path of ["/app/", "/app/season", "/app/trips", "/app/areas", "/app/areas/badges", "/app/areas/most-ridden"]) {
+        const row = page.locator("main nav a");
+        for (const [width, size] of [[360, "100%"], [320, "100%"], [320, "200%"]] as const) {
+          await page.setViewportSize({ width, height: 740 });
+          await page.goto(path);
+          await expect(page.locator("html")).toHaveAttribute("lang", language);
+          await expect(row).toHaveCount(3);
+          await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
+          await page.evaluate((to) => void (document.documentElement.style.fontSize = to), size);
+          const shape = await row.evaluateAll((links) => ({
+            lines: new Set(links.map((link) => Math.round(link.getBoundingClientRect().top))).size,
+            icons: links.filter((link) => link.querySelector("svg")!.getClientRects().length).length,
+            cut: links.filter(
+              (link) => link.getBoundingClientRect().right > document.documentElement.clientWidth || link.scrollWidth > link.clientWidth,
+            ).length,
+          }));
+          const at = `${path} ${width} ${size}`;
+          // With large text the row wraps before anything is cut
+          if (size === "200%") expect(shape, at).toMatchObject({ icons: 0, cut: 0 });
+          else expect(shape, at).toEqual({ lines: 1, icons: width === 360 ? 3 : 0, cut: 0 });
+          expect(await overflow(page), at).toBeLessThanOrEqual(0);
+          if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/${language}-row-${path.split("/").at(-1)}-${width}-${size.slice(0, -1)}.png` });
+        }
+      }
+    });
+
+    test(`${language}: from 1100 to 1920 px no word of the two links in the totals is broken`, async ({ page }) => {
+      await page.goto("/app/areas");
+      await expect(page.locator("html")).toHaveAttribute("lang", language);
+      await expect(page.locator("main [data-totals] a")).toHaveCount(2);
+      for (const width of [992, 1099, 1100, 1280, 1440, 1920]) {
+        await page.setViewportSize({ width, height: 800 });
+        expect(await broken(page, "main [data-totals] a span:not(.sm\\:hidden)"), `${width}`).toEqual([]);
+        expect(await overflow(page), `${width}`).toBeLessThanOrEqual(0);
+      }
+    });
+
     test(`${language}: the rail's nine places fit a low window, their words uncut`, async ({ page }) => {
       await page.setViewportSize({ width: 992, height: 600 });
       // The marked word is bold, so wider: both of those with places of their own

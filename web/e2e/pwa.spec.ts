@@ -60,7 +60,7 @@ test("after one visit the app starts without a signal, and the worker stores onl
   await context.setOffline(true);
   for (const path of ["/app/", "/app/areas", "/app/next"]) {
     await page.goto(path);
-    await expect(page.getByRole("navigation")).toBeVisible();
+    await expect(page.getByRole("navigation", { name: "Main" })).toBeVisible();
     if (path === "/app/next") await expect(page.getByRole("alert")).toContainText("Check your connection");
     else await expect(page.getByRole("alert")).toHaveCount(0);
     await expect(page.locator("main h1")).toBeVisible();
@@ -68,11 +68,11 @@ test("after one visit the app starts without a signal, and the worker stores onl
     if (info.project.name !== "phone") await marksDrawn(page);
   }
   await page.screenshot({ path: `e2e-results/screens/offline-${info.project.name}.png` });
-  await page.getByRole("navigation").getByRole("link", { name: "Days" }).click();
+  await page.getByRole("navigation", { name: "Main" }).getByRole("link", { name: "Days" }).click();
   // Inside the worker's scope, so that a reload starts offline too
   await expect(page).toHaveURL(/\/app\/$/);
   await page.reload();
-  await expect(page.getByRole("navigation")).toBeVisible();
+  await expect(page.getByRole("navigation", { name: "Main" })).toBeVisible();
 });
 
 // Under the enforced policy, with the map's worker started from a `blob:` address
@@ -171,7 +171,7 @@ for (const theme of ["light", "dark"] as const) {
       const card = (await prompt.locator("> *").boundingBox())!;
       const last = (await page.locator("main").boundingBox())!;
       expect(last.y + last.height).toBeLessThanOrEqual(card.y + 1);
-      const nav = (await page.getByRole("navigation").boundingBox())!;
+      const nav = (await page.getByRole("navigation", { name: "Main" }).boundingBox())!;
       if (info.project.name === "phone") expect(card.y + card.height).toBeLessThanOrEqual(nav.y - 7);
       else expect(card.x).toBeGreaterThanOrEqual(nav.x + nav.width);
       await page.evaluate(() => window.scrollTo(0, 0));
@@ -283,7 +283,7 @@ ownSession("signing out in the client clears the device, also for another tab an
   await expect(other.getByRole("link", { name: DAY })).toBeVisible();
   expect(await kept(page)).toHaveLength(7);
 
-  await page.getByRole("navigation").getByRole("link", { name: "More" }).click();
+  await page.getByRole("navigation", { name: "Main" }).getByRole("link", { name: "More" }).click();
   await page.getByRole("link", { name: "Sign out" }).click();
   await expect(page).toHaveURL(/\/accounts\/logout\/$/);
   await page.locator('form[action="/accounts/logout/"] button').click();
@@ -331,7 +331,7 @@ ownSession("that the hint about installing is over outlasts an ended session", a
   await page.evaluate((value) => localStorage.setItem("slopelog-install", value), OVER);
   await context.clearCookies({ name: "sessionid" });
   // The client hears of it first, then the sign-in page, which deletes too
-  await page.getByRole("navigation").getByRole("link", { name: "Areas" }).click();
+  await page.getByRole("navigation", { name: "Main" }).getByRole("link", { name: "Areas" }).click();
   await expect(page).toHaveURL(/\/accounts\/login\//);
   expect(await kept(page)).toEqual(["slopelog-install"]);
   await signInOn(page);
@@ -390,7 +390,7 @@ const PERSONAL = /demo|10 Jan 2026/i;
 
 /** Signs out without a signal, through More. */
 async function signOutOffline(page: Page, loseSignal: () => Promise<unknown> = () => page.context().setOffline(true)) {
-  await page.getByRole("navigation").getByRole("link", { name: "More" }).click();
+  await page.getByRole("navigation", { name: "Main" }).getByRole("link", { name: "More" }).click();
   await loseSignal();
   await page.getByRole("link", { name: "Sign out" }).click();
   await expect(page.getByRole("button", { name: "Stay signed in" })).toBeFocused();
@@ -547,7 +547,7 @@ ownSession("asked without a signal: files that weren't sent are named, staying c
   await chooseFiles(page);
   await store(page, owner);
   const before = await kept(page);
-  await page.getByRole("navigation").getByRole("link", { name: "More" }).click();
+  await page.getByRole("navigation", { name: "Main" }).getByRole("link", { name: "More" }).click();
   await context.setOffline(true);
   await page.getByRole("link", { name: "Sign out" }).click();
   await expect(page.getByRole("button", { name: "Stay signed in" })).toBeFocused();
@@ -567,7 +567,7 @@ ownSession("the question before signing out changes nothing: another tab keeps i
   const other = await context.newPage();
   await chooseFiles(other);
   const before = await kept(page);
-  await page.getByRole("navigation").getByRole("link", { name: "More" }).click();
+  await page.getByRole("navigation", { name: "Main" }).getByRole("link", { name: "More" }).click();
   await page.getByRole("link", { name: "Sign out" }).click();
   await expect(page).toHaveURL(/\/accounts\/logout\/$/);
   await other.waitForTimeout(1000);
@@ -585,7 +585,7 @@ ownSession("a session that ended in one tab: the other says after sign-in which 
   const other = await context.newPage();
   await chooseFiles(other);
   await context.clearCookies({ name: "sessionid" });
-  await page.getByRole("navigation").getByRole("link", { name: "Areas" }).click();
+  await page.getByRole("navigation", { name: "Main" }).getByRole("link", { name: "Areas" }).click();
   await expect(page).toHaveURL(/\/accounts\/login\//);
   await expect(other).toHaveURL(/\/accounts\/login\/\?next=\/app\/import$/);
   await signInOn(other);
@@ -718,7 +718,7 @@ ownSession("what was opened opens again without a signal, says how old it is, an
   await page.goto(areaPath);
   await expect(page.locator("main h1")).toHaveText(areaTitle);
   await expect(offlineLine(page)).toHaveText(/data from/);
-  await page.getByRole("navigation").getByRole("link", { name: "Areas" }).click();
+  await page.getByRole("navigation", { name: "Main" }).getByRole("link", { name: "Areas" }).click();
   await expect(page.locator('main li a[href^="/app/areas/"]').first()).toHaveText(areaName!);
   await page.goto("/app/days/999999");
   await expect(page.getByText("You're offline, and this page isn't stored on this device yet.")).toBeVisible();
@@ -795,7 +795,7 @@ ownSession("an answer that arrives after the sign-out, or is about somebody else
   // Without the restart that the sign-out in another tab brings: the answer meets a page that knows nothing yet
   await page.evaluate(() => window.addEventListener("storage", (event) => event.stopImmediatePropagation(), { capture: true }));
   const asked = page.waitForRequest("**/api/v1/areas");
-  await page.getByRole("navigation").getByRole("link", { name: "Areas" }).click();
+  await page.getByRole("navigation", { name: "Main" }).getByRole("link", { name: "Areas" }).click();
   await asked;
   const other = await context.newPage();
   await other.goto("/accounts/logout/");
@@ -818,7 +818,7 @@ ownSession("the session has changed in another tab: the page starts again, and n
   });
   // The page starts again before anything of the answer is there: its next request has to go through
   const again = page.waitForEvent("load");
-  await page.getByRole("navigation").getByRole("link", { name: "Areas" }).click();
+  await page.getByRole("navigation", { name: "Main" }).getByRole("link", { name: "Areas" }).click();
   await again;
   await page.unroute("**/api/v1/areas");
   expect(await answers(page, theirs)).toEqual([]);
@@ -848,7 +848,7 @@ ownSession("a silent server: the stored days after 5 seconds, the next page at o
   await expect(page.getByText(DAY)).toHaveCount(0);
   await expect(page.getByRole("link", { name: DAY })).toBeVisible({ timeout: 4000 });
   await expect(offlineLine(page)).toHaveText(/^Can't reach Slopelog · data from \d\d:\d\d$/);
-  await page.getByRole("navigation").getByRole("link", { name: "Areas" }).click();
+  await page.getByRole("navigation", { name: "Main" }).getByRole("link", { name: "Areas" }).click();
   await expect(page.locator('main li a[href^="/app/areas/"]').first()).toBeVisible({ timeout: 1500 });
 });
 
@@ -1062,7 +1062,7 @@ test.describe("the screen of a day comes late", () => {
     const answered = page.waitForResponse((response) => /\/api\/v1\/days\/\d+$/.test(response.url()));
     await day.click();
     await expect(page.getByText("Loading…")).toBeVisible();
-    await expect(page.getByRole("navigation")).toBeVisible();
+    await expect(page.getByRole("navigation", { name: "Main" })).toBeVisible();
     // Not one after the other
     await answered;
     release();

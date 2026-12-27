@@ -3057,7 +3057,7 @@ test.describe("navigation", () => {
     await page.goto("/app/more");
     await expect(page.getByRole("heading", { level: 1, name: "More" })).toBeVisible();
     const check = async () => {
-      for (const target of await page.locator("a, button, select").all()) {
+      for (const target of await page.locator("a:visible, button:visible, select:visible").all()) {
         const size = await target.boundingBox();
         expect(size?.height).toBeGreaterThanOrEqual(44);
         expect(size?.width).toBeGreaterThanOrEqual(44);
@@ -3433,11 +3433,10 @@ test.describe("navigation", () => {
     await expect(page.getByRole("main")).toContainText(said);
   });
 
-  test("from the totals to the most ridden, and on to a lift's own page with the same figures", async ({ page }) => {
+  test("from the areas to the most ridden, and on to a lift's own page with the same figures", async ({ page }) => {
     await page.goto("/app/areas");
-    const entry = page.getByRole("link", { name: "Most ridden lifts and pistes" });
+    const entry = page.getByRole("main").getByRole("link", { name: "Most ridden", exact: true });
     await expect(entry).toBeVisible();
-    // Also on a phone, where it shares its line with the share of the piste length
     expect((await entry.boundingBox())!.height).toBeGreaterThanOrEqual(44);
     await entry.click();
     await expect(page.getByRole("heading", { level: 1, name: "Most ridden" })).toBeFocused();
@@ -3696,7 +3695,7 @@ test.describe("navigation", () => {
     await expect(season).toHaveValue("2024-2025");
     await page.goBack();
     await listed();
-    await page.getByRole("link", { name: "Most ridden lifts and pistes" }).tap();
+    await page.getByRole("main").getByRole("link", { name: "Most ridden", exact: true }).tap();
     await expect(page).toHaveURL(/\/most-ridden\?season=2024-2025$/);
     await expect(season).toHaveValue("2024-2025");
     const first = page.locator("main ol li a").first();
@@ -3917,7 +3916,7 @@ test.describe("navigation", () => {
   test("every link in More answers 200", async ({ page }) => {
     await page.goto("/app/more");
     const links = page.getByRole("main").getByRole("link");
-    await expect(links).toHaveCount(11);
+    await expect(links).toHaveCount(12);
     for (const href of await links.evaluateAll((all) => all.map((link) => link.getAttribute("href")!))) {
       const response = await page.request.get(href);
       expect(response.status(), href).toBe(200);
@@ -5745,7 +5744,7 @@ for (const theme of ["light", "dark"] as const) {
       await expect(bar).toHaveAttribute("content", "#0f172a");
       await page.getByRole("link", { name: "Badges" }).click();
       await expect(bar).toHaveAttribute("content", theme === "dark" ? "#0f172a" : "#f8fafc");
-      await page.getByRole("navigation").getByRole("link", { name: "More" }).click();
+      await nav(page).getByRole("link", { name: "More" }).click();
       await expect(bar).toHaveAttribute("content", "#0f172a");
       // From 640 px there is no band
       await page.setViewportSize({ width: 640, height: 740 });
@@ -5754,7 +5753,7 @@ for (const theme of ["light", "dark"] as const) {
       await page.setViewportSize({ width: 320, height: 740 });
       await page.addStyleTag({ content: "html { font-size: 200% }" });
       for (const [name] of MAIN_PAGES) {
-        await page.getByRole("navigation").getByRole("link", { name: new RegExp(`^${name}$`, "i") }).click();
+        await nav(page).getByRole("link", { name: new RegExp(`^${name}$`, "i") }).click();
         await expect(page.locator(".sl-band h1")).toBeVisible();
         await expect(page.locator(".sl-back img")).toBeHidden();
         expect(await overflow(page), name).toBeLessThanOrEqual(0);
@@ -6242,7 +6241,7 @@ for (const theme of ["light", "dark"] as const) {
         // The last figure can be brought above the tab bar
         await toEnd(page);
         const last = (await page.locator("main > :last-child").boundingBox())!;
-        const bar = (await page.getByRole("navigation").boundingBox())!;
+        const bar = (await nav(page).boundingBox())!;
         expect(last.y + last.height).toBeLessThanOrEqual(bar.width < size.width ? size.height : bar.y);
       });
     }
@@ -6264,14 +6263,16 @@ for (const theme of ["light", "dark"] as const) {
 
 test("the season's page is reached from the days, and keeps its season through an area, Back and a reload", async ({ page }, info) => {
   await page.goto("/app/");
-  await page.getByRole("link", { name: "The season in full" }).click();
+  // Below 992 px the row of places has the way
+  const inFull = info.project.name === "desktop" ? "The season in full" : "Season";
+  await page.getByRole("main").getByRole("link", { name: inFull, exact: true }).click();
   await expect(page).toHaveURL(/\/app\/season$/);
   const heading = page.getByRole("heading", { level: 1 });
   await expect(heading).toHaveText("Season 2025/26");
   await expect(heading).toBeFocused();
   // In the rail the season has a place of its own
   const place = info.project.name === "desktop" ? "Season" : "Days";
-  await expect(page.getByRole("navigation").getByRole("link", { name: place })).toHaveAttribute("aria-current", "page");
+  await expect(nav(page).getByRole("link", { name: place })).toHaveAttribute("aria-current", "page");
   const season = page.getByRole("combobox", { name: "Period" });
   await expect(season).toHaveValue("this");
   await season.selectOption("2024-2025");
@@ -6527,11 +6528,13 @@ test.describe("the rail's own places", () => {
     expect(await overflow(page)).toBeLessThanOrEqual(0);
   });
 
-  test("the pages with a place of their own have no link up, and a resize brings both back without a reload", async ({ page }) => {
-    const rows = ["Badges", "Most ridden", "Trips"].map((name) => page.getByRole("main").getByRole("link", { name, exact: true }));
-    for (const [path, up, place, bar] of [
+  test("from 992 px no row of places, below it on each of the six, and a resize brings both back without a reload", async ({ page }) => {
+    const rows = ["Season", "Trips", "Badges", "Most ridden"].map((name) => page.getByRole("main").getByRole("link", { name, exact: true }));
+    for (const [path, group, place, bar] of [
+      ["/app/", "Your ski days", "Days", "Days"],
       ["/app/season", "Your ski days", "Season", "Days"],
-      ["/app/trips", "More", "Trips", "More"],
+      ["/app/trips", "Your ski days", "Trips", "Days"],
+      ["/app/areas", "Your ski areas", "Areas", "Areas"],
       ["/app/areas/badges", "Your ski areas", "Badges", "Areas"],
       ["/app/areas/most-ridden", "Your ski areas", "Most ridden", "Areas"],
     ] as const) {
@@ -6539,15 +6542,21 @@ test.describe("the rail's own places", () => {
       await page.goto(path);
       await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
       await page.evaluate(() => (document.body.dataset.same = ""));
-      const link = page.getByRole("main").getByRole("link", { name: up, exact: true });
-      await expect(link).toHaveCount(0);
+      const row = page.getByRole("navigation", { name: group, exact: true });
+      await expect(row).toHaveCount(0);
       await expect(marked(page)).toHaveText([place]);
       await page.setViewportSize({ width: 991, height: 600 });
-      await expect(link).toBeVisible();
+      await expect(row.getByRole("link")).toHaveCount(3);
+      await expect(row.locator("[aria-current=page]")).toHaveText([place]);
       await expect(nav(page).getByRole("link")).toHaveText(BAR);
       await expect(marked(page)).toHaveText([bar]);
+      // Neither the link one level up nor a second way to a place beside the row
+      await expect(page.locator("main > a")).toHaveCount(0);
+      await expect(page.getByRole("link", { name: "The season in full" })).toHaveCount(0);
+      // The season's own page keeps its link to the most ridden: its row has no place for them
+      await expect(page.locator("[data-totals] a:visible")).toHaveCount(0);
       await page.setViewportSize({ width: 992, height: 600 });
-      await expect(link).toHaveCount(0);
+      await expect(row).toHaveCount(0);
       await expect(marked(page)).toHaveText([place]);
       await expect(page.locator("body[data-same]")).toHaveCount(1);
     }
@@ -6559,11 +6568,38 @@ test.describe("the rail's own places", () => {
     for (const row of rows) await expect(row).toBeVisible();
   });
 
+  test("from 1100 to 1920 px no word of the two links in the totals is broken", async ({ page }) => {
+    await page.goto("/app/areas");
+    await expect(page.locator("main [data-totals]")).toBeVisible();
+    for (const width of [992, 1099, 1100, 1280, 1440, 1920]) {
+      await page.setViewportSize({ width, height: 800 });
+      for (const link of await page.locator('[data-totals] a span:visible').all()) {
+        expect(await brokenWords(link), `${width}`).toEqual([]);
+      }
+      expect(await page.locator("[data-totals] a").count()).toBe(2);
+      expect(await overflow(page), `${width}`).toBeLessThanOrEqual(0);
+    }
+  });
+
   test("a trip keeps its link to the trips", async ({ page }) => {
     await page.goto("/app/trips/999999");
     await expect(page.getByRole("main").getByRole("link", { name: "Your trips" })).toBeVisible();
   });
 });
+
+/** The words of an element that stand on more than one line. */
+const brokenWords = (locator: Locator) =>
+  locator.evaluate((element) => {
+    const node = element.firstChild!;
+    return [...node.textContent!.matchAll(/[^ -]+/g)]
+      .filter((word) => {
+        const range = document.createRange();
+        range.setStart(node, word.index);
+        range.setEnd(node, word.index + word[0].length);
+        return new Set([...range.getClientRects()].filter((at) => at.width > 1).map((at) => Math.round(at.top))).size > 1;
+      })
+      .map((word) => word[0]);
+  });
 
 const upTo = (page: Page, name: string) => page.getByRole("main").getByRole("link", { name, exact: true });
 const entry = (page: Page) => page.evaluate(() => window.history.state.idx as number);
@@ -6662,16 +6698,13 @@ test.describe("the link one level up", () => {
   });
 });
 
-/** Every page below the five places, with its link one level up. */
+/** Every page below the places, with its link one level up. */
 const SUB_PAGES: [string, string, string][] = [
-  ["season", "/app/season", "Your ski days"],
-  ["most-ridden", "/app/areas/most-ridden", "Your ski areas"],
   ["area", "/app/areas/1", "Your ski areas"],
   ["area-gone", "/app/areas/999999", "Your ski areas"],
   ["pass-gone", "/app/passes/999999", "Your passes"],
   ["pass-new", "/app/passes/new", "Your passes"],
   ["without", "/app/passes/without", "Your passes"],
-  ["trips", "/app/trips", "More"],
   ["trip-gone", "/app/trips/999999", "Your trips"],
   ["import", "/app/import", "More"],
   ["feedback", "/app/feedback", "More"],
@@ -7378,3 +7411,158 @@ for (const [device, setting, told] of [
     });
   });
 }
+
+const PAGES_WITH_ROW = [
+  ["days", "/app/", "Your ski days", "Days"],
+  ["season", "/app/season", "Your ski days", "Season"],
+  ["trips", "/app/trips", "Your ski days", "Trips"],
+  ["areas", "/app/areas", "Your ski areas", "Areas"],
+  ["badges", "/app/areas/badges", "Your ski areas", "Badges"],
+  ["most-ridden", "/app/areas/most-ridden", "Your ski areas", "Most ridden"],
+] as const;
+
+/** How the places of a row stand: their lines, whether icons show, and what is cut or leaves the window. */
+const rowShape = (row: Locator) =>
+  row.evaluate((element) => {
+    const links = [...element.querySelectorAll("a")];
+    return {
+      lines: new Set(links.map((link) => Math.round(link.getBoundingClientRect().top))).size,
+      icons: links.filter((link) => link.querySelector("svg")!.getClientRects().length).length,
+      low: links.filter((link) => link.getBoundingClientRect().height < 43.5).length,
+      cut: links.filter((link) => {
+        const { left, right } = link.getBoundingClientRect();
+        return left < 0 || right > document.documentElement.clientWidth || link.scrollWidth > link.clientWidth;
+      }).length,
+    };
+  });
+
+test.describe("the row of places", () => {
+  // oxlint-disable-next-line no-empty-pattern -- as in "navigation"
+  test.beforeEach(({}, info) => test.skip(info.project.name !== "phone", "below 992 px"));
+
+  for (const theme of ["light", "dark"] as const) {
+    test.describe(theme, () => {
+      test.use({ theme });
+      test("is the first of each of the six pages, with one place marked, and the bar marks its tab", async ({ page, checkScreen }) => {
+        await page.setViewportSize({ width: 390, height: 844 });
+        for (const [name, path, group, place] of PAGES_WITH_ROW) {
+          await page.goto(path);
+          await expect(page.getByRole("heading", { level: 1 }), name).toBeFocused();
+          const row = page.getByRole("navigation", { name: group, exact: true });
+          await expect(row.locator("[aria-current=page]"), name).toHaveText([place]);
+          await expect(marked(page), name).toHaveText([group === "Your ski days" ? "Days" : "Areas"]);
+          expect(await rowShape(row), name).toEqual({ lines: 1, icons: 3, low: 0, cut: 0 });
+          await expect(page.getByRole("main").getByText("Loading…"), name).toHaveCount(0);
+          await expect(page.locator('[data-season="loading"]'), name).toHaveCount(0);
+          // The first control of the page, and the next after the heading
+          expect(
+            await page.locator("main").evaluate((main) => main.querySelector("a, button, input, select")!.closest("nav") !== null),
+            name,
+          ).toBe(true);
+          await checkScreen(`row-${name}`);
+        }
+      });
+
+      test("More has an icon in every row", async ({ page, checkScreen }) => {
+        await page.goto("/app/more");
+        const rows = page.getByRole("main").getByRole("listitem");
+        await expect(rows.first()).toHaveText("Season");
+        for (const row of await rows.all()) await expect(row.locator('svg[aria-hidden="true"]')).toBeVisible();
+        await checkScreen("row-more");
+        await page.setViewportSize({ width: 320, height: 640 });
+        await page.addStyleTag({ content: "html { font-size: 200% }" });
+        expect(await overflow(page)).toBeLessThanOrEqual(0);
+        for (const row of await rows.all()) await expect(row.locator("svg")).toBeHidden();
+      });
+    });
+  }
+
+  test("is on no other page, and not on the welcome", async ({ page }) => {
+    const rows = page.getByRole("main").getByRole("navigation");
+    for (const path of ["/app/more", "/app/next", "/app/passes", "/app/trips/999999", "/app/areas/1", "/app/days/999999"]) {
+      await page.goto(path);
+      await expect(page.getByRole("heading", { level: 1 }), path).toBeFocused();
+      await expect(rows, path).toHaveCount(0);
+    }
+    await page.route("**/api/v1/days?*", (route) => route.fulfill({ json: { items: [], count: 0 } }));
+    await page.goto("/app/");
+    await expect(page.getByText("Add your first day")).toBeVisible();
+    await expect(rows).toHaveCount(0);
+  });
+
+  test("a trip marks Days in the bar", async ({ page }) => {
+    await page.goto("/app/trips/999999");
+    await expect(marked(page)).toHaveText(["Days"]);
+  });
+
+  for (const width of [360, 320]) {
+    test(`at ${width} px one line ${width === 360 ? "with" : "without"} icons; with twice the text size nothing is cut`, async ({ page }) => {
+      await page.setViewportSize({ width, height: 740 });
+      for (const [name, path, group] of PAGES_WITH_ROW) {
+        await page.goto(path);
+        const row = page.getByRole("navigation", { name: group, exact: true });
+        await expect(page.getByRole("heading", { level: 1 }), name).toBeFocused();
+        expect(await rowShape(row), name).toEqual({ lines: 1, icons: width === 360 ? 3 : 0, low: 0, cut: 0 });
+        if (width === 360) continue;
+        await page.addStyleTag({ content: "html { font-size: 200% }" });
+        expect(await overflow(page), name).toBeLessThanOrEqual(0);
+        expect(await rowShape(row), name).toMatchObject({ icons: 0, low: 0, cut: 0 });
+      }
+    });
+  }
+
+  test("from the areas with sorting and place to the badges and back: both are kept", async ({ page }) => {
+    await page.setViewportSize({ width: 360, height: 500 });
+    await page.goto("/app/areas?sort=name");
+    await expect(page.locator("main li a").first()).toBeVisible();
+    await expect(page.getByRole("heading", { level: 1 })).toBeFocused();
+    await page.evaluate(() => window.scrollTo(0, 30));
+    const place = await page.evaluate(() => window.scrollY);
+    expect(place).toBe(30);
+    const row = page.getByRole("navigation", { name: "Your ski areas", exact: true });
+    // Not `click`, which would scroll the row into view first
+    await row.getByRole("link", { name: "Badges" }).dispatchEvent("click");
+    await expect(page.getByRole("heading", { level: 1, name: "Badges" })).toBeFocused();
+    await row.getByRole("link", { name: "Areas" }).dispatchEvent("click");
+    await expect(page).toHaveURL(/\/app\/areas\?sort=name$/);
+    await expect(page.getByRole("heading", { level: 1 })).toBeFocused();
+    await expect.poll(() => page.evaluate(() => window.scrollY)).toBe(place);
+    expect(await entry(page)).toBe(0);
+  });
+
+  test("opened on the badges, its first place leads to the areas", async ({ page }) => {
+    await page.goto("/app/areas/badges");
+    await page.getByRole("main").getByRole("link", { name: "Areas", exact: true }).click();
+    await expect(page).toHaveURL(/\/app\/areas$/);
+    expect(await entry(page)).toBe(1);
+  });
+
+  test("a season chosen on the areas is kept to the most ridden and back, also one chosen there", async ({ page }) => {
+    await page.goto("/app/areas?sort=name");
+    const season = page.getByRole("combobox", { name: "Period" });
+    await season.selectOption("2024-2025");
+    await expect(page).toHaveURL(/season=2024-2025/);
+    const row = page.getByRole("navigation", { name: "Your ski areas", exact: true });
+    await row.getByRole("link", { name: "Most ridden" }).click();
+    await expect(page).toHaveURL(/\/most-ridden\?season=2024-2025$/);
+    await expect(season).toHaveValue("2024-2025");
+    await row.getByRole("link", { name: "Areas" }).click();
+    await expect(page).toHaveURL(/\/app\/areas\?sort=name&season=2024-2025$/);
+    await expect(season).toHaveValue("2024-2025");
+    expect(await entry(page)).toBe(0);
+    await row.getByRole("link", { name: "Most ridden" }).click();
+    await season.selectOption("this");
+    await expect(page).toHaveURL(/season=this/);
+    await row.getByRole("link", { name: "Areas" }).click();
+    await expect(page).toHaveURL(/\/app\/areas\?sort=name&season=this$/);
+    await expect(season).toHaveValue("this");
+  });
+
+  test("with forced colours only the shown place has its line", async ({ page }) => {
+    await page.emulateMedia({ forcedColors: "active" });
+    await page.goto("/app/areas/badges");
+    const lines = page.getByRole("main").getByRole("navigation").getByRole("link");
+    await expect(lines).toHaveCount(3);
+    expect(await lines.evaluateAll((all) => all.map((link) => getComputedStyle(link).borderBottomWidth))).toEqual(["0px", "2px", "0px"]);
+  });
+});
