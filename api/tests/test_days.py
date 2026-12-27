@@ -11,6 +11,7 @@ from django.db import connection
 from django.test import Client, TestCase, override_settings
 from django.test.utils import CaptureQueriesContext
 
+from activities.sources import ensure_source
 from activities.activity_parser import process_track
 from activities.badges import BADGE_CONFIGS, is_retired
 from activities.days import area_lifts, day_rides
@@ -268,6 +269,15 @@ class ParsedDays(DaysTestCase):
                 self.assertEqual((data["date"], data["season"]), (f"{year}-06-30", label))
                 self.assertEqual(data["new_in_season"]["lifts"], 1)
                 self.assertEqual([row["id"] for row in self.get("/days", season=label)["items"]], [activity.pk])
+
+    def test_from_polar_is_the_canonical_source(self):
+        polar, copied, plain = (make_activity(self.user, start_time=on(2026, 1, day)) for day in (1, 2, 3))
+        ensure_source(polar, "polar", "invented-1", canonical=True)
+        ensure_source(copied, "strava", "7", canonical=True)
+        ensure_source(copied, "polar", "invented-2")
+        self.assertEqual([self.day(day)["from_polar"] for day in (polar, copied, plain)], [True, False, False])
+        # No query of its own
+        self.assertEqual(self.queries(f"/days/{polar.pk}"), self.queries(f"/days/{plain.pk}"))
 
     def test_days_without_lifts_unprocessed_uncovered_and_corrected(self):
         area = SkiArea.objects.get(name="Fictive Peak")
