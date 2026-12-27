@@ -405,3 +405,27 @@ test("a choice is announced, the first load is not", async () => {
   fireEvent.click(button("Nearly done"));
   expect(document.querySelector("[data-count]")!.textContent).toBe("Seealp, 5 left to ride");
 });
+
+const fills = () => screen.getByRole("main").classList.contains("side:@container");
+const beside = () => document.querySelector("section[data-card]")!.parentElement!.classList.contains("@min-[56rem]:grid");
+
+test("two columns with a second area", async () => {
+  show();
+  // While loading already, so that the choice above keeps its width
+  expect(fills()).toBe(true);
+  await vi.waitFor(() => expect(beside()).toBe(true));
+  expect(fills()).toBe(true);
+});
+
+test("one column with one area", async () => {
+  show("/next", { next: () => Response.json(next([HOHWALD])) });
+  await vi.waitFor(() => expect(fills()).toBe(false));
+  expect(beside()).toBe(false);
+});
+
+test("an order that shows one area keeps the two columns", async () => {
+  show("/next?order=never");
+  await vi.waitFor(() => expect(beside()).toBe(true));
+  expect(screen.queryByRole("heading", { level: 2, name: t("next.then") })).toBeNull();
+  expect(fills()).toBe(true);
+});

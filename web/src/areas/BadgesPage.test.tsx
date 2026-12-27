@@ -428,5 +428,5 @@ test.each([
     return answer();
   });
   await vi.waitFor(() => expect(answered && !document.body.textContent!.includes(t("app.loading"))).toBe(true));
-  await vi.waitFor(() => expect(document.querySelector("main")!.classList.contains("side:max-w-6xl")).toBe(wide));
+  await vi.waitFor(() => expect(document.querySelector("main")!.classList.contains("side:@container")).toBe(wide));
 });

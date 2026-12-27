@@ -6,7 +6,7 @@ import { allNextQuery, allRiddenQuery, areaMapQuery, type Next, seasonNextQuery,
 import { meQuery } from "../api/me";
 import { Lead } from "../app/look";
 import { SIGNPOST } from "../app/Nav";
-import { action, Failed, Heading, link, Loading, Page } from "../app/ui";
+import { action, columns, Failed, Heading, link, Loading, Page } from "../app/ui";
 import { joinLines, type Line, middle } from "../areas/pistes";
 import { formatDate } from "../format";
 import { Boxes } from "../lines/Boxes";
@@ -256,12 +256,14 @@ function Answer({
   date,
   season,
   go,
+  wide,
 }: {
   data: Next;
   order: Order;
   date: string;
   season: string;
   go: (date: string) => void;
+  wide: boolean;
 }) {
   const [params, setParams] = useSearchParams();
   // Kept with the history entry, so that Back from an area finds the long list again
@@ -288,10 +290,10 @@ function Answer({
       {season && <p className="pt-3 text-sm text-text-muted">{t("area.planLimit")}</p>}
       {!data.on_pass && <NoPass data={data} date={date} go={go} />}
       {ranked.length > 0 ? (
-        <>
+        <div className={wide ? columns.equal : undefined}>
           <Card area={ranked[0]!} {...shown} reason={reasonOf(ranked, order, data, several, season)} />
           {ranked.length > 1 && (
-            <>
+            <div>
               <h2 className="pt-4 pb-1.5 font-semibold text-text-secondary">{t("next.then")}</h2>
               <ol ref={list} start={2} className="rounded-xl border border-border bg-bg-card">
                 {ranked.slice(1, all ? undefined : ROWS + 1).map((area, i) => (
@@ -310,9 +312,9 @@ function Answer({
                   {t("next.showAll", { count: ranked.length })}
                 </button>
               )}
-            </>
+            </div>
           )}
-        </>
+        </div>
       ) : onlyUnmapped ? (
         <Note>
           <p>{unmapped}</p>
@@ -371,8 +373,11 @@ export function NextPage() {
   };
 
   const first = data && rank(data.areas, order)[0];
+  // Two columns with a second area, whatever the order shows; while loading as before, or the choice above would move
+  const [second, setSecond] = useState(true);
+  if (data && second !== rank(data.areas, "most").length > 1) setSecond(!second);
   return (
-    <Page>
+    <Page wide={second}>
       <Lead>
         <div className="flex flex-wrap items-center justify-between gap-2">
           <Heading title={t("next.title")} className="text-2xl font-bold">
@@ -406,7 +411,7 @@ export function NextPage() {
         {picked && first ? t("next.chosen", { area: first.name, count: first.left }) : ""}
       </output>
       {data ? (
-        <Answer data={data} order={order} date={date} season={limited ? (current ?? "") : ""} go={(value) => choose("date", value)} />
+        <Answer data={data} order={order} date={date} season={limited ? (current ?? "") : ""} go={(value) => choose("date", value)} wide={second} />
       ) : chosen.isError ? (
         <Failed error={chosen.error} texts={{ plan: t("area.planLimit") }} retry={() => void chosen.refetch()} />
       ) : (

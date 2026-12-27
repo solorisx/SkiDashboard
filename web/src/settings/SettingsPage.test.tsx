@@ -538,3 +538,14 @@ test("the reload waits for a theme that is still being saved", async () => {
   theme.give();
   await vi.waitFor(() => expect(reload).toHaveBeenCalledOnce());
 });
+
+test("two columns in the order of the phone: how it looks first, then mails to the account", async () => {
+  await show();
+  expect(screen.getByRole("main").classList.contains("side:@container")).toBe(true);
+  const grid = screen.getByRole("region", { name: t("settings.appearance") }).parentElement!.parentElement!;
+  expect(grid.classList.contains("@min-[56rem]:grid")).toBe(true);
+  const titles = [...grid.children].map((column) => [...column.querySelectorAll("h2")].map((h2) => h2.textContent));
+  expect(titles[0]).toEqual([t("settings.appearance"), t("settings.season"), t("settings.lifts")]);
+  expect(titles[1]![0]).toBe(t("settings.mails"));
+  expect(titles[1]!.at(-1)).toBe(t("settings.account"));
+});

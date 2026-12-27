@@ -1927,6 +1927,9 @@ test("season: a day of the calendar opens by keyboard, and Back returns to the s
   await page.route("**/api/v1/recap?*", (route) => route.fulfill({ json: calendar(120) }));
   await page.goto("/app/season?season=2025-2026");
   const mark = page.getByRole("link", { name: "19 March 2026, Fictive Peak, 4 new" });
+  await expect(mark).toBeVisible();
+  // What stands beside the calendar is there first: it sets how far the page scrolls
+  await page.waitForLoadState("networkidle");
   await mark.focus();
   const before = await page.evaluate(() => window.scrollY);
   expect(before).toBeGreaterThan(0);
@@ -6909,6 +6912,12 @@ const WIDE_PAGES = [
   },
   { name: "badges", path: "/app/areas/badges", first: "#near", second: "#earned", mock: (page: Page) => mockBadges(page) },
   { name: "trip", path: "/app/trips/1", first: "main h1", second: "main h2 >> text=Days", mock: (page: Page) => mockTrips(page) },
+  { name: "season", path: "/app/season?season=2025-2026", first: "main p.text-lg >> nth=0", second: "#recap-most", mock: (page: Page) => mockHighlights(page) },
+  { name: "season-all", path: "/app/season?season=all", first: "main p.text-lg >> nth=0", second: "#recap-most", mock: (page: Page) => mockHighlights(page) },
+  { name: "trips", path: "/app/trips", first: "main li >> nth=0", second: "main li >> nth=1", mock: (page: Page) => mockTrips(page) },
+  { name: "next", path: "/app/next", first: "[data-card]", second: "main h2:text-is('Then')", mock: (page: Page) => page.route(NEXT, (route) => route.fulfill({ json: manyNext })) },
+  { name: "passes", path: "/app/passes", first: "[data-card] >> nth=0", second: "[data-earlier]", mock: (page: Page) => page.route(PASSES, (route) => route.fulfill({ json: allPasses })) },
+  { name: "settings", path: "/app/settings", first: "main section >> nth=0", second: "main h2:text-is('Mails')", mock: (page: Page) => mockSettings(page) },
 ];
 
 /** Whether the second thing stands right of the first and not below it. */
@@ -6951,6 +6960,70 @@ for (const theme of ["light", "dark"] as const) {
   });
 }
 
+/** The widest of what `main` holds, through the wrappers that are gone from the layout. */
+const widest = (page: Page) =>
+  page.locator("main").evaluate((main) => {
+    const of = (element: Element): number =>
+      getComputedStyle(element).display === "contents" ? Math.max(0, ...[...element.children].map(of)) : element.getBoundingClientRect().width;
+    return Math.max(...[...main.children].map(of));
+  });
+
+/** Lists of `count` rows: the lines of a card, by the row's place. */
+const linesOf = (page: Page) =>
+  page.locator("main ul >> nth=0").evaluate((list) =>
+    [...list.children].map((row) => {
+      const at = row.getBoundingClientRect();
+      const style = getComputedStyle(row);
+      const link = row.firstElementChild!.getBoundingClientRect();
+      return { x: at.x, y: at.y, right: style.borderRightWidth, bottom: style.borderBottomWidth, filled: Math.abs(at.height - link.height - parseFloat(style.borderBottomWidth)) < 1 };
+    }),
+  );
+
+for (const count of [1, 2, 3, 60]) {
+  test(`a list of ${count} rows side by side: one line between two, none below the last`, async ({ page }, info) => {
+    test.skip(info.project.name !== "desktop", "sets its own window size");
+    const name = "Unterwegs-mit-der-ganzen-Verwandtschaft-im-Gletschergebiet";
+    await mockTrips(page, Array.from({ length: count }, (_, i) => tripRow(i + 1, "2026-02-14", "2026-02-20", 6, i % 4, i % 3 === 1 ? name : null)));
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto("/app/trips");
+    await expect(page.locator("main li")).toHaveCount(count);
+    const rows = await linesOf(page);
+    for (const [i, row] of rows.entries()) {
+      // Read from left to right
+      expect(row.x > rows[0]!.x).toBe(i % 2 === 1);
+      expect(row.filled).toBe(true);
+      expect(row.right).toBe(i % 2 === 0 && count > 1 ? "1px" : "0px");
+      expect(row.bottom).toBe(Math.floor(i / 2) === Math.floor((count - 1) / 2) ? "0px" : "1px");
+    }
+    expect(await overflow(page)).toBeLessThanOrEqual(0);
+  });
+}
+
+test("the title starts at the same place on every page, and a page of one part keeps to 42 rem there", async ({ page }, info) => {
+  test.skip(info.project.name !== "desktop", "sets its own window size");
+  await page.route(DAY_LIST, (route) => route.fulfill({ json: wideDays }));
+  await page.route(SEASON, (route) => route.fulfill({ json: seasonAnswer(every(160, 4, 22), every(165, 7, 18)) }));
+  await mockTrips(page);
+  await page.route(PASSES, (route) => route.fulfill({ json: [seasonPass()] }));
+  await page.route(NEXT, (route) => route.fulfill({ json: { ...manyNext, areas: manyNext.areas.slice(0, 1) } }));
+  await mockSettings(page);
+  for (const width of [1920, 1100]) {
+    await page.setViewportSize({ width, height: 900 });
+    const starts = new Set<number>();
+    for (const path of ["/app/", "/app/trips", "/app/settings", "/app/next", "/app/passes", "/app/more", "/app/feedback", "/app/passes/new", "/app/areas/badges"]) {
+      await page.goto(path);
+      const title = page.locator("main h1");
+      await expect(title).toBeVisible();
+      await expect(page.locator("main output", { hasText: "Loading" })).toHaveCount(0);
+      starts.add((await title.boundingBox())!.x);
+      if (["/app/next", "/app/passes", "/app/more", "/app/feedback", "/app/passes/new"].includes(path)) {
+        expect(await widest(page), path).toBeLessThanOrEqual(672);
+      }
+    }
+    expect([...starts]).toHaveLength(1);
+  }
+});
+
 test("days without a season card are one column of the usual width", async ({ page }, info) => {
   test.skip(info.project.name !== "desktop", "sets its own window size");
   await page.route(DAY_LIST, (route) => route.fulfill({ json: wideDays }));
@@ -6958,7 +7031,8 @@ test("days without a season card are one column of the usual width", async ({ pa
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto("/app/");
   await expect(page.getByRole("heading", { level: 2 }).first()).toBeVisible();
-  await expect.poll(async () => (await page.locator("main").boundingBox())!.width).toBe(672);
+  // The heading's row too, which `Lead` holds
+  await expect.poll(() => widest(page)).toBe(672);
 });
 
 /** Answers for the numbers asked, as the server would. */
