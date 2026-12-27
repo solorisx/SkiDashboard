@@ -496,6 +496,14 @@ def no_polar():
     return {}
 
 
+def all_on_polar():
+    """As ``all_linked``: without a connection a look is refused."""
+    no_polar()
+    for user in User.objects.all():
+        connect_polar(user, None)
+    return {}
+
+
 ASSET = "walk.js"
 
 
@@ -643,6 +651,7 @@ CASES = {
     ("GET", "/api/v1/polar"): Case(make=connect_polar, shared_setup=no_polar),
     ("DELETE", "/api/v1/polar"): Case(make=connect_polar, shared_setup=no_polar),
     ("POST", "/api/v1/polar/connect"): Case(make=plain_make),
+    ("POST", "/api/v1/polar/look"): Case(make=plain_make, shared_setup=all_on_polar, plain={"body.reason": "opened"}),
     ("POST", "/api/v1/feedback"): Case(make=plain_make, plain={"body.text": "Walk", "body.page": "/"}),
     ("POST", "/api/v1/client-errors"): Case(
         make=plain_make,

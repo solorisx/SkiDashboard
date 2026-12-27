@@ -18,6 +18,7 @@ ANALYSING = {
     "import_bulk_file_task": ("token",),
     "reprocess_uploaded_activity_task": (1,),
     "history_import_step_task": ("token",),
+    "look_at_polar_task": (1,),
 }
 NOT_ANALYSING = {
     "area_backfill_step_task",
