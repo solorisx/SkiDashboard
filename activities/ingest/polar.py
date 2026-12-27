@@ -45,6 +45,7 @@ DATA_VERSION = 1  # of ``StoredTrack.data``
 ID_MAX_LENGTH = 64  # ActivitySource.external_id
 EPOCH = datetime(1970, 1, 1, tzinfo=timezone.utc)
 MILLISECOND = timedelta(milliseconds=1)
+YEARS = range(1970, 2100)  # of a session; far from what a date can hold
 
 
 @dataclass(frozen=True)
@@ -81,7 +82,7 @@ def listed(sessions) -> list[Session]:
     found = {}
     for session in sessions:
         session_id = _id(session)
-        if not session_id or len(session_id) > ID_MAX_LENGTH:
+        if not session_id or len(session_id) > ID_MAX_LENGTH or not session_id.isprintable():
             continue
         if not any(_sport(exercise, session) for exercise in session.exercises or [session]):
             continue
@@ -92,6 +93,8 @@ def listed(sessions) -> list[Session]:
             else:
                 end = start + timedelta(milliseconds=session.duration_millis or 0)
         except OverflowError:
+            continue
+        if start.year not in YEARS or end - start > MAX_DURATION:
             continue
         found[session_id] = Session(session_id, start, max(start, end), session.start_time.date())
     return sorted(found.values(), key=lambda session: session.start, reverse=True)
@@ -149,6 +152,8 @@ def _add_points(track: Track, start: datetime, points) -> None:
             continue
         # To the centimetre: more digits are noise, and twice the size once stored
         lat, lon = round(lat, 7), round(lon, 7)
+        if not lat and not lon:  # no position
+            continue
         height = point.altitude
         height = round(height, 2) if height is not None and math.isfinite(height) else None
         time = EPOCH + (since + point.elapsed_millis) * MILLISECOND

@@ -3,6 +3,7 @@
 import gzip
 import json
 import threading
+import tracemalloc
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 from unittest import mock
@@ -185,6 +186,10 @@ class ReadTests(SimpleTestCase):
             {**without, "sport": None},
             {**without, "identifier": None},
             {**without, "identifier": {"id": "x" * 65}},
+            {**without, "identifier": {"id": "session\x00"}},
+            {**without, "startTime": "0001-01-01T00:00:00"},
+            {**without, "stopTime": "9999-12-31T23:00:00"},
+            {**without, "startTime": "9999-12-31T22:00:00", "stopTime": "9999-12-31T23:00:00"},
             {**without, "timezoneOffsetMinutes": 10**12},
             {**plain, "exercises": [make_exercise(make_track(self.start), RUN)], "sport": {"id": SKI}},
         ):
@@ -203,6 +208,7 @@ class ReadTests(SimpleTestCase):
                     {**good, "latitude": None},
                     {**good, "longitude": "NaN"},
                     {**good, "latitude": 91.0},
+                    {**good, "latitude": 0.0, "longitude": 0.0, "elapsedMillis": 500},
                     {**good, "elapsedMillis": None},
                     good,
                     {**good, "latitude": 47.0},  # the same time again
@@ -475,6 +481,17 @@ class SameDayTests(SyncTestCase):
         self.assertEqual(self.asked(), [False])
         self.assertFalse(StoredTrack.objects.exists())
 
+    def test_two_sessions_of_one_strava_day(self):
+        """A break at noon: the second session is not a day of its own."""
+        day = make_activity(self.user, self.start, 300, strava_id=42)
+        ensure_source(day, "strava", "42", canonical=True)
+        self.sessions = [simple_session(n, self.start + 3 * n * HOUR) for n in range(2)]
+        self.look()
+        self.assertEqual(Activity.objects.count(), 1)
+        self.assertEqual(
+            self.sources(), [("polar", "session-0", False), ("polar", "session-1", False), ("strava", "42", True)]
+        )
+
     def test_polar_first(self):
         self.sessions = [simple_session(1, self.start)]
         self.look()
@@ -589,6 +606,83 @@ class ErrorTests(SyncTestCase):
             self.look()
         self.assertEqual(Activity.objects.count(), 1)
 
+    def test_other_encodings_are_not_unpacked(self):
+        body = json.dumps({"trainingSessions": self.sessions}).encode()
+        for encoding in ("gzip, gzip", "deflate", "br"):
+            with self.subTest(encoding), self.assertRaises(files.FileParseError):
+                polar_sync._capped([body], encoding)
+        self.assertEqual(polar_sync._capped([body], " identity"), body)
+        with self.assertRaises(files.FileParseError):
+            polar_sync._capped([b"not packed"], "gzip")
+        self.look()
+        self.assertEqual({request.headers["Accept-Encoding"] for request in self.requests}, {"gzip"})
+
+    def test_one_part_is_not_unpacked_beyond_the_limit(self):
+        packed = gzip.compress(b" " * 50_000_000)
+        with mock.patch.object(polar_sync, "MAX_ANSWER_BYTES", 1_000_000):
+            tracemalloc.start()
+            self.addCleanup(tracemalloc.stop)
+            with self.assertRaisesMessage(files.FileParseError, files.MSG_TOO_LARGE):
+                polar_sync._capped([packed], "gzip")
+            self.assertLess(tracemalloc.get_traced_memory()[1], 5_000_000)
+
+    def test_too_many_objects(self):
+        points = self.sessions[0]["exercises"][0]["routes"]["route"]["wayPoints"]
+        points.extend([{}] * 1000)
+        with mock.patch.object(polar_sync, "MAX_ANSWER_OBJECTS", 1000):
+            self.look_logged()
+        self.assertEqual((self.row().tries, Activity.objects.count()), ({"session-1": 1}, 0))
+        self.look()
+        self.assertEqual(Activity.objects.count(), 1)
+
+    def test_a_long_day_fits(self):
+        track = make_track(self.start)
+        track.points = [
+            TrackPoint(self.start + timedelta(seconds=n), 46.123456789012345, 8.123456789012345, 1234.567)
+            for n in range(3 * 8 * 3600)
+        ]
+        self.sessions = [make_session(1, make_exercise(track))]
+        polar_sync._capped([self.answer_with(self.sessions).content], "")
+
+    def test_unusable_sessions_do_not_keep_the_others_away(self):
+        far = {"startTime": "0001-01-01T00:00:00", "stopTime": "0001-01-01T01:00:00"}
+        self.sessions += [
+            {**simple_session(2, self.start), **far},
+            {**simple_session(3, self.start), "identifier": {"id": "session\x00"}},
+            {**simple_session(4, self.start - timedelta(days=3)), "stopTime": "9999-12-31T23:00:00"},
+        ]
+        self.assertIsNone(self.look())
+        self.assertEqual(self.sources(), [("polar", "session-1", True)])
+        self.assertIsNotNone(self.row().last_looked_on)
+
+    def test_an_error_before_the_fetch_ends_the_look(self):
+        for target in ("without_known_days", "ignored_external_ids"):
+            with self.subTest(target):
+                PolarConnection.objects.update(last_looked_on=None)
+                with mock.patch.object(polar_sync, target, side_effect=OverflowError("foreign-text")):
+                    self.assertIsNone(self.look_logged("ERROR"))
+                self.assertIsNotNone(self.row().last_looked_on)
+                self.assertEqual(self.asked(), [False])
+
+    def test_a_worker_that_stops_during_the_import(self):
+        fetched = 0
+        with mock.patch.object(polar_sync, "process_track", side_effect=SystemExit):
+            for number in range(1, 4):
+                with self.assertRaises(SystemExit):
+                    self.look()
+                self.assertEqual(self.row().tries, {"session-1": number})
+                fetched += sum(self.asked())
+        self.assertIsNone(self.row().last_looked_on)
+        self.look()
+        self.assertEqual((fetched, self.asked()), (3, [False]))
+
+    def test_no_permission_for_one_day_ends_the_row(self):
+        self.sessions.append(simple_session(2, self.start - timedelta(days=1)))
+        self.fetch = httpx.Response(403)
+        self.assertIsNone(self.look_logged())
+        self.assertEqual((self.row().reconnect, self.row().tries), (True, {}))
+        self.assertIsNotNone(self.row().last_looked_on)
+
     def test_a_try_is_forgotten_with_the_day_or_its_session(self):
         PolarConnection.objects.update(tries={"session-1": 2, "gone": 3})
         self.look()
@@ -618,6 +712,12 @@ class ErrorTests(SyncTestCase):
                 polar_sync.queue_due()
                 self.assertEqual(self.requests, [])
                 self.queued.assert_not_called()
+
+    def test_the_status_counts_whatever_the_body(self):
+        with mock.patch.object(polar_sync, "MAX_ANSWER_BYTES", 10):
+            self.answer = httpx.Response(429, content=b"x" * 100)
+            self.look_logged()
+        self.assertTrue(polar_sync.paused())
 
     def test_a_pause_lasts_fifteen_minutes(self):
         self.answer = httpx.Response(429)
@@ -804,6 +904,14 @@ class ReprocessTests(SyncTestCase):
             tasks.reprocess_uploaded_activity_task(*delay.call_args.args, **delay.call_args.kwargs)
 
         self.assert_same_after(run)
+
+    def test_a_track_that_is_only_attached_is_not_taken(self):
+        self.activity.sources.update(canonical=False)
+        ensure_source(self.activity, "file", "sha", canonical=True)
+        for canonical_only in (True, False):
+            self.assertEqual(
+                reprocess.load_stored_track(self.activity, canonical_only), (None, reprocess.NO_STORED_FILE)
+            )
 
     def test_an_attached_file_is_not_taken(self):
         ensure_source(self.activity, "file", "sha")

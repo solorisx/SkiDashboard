@@ -8,6 +8,7 @@ while a lock or a transaction is held. Of an error only the type is logged.
 
 import logging
 import random
+import zlib
 from datetime import timedelta
 
 from django.core.cache import cache
@@ -41,7 +42,9 @@ LOOK_MINUTES = 180
 OPENED_MINUTES = 30
 BATCH = 50
 STAGGER_SECONDS = 10
-MAX_ANSWER_BYTES = 30 * 1024 * 1024
+# One day of all sports: eight hours with a point per second are 3 MB and 29,000 objects
+MAX_ANSWER_BYTES = 12 * 1024 * 1024
+MAX_ANSWER_OBJECTS = 100_000  # and lists: once parsed even an empty one takes 600 to 1,500 bytes
 IMPORTS_RUNNING_WAIT_SECONDS = (20, 40)
 # "zz-" keys are culled last (see core/ratelimit.py)
 PAUSE_KEY = "zz-polar:pause"  # Polar said "too many": no request for anybody
@@ -100,6 +103,10 @@ def look(user_id, minutes=0, tried=()):
         # Without ``minutes`` nothing else would come back to it soon. Else the user stays due
         if not minutes:
             again = {"tried": tried, "countdown": random.randint(*IMPORTS_RUNNING_WAIT_SECONDS)}
+    except Exception as exc:
+        # Looked at all the same: else the user would come first in every tick
+        _log(user_id, exc, logging.ERROR)
+        PolarConnection.objects.filter(user_id=user_id).update(last_looked_on=timezone.now())
     finally:
         cache.delete(LEASE_KEY % user_id)
     if again:  # after the lease, which a fast worker would find taken
@@ -134,13 +141,18 @@ def _look(user_id, minutes, tried):
     if waiting:
         waiting = without_known_days(user, waiting)
     more = len(waiting) > 1
+    changes = {"tries": tries} if tries != connection.tries else {}
     if waiting:
         session = waiting[0]
         tried = [*tried, session.id]
+        # Counted before, for the case that the worker doesn't survive it
+        changes = {"tries": tries}
+        _save(connection, tries={**tries, session.id: tries.get(session.id, 0) + 1})
         try:
             import_session(connection, token, session.id, session.day)
             tries.pop(session.id, None)
         except ImportsRunning:
+            _save(connection, tries=tries)
             raise
         except Exception as exc:
             if polar_trouble(connection, exc):
@@ -149,7 +161,6 @@ def _look(user_id, minutes, tried):
             else:
                 tries[session.id] = tries.get(session.id, 0) + 1
 
-    changes = {"tries": tries} if tries != connection.tries else {}
     if not more:
         changes["last_looked_on"] = timezone.now()
     if changes:
@@ -179,13 +190,12 @@ def polar_trouble(connection, exc):
     elif status == 403:  # the permission is missing
         _save(connection, reconnect=True)
     expected = isinstance(exc, (AccessLinkError, FileParseError, polar_link.NoAccess))
-    logger.log(
-        logging.WARNING if expected else logging.ERROR,
-        "Polar: a look for user %s failed: %s",
-        connection.user_id,
-        type(exc).__name__,
-    )
+    _log(connection.user_id, exc, logging.WARNING if expected else logging.ERROR)
     return isinstance(exc, (APIError, TransportError))
+
+
+def _log(user_id, exc, level):
+    logger.log(level, "Polar: a look for user %s failed: %s", user_id, type(exc).__name__)
 
 
 def without_known_days(user, sessions):
@@ -247,16 +257,34 @@ def _ask(token, start, end, features=()):
     class Capped(httpx.HTTPTransport):
         def handle_request(self, request):
             response = super().handle_request(request)
-            body = bytearray()
             try:
-                for part in response.iter_bytes():  # unpacked
-                    body += part
-                    if len(body) > MAX_ANSWER_BYTES:
-                        raise FileParseError(MSG_TOO_LARGE)
+                # Of an error only the status counts, whatever comes with it
+                encoding = response.headers.get("Content-Encoding", "")
+                body = _capped(response.stream, encoding) if response.is_success else b""
             finally:
                 response.close()
-            return httpx.Response(response.status_code, content=bytes(body))
+            return httpx.Response(response.status_code, content=body)
 
-    with httpx.Client(transport=Capped(), timeout=httpx.Timeout(20, connect=3)) as http:
+    timeout, headers = httpx.Timeout(20, connect=3), {"Accept-Encoding": "gzip"}
+    with httpx.Client(transport=Capped(), timeout=timeout, headers=headers) as http:
         client = AccessLinkClient(token, http_client=http, retry=RetryPolicy(max_retries=0), user_agent="Slopelog")
         return client.training_sessions.list(start, end, features=features)
+
+
+def _capped(parts, encoding):
+    """The unpacked body, of which never more than the limit is held. Raises ``FileParseError``."""
+    encoding = encoding.strip().lower()
+    if encoding not in ("", "identity", "gzip"):  # only gzip was asked for
+        raise FileParseError
+    unpacker = zlib.decompressobj(wbits=31) if encoding == "gzip" else None
+    body = bytearray()
+    for part in parts:
+        try:
+            body += unpacker.decompress(part, MAX_ANSWER_BYTES + 1 - len(body)) if unpacker else part
+        except zlib.error as exc:
+            raise FileParseError from exc
+        if len(body) > MAX_ANSWER_BYTES:
+            raise FileParseError(MSG_TOO_LARGE)
+    if body.count(b"{") + body.count(b"[") > MAX_ANSWER_OBJECTS:
+        raise FileParseError(MSG_TOO_LARGE)
+    return bytes(body)
