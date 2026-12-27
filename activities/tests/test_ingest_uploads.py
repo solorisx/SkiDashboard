@@ -93,6 +93,9 @@ def imports_locked(user_id):
             cursor.execute("SET lock_timeout = '3s'")
         yield
     finally:
+        # Closing alone frees the lock only once the server has noticed
+        with other.cursor() as cursor:
+            cursor.execute("SELECT pg_advisory_unlock(%s, %s)", [USER_IMPORT_LOCK_NAMESPACE, user_id])
         other.close()
         with connection.cursor() as cursor:
             cursor.execute("SET lock_timeout = 0")
