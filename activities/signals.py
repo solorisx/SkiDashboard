@@ -6,10 +6,10 @@ from allauth.socialaccount.signals import pre_social_login, social_account_added
 from celery.exceptions import SoftTimeLimitExceeded
 from django.contrib.auth import get_user_model
 from django.db import connection, transaction
-from django.db.models.signals import post_save, post_delete
+from django.db.models.signals import post_delete, post_save, pre_delete
 from django.dispatch import receiver
 
-from .badges import schedule_account_deletion, schedule_badge_refresh
+from .badges import ridden_lines, schedule_account_deletion, schedule_badge_refresh
 from .first_import import queue_first_import, queue_private_import
 from .strava_link import note_granted, note_unread_signup
 from .models import Activity, LiftRide, PisteRide
@@ -85,6 +85,13 @@ def invalidate_activity_cache_on_delete(sender, instance, origin=None, **kwargs)
     _recluster_trips_for_user(instance.user)
 
 
+@receiver(pre_delete, sender=Activity)
+def note_rides_before_delete(sender, instance, origin=None, **kwargs):
+    """The rides of the day, for ``refresh_badges_on_delete``: after the delete they are gone."""
+    if not _deleting_account(origin):
+        instance._ridden_before = ridden_lines(instance.pk)
+
+
 @receiver(post_delete, sender=Activity)
 def refresh_badges_on_delete(sender, instance, origin=None, **kwargs):
     """Badges of other activities can depend on the deleted one."""
@@ -95,7 +102,15 @@ def refresh_badges_on_delete(sender, instance, origin=None, **kwargs):
     # A deferred line can't be read any more
     line = None if "geom" in instance.get_deferred_fields() else instance.geom
     areas = [instance.ski_area_id]
-    schedule_badge_refresh(instance.user_id, instance.start_time, instance.timezone, areas, line, removing=True)
+    schedule_badge_refresh(
+        instance.user_id,
+        instance.start_time,
+        instance.timezone,
+        areas,
+        line,
+        removing=True,
+        ridden=getattr(instance, "_ridden_before", None),
+    )
 
 
 @receiver(post_save, sender=LiftRide)

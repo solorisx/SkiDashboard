@@ -8,7 +8,7 @@ from collections import Counter
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from itertools import count
-from unittest.mock import patch
+from unittest.mock import ANY, patch
 
 from django.contrib.auth.models import User
 from django.contrib.gis.geos import LineString, Point
@@ -345,8 +345,9 @@ class Writing(RideTestCase):
                 self.assertEqual(assign.call_args.args[0].pk, self.activity.pk)
                 [(user_id, changes)] = [call.args for call in refresh.call_args_list]
                 self.assertEqual(user_id, self.user.pk)
+                # In the second place the rides that the day had before the write
                 self.assertIn(
-                    [self.activity.start_time.isoformat(), "Asia/Tokyo", [self.area.pk, -(2 * self.area.pk + 1)]],
+                    [self.activity.start_time.isoformat(), ANY, [self.area.pk, -(2 * self.area.pk + 1)]],
                     changes,
                 )
                 transaction.set_rollback(True)
