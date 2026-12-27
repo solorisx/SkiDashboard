@@ -128,6 +128,7 @@ class ActivitySource(models.Model):
     class Provider(models.TextChoices):
         STRAVA = "strava", "Strava"
         FILE = "file", "File"
+        POLAR = "polar", "Polar"
 
     activity = models.ForeignKey(Activity, on_delete=models.CASCADE, related_name="sources")
     user = models.ForeignKey(User, on_delete=models.CASCADE)
@@ -156,6 +157,9 @@ class IgnoredSource(models.Model):
     provider = models.CharField(max_length=16, choices=ActivitySource.Provider.choices)
     external_id = models.CharField(max_length=64)
     ignored_on = models.DateTimeField(default=timezone.now)
+    # Of the deleted day; empty where they aren't known
+    start = models.DateTimeField(null=True, blank=True)
+    end = models.DateTimeField(null=True, blank=True)
 
     class Meta:
         ordering = ["-ignored_on", "-pk"]
@@ -165,6 +169,42 @@ class IgnoredSource(models.Model):
 
     def __str__(self):
         return f"{self.provider} import ignored on {self.ignored_on:%Y-%m-%d}"
+
+
+class PolarConnection(models.Model):
+    """A user's connection to Polar (ADR-0019). Rules: activities/polar_link.py.
+
+    Save changed fields only: a whole ``save()`` of an older copy would bring back a used refresh token.
+    """
+
+    # The database deletes the row with the user too (migration), also for a release that doesn't know this table
+    user = models.OneToOneField(User, on_delete=models.CASCADE, related_name="polar_connection")
+    access_token = models.TextField()
+    refresh_token = models.TextField()
+    expires_at = models.DateTimeField()
+    connected_on = models.DateTimeField(default=timezone.now)
+    last_looked_on = models.DateTimeField(null=True, blank=True)
+    history_from = models.DateField(null=True, blank=True)  # how far back the history is imported
+    reconnect = models.BooleanField(default=False)  # Polar takes the refresh token no more
+    tries = models.JSONField(default=dict, blank=True)  # recent sessions without a track
+
+    def __str__(self):
+        return f"Polar connection of user {self.user_id}"
+
+
+class StoredTrack(models.Model):
+    """The track of a source that has no file, kept so that the day can be processed again (ADR-0019)."""
+
+    # Only the database deletes it, with its source: Django would load ``data`` on the admin's pages for deleting
+    source = models.OneToOneField(ActivitySource, on_delete=models.DO_NOTHING, related_name="stored_track")
+    data = models.BinaryField()  # defer("data") in lists
+    avg_heart_rate = models.PositiveIntegerField(null=True, blank=True)
+    max_heart_rate = models.PositiveIntegerField(null=True, blank=True)
+    device_name = models.CharField(max_length=255, null=True, blank=True)
+    sport_type = models.CharField(max_length=255, null=True, blank=True)
+
+    def __str__(self):
+        return f"Track of source {self.source_id}"
 
 
 class UploadedFile(models.Model):

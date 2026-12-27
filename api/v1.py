@@ -15,6 +15,7 @@ from . import (
     me,
     most_ridden,
     passes,
+    polar,
     recap,
     rides,
     season,
@@ -37,6 +38,7 @@ api.add_router("", rides.router)
 api.add_router("", passes.router)
 api.add_router("", imports.router)
 api.add_router("", strava.router)
+api.add_router("", polar.router)
 api.add_router("", client_errors.router)
 api.add_router("", feedback.router)
 api.add_router("", settings.router)

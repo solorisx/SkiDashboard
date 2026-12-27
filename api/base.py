@@ -25,6 +25,7 @@ from activities.models import (
     Lap,
     LiftRide,
     PisteRide,
+    PolarConnection,
     Trip,
     UploadedFile,
 )
@@ -43,6 +44,7 @@ OWNERS = {
     SeasonPass: "user",
     UploadedFile: "user",
     IgnoredSource: "user",
+    PolarConnection: "user",
     Lap: "activity__user",
     ActivityBadge: "activity__user",
     ActivityPisteSegment: "activity__user",

@@ -24,6 +24,7 @@ from activities.models import (
     Lap,
     LiftRide,
     PisteRide,
+    PolarConnection,
     RideCorrection,
     Trip,
     UploadedFile,
@@ -471,6 +472,17 @@ def all_disconnectable():
     return {}
 
 
+def connect_polar(owner, shared):
+    PolarConnection.objects.create(user=owner, access_token="a", refresh_token="r", expires_at=NOON)
+    return {}
+
+
+def no_polar():
+    """As ``none_linked``."""
+    PolarConnection.objects.all().delete()
+    return {}
+
+
 ASSET = "walk.js"
 
 
@@ -612,6 +624,9 @@ CASES = {
     ),
     ("DELETE", "/api/v1/strava"): Case(make=with_strava, shared_setup=all_disconnectable),
     ("POST", "/api/v1/strava/sync"): Case(make=with_strava, shared_setup=all_linked),
+    ("GET", "/api/v1/polar"): Case(make=connect_polar, shared_setup=no_polar),
+    ("DELETE", "/api/v1/polar"): Case(make=connect_polar, shared_setup=no_polar),
+    ("POST", "/api/v1/polar/connect"): Case(make=plain_make),
     ("POST", "/api/v1/feedback"): Case(make=plain_make, plain={"body.text": "Walk", "body.page": "/"}),
     ("POST", "/api/v1/client-errors"): Case(
         make=plain_make,
@@ -625,7 +640,7 @@ SHARED_OPERATIONS = frozenset(
 NO_USER_DATA = frozenset({("GET", "/api/v1/me"), ("GET", "/api/v1/settings")})
 
 
-@override_settings(BULK_IMPORT_ENABLED=True)
+@override_settings(BULK_IMPORT_ENABLED=True, POLAR_CLIENT_ID="invented", POLAR_CLIENT_SECRET="invented")
 class RealApiWalk(TestCase):
     def setUp(self):
         # A lift type to choose in the settings; the walk's few lifts offer none

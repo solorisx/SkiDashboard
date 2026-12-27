@@ -513,6 +513,10 @@ OSM_WEEKLY_IMPORT_ENABLED = os.getenv("OSM_WEEKLY_IMPORT_ENABLED", "true").lower
 # Bulk import of activity files (ADR-0013). Off: its URLs answer 404 and waiting files are not processed
 BULK_IMPORT_ENABLED = os.getenv("BULK_IMPORT_ENABLED", "false").lower() == "true"
 
+# Polar as a provider (ADR-0019). One of them empty: its addresses answer 404 and nothing is sent to Polar
+POLAR_CLIENT_ID = os.getenv("POLAR_CLIENT_ID", "").strip()
+POLAR_CLIENT_SECRET = os.getenv("POLAR_CLIENT_SECRET", "").strip()
+
 # --- Premium / Free Tier ---
 # Off: every signed-in user has every feature, premium is not mentioned and the payment webhook answers 404
 PREMIUM_ENABLED = os.getenv("PREMIUM_ENABLED", "false").lower() == "true"

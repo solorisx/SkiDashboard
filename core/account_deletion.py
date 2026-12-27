@@ -17,7 +17,7 @@ from django.utils import timezone
 from stravalib import Client
 from stravalib.exc import Fault
 
-from activities.models import Activity, UploadedFile
+from activities.models import Activity, PolarConnection, UploadedFile
 from activities.sources import lock_user_imports
 from activities.strava_quota import RecordingRateLimiter
 from activities.trips import USER_TRIPS_LOCK_NAMESPACE
@@ -95,6 +95,8 @@ def _delete_locked(user_id: int, cursor, deadline: float):
     tokens = list(tokens.filter(account__user_id=user_id, account__provider="strava").order_by("pk"))
     limit()
     link = StravaLink(tokens=tokens, linked=SocialAccount.objects.filter(user_id=user_id, provider="strava").exists())
+    limit()
+    list(PolarConnection.objects.select_for_update().filter(user_id=user_id).values_list("pk", flat=True))
     # Now wait for the inserts that reference the user
     limit()
     user = User.objects.select_for_update().get(pk=user_id)

@@ -14,6 +14,7 @@ _SECRET_SETTINGS = (
     "STRAVA_VERIFY_TOKEN",
     "STRAVA_WEBHOOK_SIGNING_SECRET",
     "BUYMEACOFFEE_WEBHOOK_SECRET",
+    "POLAR_CLIENT_SECRET",
 )
 # The token segment of the summary email unsubscribe link. With a "/" after it, everything up to that "/" is the
 # token (a mangled link may hold spaces or quotes); without one, it ends at whitespace or a quote.

@@ -46,6 +46,7 @@ ENGLISH = {
     "strava-unlink": "only redirects; its messages show on strava-connection",
     "data_export_delete": "only redirects",
     "socialaccount_connections": "only redirects",
+    "polar_callback": "only redirects",
     "social/login/cancelled/": "only redirects",
     "social/login/error/": "only redirects",
     "social/signup/": "only redirects",

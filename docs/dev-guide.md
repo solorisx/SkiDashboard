@@ -218,6 +218,9 @@ SkiDashboard/
 ### Activities App
 - **Trip** — Groups of consecutive activities (auto-clustered). Has `name`, `auto_name`, `name_modified` flag, `start_date`, `end_date`
 - **Activity** — Main activity record: GPS data, Strava integration, `ski_area` FK, `trip` FK, `timezone`, `manually_modified`, cost/value money fields
+- **ActivitySource** — Where a day came from: `provider` (`strava`, `file`, `polar`) and its id there. **IgnoredSource** — an import the user deleted; `start` and `end` of the day where known
+- **PolarConnection** — A user's connection to Polar, at most one (see [Polar](#polar)). Save changed fields only
+- **StoredTrack** — The track of a source without a file, one to one. The database deletes it with its source, Django doesn't. Use `defer("data")` in lists
 - **Lap** — Activity segments with `geom` LineString field
 - **Record** — Individual GPS points (PostGIS PointField)
 - **LiftRide** — `Lap` → `Aerialway` with `uphill` and `timestamp`
@@ -297,6 +300,7 @@ SkiDashboard/
 - `DELETE /api/v1/strava` — removes every Strava link and token, then revokes at Strava (`activities/strava_link.py: disconnect`, shared with the current page); days stay. `{revoked}`: false if Strava may not have heard of it, null if nothing was linked. 409 `no_way_in` without a confirmed address, 503 `busy` if the rows stay locked; both change nothing. `GET` also has `has_password` and `can_sign_in` (confirmed address)
 - `PATCH /api/v1/strava` `{may_write, may_read_private}` (at least one) — 204. `true` only marks the session, so that the next connect asks Strava for writing or private activities (409 `not_connected` without a link); the setting goes on when Strava then grants it. `false` switches it off at once. What was granted is the `scope` of Strava's way back (`activities/strava_link.py: note_granted`). Without `scope` the setting stays. A signed-out sign-in that grants less than what is switched on keeps the token held so far if Strava still refreshes it (`keeps_old_token`). A cancel at Strava, or a connect started elsewhere, forgets what was asked for (`core/strava_urls.py`), and so does asking for the other permission alone
 - `POST /api/v1/strava/sync` — queues a sync of new activities: 204, 409 `not_connected`, 429 with `Retry-After` (`strava_sync`, shared with the current pages), 500 if it can't be queued (the allowance is given back)
+- `GET /api/v1/polar` — `{connected, connected_on, last_looked_on, reconnect}`; `POST /api/v1/polar/connect` → `{url}`, the address at Polar to send the browser to; `DELETE /api/v1/polar` — 204, the connection goes, days stay. All 404 while Polar isn't set up (see [Polar](#polar))
 - `GET /api/v1/areas?q=&season=` — covered areas the user visited or holds a pass for, newest visit first, with ridden and total lifts and whole pistes (in the total with at least one counted way; ridden once more than half of the length of its counted ways was, counting each way once over all days of the period), and `pistes.share`: the ridden percentage of the length of all counted ways of those pistes, also outside the area, so that a partly ridden piste adds what was ridden (rounded down, at least 1 once anything is ridden, 100 only with every way, null without a counted piste); without `season`, `on_pass` leaves out network members that left before today; with `q` (2–100 characters after trimming), the first 25 covered areas whose name has the text, ignoring case, accents and typographic apostrophes: names that begin with it first, then those with a word that does, by name inside
 - `GET /api/v1/areas/totals?season=` — ridden and total lifts and whole pistes over the areas of `/areas` (without `q`), each line once also where it lies in several areas (also a piste with parts in two areas that share no way), `pistes.share` as above over all of them, and `passes`: `[{name, area_ids, lifts, pistes}]` by name, one entry per network or single area on a pass; a pass without a covered area has 0 of 0
 - `GET /api/v1/areas/most-ridden?season=` — `lifts` and `pistes`, each `{items, unnamed}`: the ten ridden most over all areas (`api/most_ridden.py`): lifts by rides (`count`), then days, then lowest id; whole pistes by `metres`, then runs (`count`), days and lowest id. A run is a lap, which counts once, whichever and however many counted ways of the piste it has; its metres are the stored lengths of its different counted ways with a ride (a way twice in a lap counts once, a way skied in part in full), not the whole piste; `metres` is whole metres; `days` are activities, as on the line's own page. `area` is the covered area of the line with most of those days (then the lowest id) and `id` of a piste a way inside it, for the link; a `gone` line has no page and names the area of most of its days; no such area: null. Lifts of types the user leaves out, lifts without a name and pistes without a name and number are left out; `unnamed` says that one without would have been listed. A piste has `lon` and `lat` to one decimal, for the colour of its grade
@@ -664,6 +668,9 @@ python3 manage.py shell
 - `STRAVA_CLIENT_ID`
 - `STRAVA_CLIENT_SECRET`
 
+**Polar** (see [Polar](#polar)):
+- `POLAR_CLIENT_ID`, `POLAR_CLIENT_SECRET` (default empty: off) — set both for web, worker and beat, and restart all three
+
 **Email (Mailgun):**
 - `MAILGUN_API_KEY`
 - `MAILGUN_SENDER_DOMAIN`
@@ -879,6 +886,16 @@ A finding is an `ERROR`, so it is mailed with its class name, on the first day, 
 - A failure gives the use of the daily limit back, except after a killed worker or a second start
 - Both foreign keys are `ON DELETE CASCADE` in the database, so that a release that doesn't know the tables can delete accounts
 - After going back to such a release nothing deletes the rows. To keep the 24 hours: `TRUNCATE core_datadownload, core_datadownloadpart;`
+
+### Polar
+
+`activities/polar_link.py` (ADR-0019). So far a user can connect and disconnect; nothing is imported and no page shows it.
+
+- While `POLAR_CLIENT_ID` or `POLAR_CLIENT_SECRET` is empty, its addresses answer 404 and nothing is sent to Polar
+- Register `https://<host>/accounts/polar/callback/` as redirect address at Polar, for each host that users sign in on. It ends at `/app/settings?polar=` with `connected`, `cancelled` or `failed`
+- `access_token(user)` refreshes under a lock on the row, in a transaction of its own: call it outside any other. It raises `NoAccess`; `reconnect` on the row says that the user has to connect again
+- `refused` in an ERROR of `activities.polar_link`: Polar doesn't take the client id or secret, for anybody
+- Both foreign keys are `ON DELETE CASCADE` in the database, so that a release that doesn't know the tables can delete accounts and days
 
 ## Performance Optimization
 

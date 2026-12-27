@@ -25,6 +25,7 @@ from .languages import KNOWN
 from .moved import closed_connections, moved, old_app, old_app_off
 from .password_reset import ConfirmedFirstResetPasswordForm
 from activities.views.api import lift_ride_api, piste_ride_api
+from activities.views.polar import polar_callback
 from cost.views import SeasonPassAPI, season_pass_calculator
 import os
 
@@ -64,6 +65,7 @@ urlpatterns = [
     path("old-app/off", old_app_off, name="old_app_off"),
     # Custom Strava OAuth URLs must come BEFORE allauth.urls
     path("accounts/strava/login/", include("core.strava_urls")),
+    path("accounts/polar/callback/", polar_callback, name="polar_callback"),  # before allauth's
     path("accounts/logout/", views.SignOutView.as_view(), name="account_logout"),  # before allauth's
     # Before allauth's: these ask the user to confirm first
     path(
