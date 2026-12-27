@@ -11,7 +11,7 @@ import { Failed, Heading, Loading, Page } from "./ui";
 import type { Parent } from "./up";
 
 // A new screen that isn't part of the first load: its import here, and in routes.tsx an `OnDemand` naming it as the
-// route's element itself (or an element with its name as `part`, as `FixRoute`), or a start on its address doesn't load it
+// route's element itself (or an element with its name as `part`, as `FixRoute` and `CheckRoute`), or a start on its address doesn't load it
 // early
 export const PARTS = {
   day: () => import("../days/DayPage"),
@@ -22,6 +22,7 @@ export const PARTS = {
   feedback: () => import("../feedback/FeedbackPage"),
   import: () => import("../import/ImportPage"),
   fix: () => import("../fix/FixPage"),
+  check: () => import("../check/CheckPage"),
   welcome: () => import("../days/Welcome"),
   settings: () => import("../settings/SettingsPage"),
   trips: () => import("../trips/screens"),

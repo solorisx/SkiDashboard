@@ -195,7 +195,7 @@ test("season, trips, badges and most ridden have a link for the bar alone: the r
 
 // The five places have none; the pages of a day draw their own link; "*" is the unknown address
 const PLACES = ["/", "/areas", "/next", "/passes", "/more"];
-const OWN = ["days/:id", "days/:id/fix", "*"];
+const OWN = ["days/:id", "days/:id/fix", "days/:id/pistes", "*"];
 
 test("every route is one of the five places, in the table, or a named exception", () => {
   const paths = appRoutes[0]!.children!.map((route) => route.path ?? "");

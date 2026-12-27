@@ -6,6 +6,9 @@ export type Way = { geometry: { coordinates: number[][] }; properties: { osm_way
 
 export const wayUrl = (way: number) => `${OSM}/way/${way}`;
 
+/** The way in OpenStreetMap's editor. */
+export const editUrl = (way: number) => `${OSM}/edit?way=${way}`;
+
 /** A new note with its marker at `[lon, lat]`. */
 export const noteUrl = ([lon, lat]: number[], zoom: number) => `${OSM}/note/new#map=${zoom}/${lat!.toFixed(5)}/${lon!.toFixed(5)}`;
 

@@ -7,6 +7,7 @@ export type DayRow = components["schemas"]["DayRow"];
 export type Season = components["schemas"]["SeasonOut"];
 export type Day = components["schemas"]["DayOut"];
 export type DayMapData = components["schemas"]["DayMapOut"];
+export type PisteCheck = components["schemas"]["PisteCheckOut"];
 export type MapConfig = components["schemas"]["MapConfigOut"];
 
 const PAGE_SIZE = 50;
@@ -98,6 +99,21 @@ export const dayMapQuery = (id: number) =>
       return data;
     },
     refetchOnWindowFocus: "always",
+  });
+
+/** Why the pistes near the track are on the day or not. For staff; the server takes a few seconds for it. */
+export const pisteCheckQuery = (id: number) =>
+  queryOptions({
+    queryKey: ["days", id, "piste-check"],
+    queryFn: async ({ signal }) => {
+      const { data } = await api.GET("/api/v1/days/{day_id}/piste-check", { params: { path: { day_id: id } }, signal });
+      if (!data) throw new Error("Empty response");
+      return data;
+    },
+    // Dropped with the page: a correction, on another one, changes the answer
+    gcTime: 0,
+    // Not worked out again on the way back from OpenStreetMap
+    refetchOnWindowFocus: false,
   });
 
 export const mapConfigQuery = queryOptions({
