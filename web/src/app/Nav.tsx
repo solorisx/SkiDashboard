@@ -10,7 +10,7 @@ export const TICKET = "M3 6h18v4a2 2 0 000 4v4H3v-4a2 2 0 000-4zM15 7v1m0 3.5v1m
 // A screen gets its place here in the change that builds it. `at`: the paths that belong to it. `of`: the place is only
 // in the rail, and in the bar its paths belong to the place named here
 const PLACES = [
-  { to: "/", at: /^\/(days\/\d{1,15}(\/fix)?\/?|season\/?)?$/, label: t("nav.days"), stroke: "stroke-2", icon: <path d="M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01" /> },
+  { to: "/", at: /^\/(days\/\d{1,15}(\/(fix|pistes))?\/?|season\/?)?$/, label: t("nav.days"), stroke: "stroke-2", icon: <path d="M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01" /> },
   // A calendar sheet
   { to: "/season", at: /^\/season\/?$/, label: t("nav.season"), stroke: "stroke-2", of: "/", icon: <path d="M4 5h16v16H4ZM4 10h16M8 3v4M16 3v4" /> },
   // A suitcase

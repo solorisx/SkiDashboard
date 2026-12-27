@@ -30,6 +30,7 @@ const PER_PAGE = 2;
 const PATTERNS: Record<string, Report["route"]> = {
   "days/:id": "/days/:id",
   "days/:id/fix": "/days/:id/fix",
+  "days/:id/pistes": "/days/:id/pistes",
   season: "/season",
   areas: "/areas",
   "areas/badges": "/areas/badges",

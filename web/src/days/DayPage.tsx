@@ -3,6 +3,7 @@ import { useState } from "react";
 import { Link, useParams } from "react-router";
 
 import { type Day, dayQuery } from "../api/days";
+import { meQuery } from "../api/me";
 import { tripName } from "../api/trips";
 import { NotFoundPage } from "../app/NotFoundPage";
 import { Failed, Heading, link, Loading, Page, secondary } from "../app/ui";
@@ -83,6 +84,8 @@ export function DayPage() {
 
 function DayView({ id }: { id: number }) {
   const query = useQuery(dayQuery(id));
+  // Asked for by the app itself
+  const staff = useQuery({ ...meQuery, enabled: false }).data?.flags.staff;
   const [noMap, setNoMap] = useState(false);
   if (query.isPending) {
     return (
@@ -164,6 +167,11 @@ function DayView({ id }: { id: number }) {
             {day.processed && !day.uncovered_start && (
               <Link className={`${secondary} text-base text-text-primary`} to={`/days/${day.id}/fix`}>
                 {t("day.correct")}
+              </Link>
+            )}
+            {staff && day.processed && !day.uncovered_start && (
+              <Link className={`${link} text-base`} to={`/days/${day.id}/pistes`}>
+                {t("day.missing")}
               </Link>
             )}
             {day.strava_url && (
