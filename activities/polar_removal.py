@@ -220,8 +220,12 @@ def _import_files(user) -> int:
         if file is None:
             continue
         failed += 1
-        if file.strava_id is not None and find_strava_import(user, file.strava_id) is None:
-            _note_strava_ids(user.pk, [file.strava_id])
+        strava_id = file.strava_id
+        # Noted only after the last file with this id: a noted id keeps files out
+        if strava_id is None or _kept_files().filter(user=user, strava_id=strava_id).exists():
+            continue
+        if find_strava_import(user, strava_id) is None:
+            _note_strava_ids(user.pk, [strava_id])
     return failed
 
 

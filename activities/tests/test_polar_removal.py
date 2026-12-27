@@ -369,6 +369,47 @@ class RebuildTests(RemovalMixin, TestCase):
         self.assertEqual(Activity.objects.get().strava_id, 42)
         self.assertEqual(self.kept_rows(), ["43"])
 
+    def test_a_failed_file_does_not_keep_out_another_with_the_same_strava_id(self):
+        user = self.make_user("b")  # without Strava
+        self.polar_day(user=user, files=[42, 42], strava=[42])
+        self.command("--apply")
+        import_upload = uploads.import_upload
+        second = self.waiting_files()[1]
+
+        def second_is_busy(pk):
+            if pk == second:
+                raise uploads.ImportsRunning
+            import_upload(pk)
+
+        # The second one has to wait for the next run: until then its id must not be noted either
+        with (
+            mock.patch.object(uploads, "process_track", side_effect=[OperationalError("lost")]),
+            mock.patch.object(polar_removal, "import_upload", side_effect=second_is_busy),
+        ):
+            self.command("--rebuild")
+        self.assertEqual((self.waiting_files(), self.kept_rows()), ([second], []))
+
+        self.command("--rebuild")
+        self.assertEqual(Activity.objects.get().sources.get(provider="strava").external_id, "42")
+        self.assertEqual((self.waiting_files(), self.kept_rows()), ([], []))
+
+    def test_two_files_with_one_strava_id_of_which_the_first_fails(self):
+        self.polar_day(user=self.make_user("b"), files=[42, 42], strava=[42])
+        self.command("--apply")
+        process_track, answers = uploads.process_track, [OperationalError("lost")]
+
+        def fails_once(*args, **kwargs):
+            if answers:
+                raise answers.pop()
+            return process_track(*args, **kwargs)
+
+        with mock.patch.object(uploads, "process_track", side_effect=fails_once):
+            numbers = self.numbers("--rebuild")
+
+        self.assertEqual(numbers["Files that failed, in this run"], 1)
+        self.assertEqual(Activity.objects.get().sources.get(provider="strava").external_id, "42")
+        self.assertEqual(self.kept_rows(), [])
+
     def test_a_day_with_only_strava_comes_back_quietly(self):
         self.polar_day(strava=[42])
         self.command("--apply")
