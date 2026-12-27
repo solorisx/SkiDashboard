@@ -127,11 +127,18 @@ class AreaHandler(OSMHandler):
 
     def area(self, a):
         if "landuse" in a.tags and a.tags["landuse"] == "winter_sports":
+            try:
+                geom = wkbfab.create_multipolygon(a)
+            except RuntimeError as e:
+                # A mistake on the map, such as an outline that isn't closed. It is still in the file: what is stored stays
+                logger.warning(f"Outline of area {a.orig_id()} can't be built, not stored: {e}")
+                self.outline_ids.append(a.orig_id())
+                return
             self.add(
                 {
                     "osm_id": a.orig_id(),
                     "from_way": a.from_way(),
-                    "geom": wkbfab.create_multipolygon(a),
+                    "geom": geom,
                     "name": a.tags.get("name"),
                     "tags": dict(a.tags),
                 }
