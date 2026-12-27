@@ -20,7 +20,7 @@ from activities.models import Activity, ActivityBadge, Badge, Lap, LiftRide, Pis
 from api.tests.test_areas import at, make_covered_area, make_lift, make_pass, make_piste, name_apart, ride
 from api.tests.test_gone import LAST_SEEN, import_without, run
 from core.models import UserProfile
-from osm import piste_groups, topology
+from osm import area_map, piste_groups, topology
 from osm.models import Aerialway, Node, Piste, Region, SkiArea, SkiAreaNetwork, SkiAreaNetworkMember
 
 QUERIES_OF_A_DAY = 12  # the most that the area badges of one day in one area may add
@@ -304,6 +304,27 @@ class Keeping(AreaBadgesTestCase):
         topology.bump()
         self.judge(removing=True)
         self.assertEqual({self.held()["PISTES:100"], self.held()["BLACK"]}, {day.pk})
+
+
+class SplitLater(AreaBadgesTestCase):
+    def test_an_awarded_badge_stays_and_no_ride_is_written_when_unnamed_ways_are_split(self):
+        # Without a name: a way that goes on straight and a branch off it, which were one piste until the split
+        top, on = run(self.area, None, (0, 0), (10, 0)), run(self.area, None, (10, 0), (20, 0))
+        branch = run(self.area, None, (10, 0), (10, 10))
+        on_the_map(top, on, branch)
+        day = self.day(at(2026, 1, 1), [top, on])
+        with patch.object(area_map, "split_unnamed", lambda piste_of, *_: piste_of):
+            self.judge()
+        before = self.held()
+        self.assertEqual(before["PISTES:100"], day.pk)
+        rides = list(PisteRide.objects.values_list("pk", "piste", "lap").order_by("pk"))
+
+        topology.bump_map()  # as the deploy does with its new rule: the grouping is built again
+        self.assertNotEqual(piste_groups._group(None)[branch.pk], top.pk)
+        self.day(at(2026, 2, 1), [top])
+        self.judge()
+        self.assertLessEqual(before.items(), self.held().items())
+        self.assertEqual(list(PisteRide.objects.values_list("pk", "piste", "lap").order_by("pk"))[: len(rides)], rides)
 
 
 class DrawnAnew(AreaBadgesTestCase):

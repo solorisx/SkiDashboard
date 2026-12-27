@@ -12,6 +12,7 @@ from datetime import datetime, timedelta, timezone
 from unittest.mock import patch
 
 from django.contrib.auth.models import User
+from django.contrib.gis.geos import LineString
 from django.core.cache import cache
 from django.db import connection, connections
 from django.test import TestCase, TransactionTestCase
@@ -21,8 +22,8 @@ from activities import days
 from activities.models import Activity, PisteRide
 from api.base import Scope
 from api.tests.support import make_activity, make_lap
-from osm import piste_groups, tests_area_map, topology
-from osm.models import Piste
+from osm import area_map, piste_groups, tests_area_map, topology
+from osm.models import Piste, Way
 from osm.tasks import build_piste_groups_task
 
 LATEST = datetime(2026, 12, 1, tzinfo=timezone.utc)
@@ -67,6 +68,24 @@ def queued():
 
 def walks(queries):
     return [query for query in queries if "WITH RECURSIVE link" in query["sql"]]
+
+
+def position(area, east, north):
+    """(longitude, latitude) of the point ``east`` and ``north`` metres from the area's corner."""
+    lon, lat = area.corner
+    return lon + east / (111_320 * math.cos(math.radians(lat))), lat + north / 111_200
+
+
+def line_piste(area, points, name=None, **fields):
+    """A way through the points in metres, drawn in their order; its length is that of the plan."""
+    way = Way.objects.create(osm_id=next(tests_area_map._osm_ids))
+    fields = {"piste_type": "downhill", "piste_difficulty": "easy", **fields}
+    geom = LineString([position(area, *point) for point in points], srid=4326)
+    piste = Piste.objects.create(way=way, name=name, geom=geom, **fields)
+    # As saved, it is the geodesic length, which would put a share of exactly a quarter on either side
+    length = None if geom.closed else sum(math.dist(a, b) for a, b in zip(points, points[1:]))
+    Piste.objects.filter(pk=piste.pk).update(length=length)
+    return piste
 
 
 class Base(TestCase):
@@ -353,15 +372,77 @@ def key(text):
     return (text or "").replace(" ", "").lower() or None
 
 
+def to_segment(point, start, end):
+    along = (end[0] - start[0], end[1] - start[1])
+    share = ((point[0] - start[0]) * along[0] + (point[1] - start[1]) * along[1]) / math.hypot(*along) ** 2
+    share = min(1, max(0, share))
+    return math.dist(point, (start[0] + share * along[0], start[1] + share * along[1]))
+
+
+def side(start, end, point):
+    return (end[0] - start[0]) * (point[1] - start[1]) - (end[1] - start[1]) * (point[0] - start[0])
+
+
 class Independent:
-    """The rules once more, on the plan of the invented ways: columns that run north, measured in flat metres."""
+    """The rules once more, on the plan of the invented ways: straight lines, measured in flat metres."""
 
     def __init__(self, ways):
-        self.ways = ways  # {id: dict(east, south, north, name, ref, grade, grooming, gone)}
+        # {id: dict(start, end, name, ref, grade, grooming, gone)}; in place of start and end also east, south, north
+        self.ways = {
+            way: (
+                data
+                if "start" in data
+                else {**data, "start": (data["east"], data["south"]), "end": (data["east"], data["north"])}
+            )
+            for way, data in ways.items()
+        }
 
     def apart(self, a, b):
         a, b = self.ways[a], self.ways[b]
-        return math.hypot(a["east"] - b["east"], max(0, a["south"] - b["north"], b["south"] - a["north"]))
+        first, second = (a["start"], a["end"]), (b["start"], b["end"])
+        if side(*first, second[0]) * side(*first, second[1]) < 0:
+            if side(*second, first[0]) * side(*second, first[1]) < 0:
+                return 0  # they cross
+        return min(*(to_segment(point, *second) for point in first), *(to_segment(point, *first) for point in second))
+
+    def split(self, members):
+        """The (way, way) links within one piste, after the split of one that is mostly unlabelled."""
+        labelled = [way for way in members if self.label(way)]
+        length = {way: math.dist(self.ways[way]["start"], self.ways[way]["end"]) for way in members}
+        if len(labelled) == len(members) or (
+            labelled and sum(length[way] for way in labelled) >= sum(length.values()) / 4
+        ):
+            return [(min(members), way) for way in members]
+
+        def at(point):
+            return {
+                (way, end) for way in members for end in ("start", "end") if math.dist(self.ways[way][end], point) <= 5
+            }
+
+        def heading(way):
+            (x, y), (u, v) = self.ways[way]["start"], self.ways[way]["end"]
+            return math.degrees(math.atan2(u - x, v - y))
+
+        links, turns = [(min(labelled), way) for way in labelled], []
+        bare = [way for way in members if way not in labelled]
+        for a in bare:
+            for b in bare:
+                first, then = self.ways[a], self.ways[b]
+                if a == b or self.grade(a) != self.grade(b) or math.dist(first["end"], then["start"]) > 5:
+                    continue
+                if at(first["end"]) | at(then["start"]) == {(a, "end"), (b, "start")}:
+                    links.append((a, b))
+                    continue
+                turn = abs((heading(b) - heading(a) + 180) % 360 - 180)
+                if turn <= 60:
+                    turns.append((round(turn, 1), min(a, b), max(a, b), a, b))
+        ended, started = set(), set()
+        for *_, a, b in sorted(turns):
+            if a not in ended and b not in started:
+                ended.add(a)
+                started.add(b)
+                links.append((a, b))
+        return links
 
     def label(self, way):
         return key(self.ways[way]["name"]) or key(self.ways[way]["ref"])
@@ -446,7 +527,10 @@ class Independent:
                 first = next(iter(around))
                 links.append((min(first), min(members)))
         links += [(a, b) for a, b in touching if a in bare and b in bare]
-        return ids, links
+        joined = self.components(ids, links)
+        return ids, [
+            link for members in set(joined.values()) for link in [(w, w) for w in members] + self.split(members)
+        ]
 
     def pistes(self, asked):
         ids, links = self.living()
@@ -461,27 +545,41 @@ class Random(Base):
         area = self.make_area(latitude=(46.0, 69.0)[seed % 2], longitude=7.0 + seed / 2)
         ways = {}
         norths = {0: 0, 2: 0, 30: 0}
+        ends = []
+        # Mostly without a label in every other map, so that there is something to split
+        names = (None, None, " ", "Run", "run", "Far", "Far Funpark", "Top", "4")
+        refs = (None, None, "7", "7", "7 a", "7A", "8", "S 06")
+        if seed % 4 >= 2:
+            names, refs = (None,) * 60 + names, (None,) * 60 + refs
         for _ in range(24):
             east = rng.choice((0, 0, 2, 30))
-            south = norths[east] + rng.choice((0, 0, 1, 8, 8, 40, 60, 1900, 2100))
+            south = norths[east] + rng.choice((0, 0, 1, 8, 8, 40, 60, 1937, 2163))
             north = south + rng.choice((100, 300))
-            norths[east] = north
+            start, end = (east, south), (east, north)
+            if ends and rng.random() < 0.6:  # a branch off the end of another way, or one that runs into it
+                x, y = rng.choice(ends)
+                aside, length = rng.choice((-270, -40, -20, 25, 45, 280)), rng.choice((100, 300))
+                start, end = (x, y), (x + aside, y + length)
+                if rng.random() < 0.25:
+                    start, end = (x - aside, y - length), (x, y)
+            else:
+                norths[east] = north
+            if rng.random() < 0.15:  # drawn uphill
+                start, end = end, start
+            ends += [start, end]
             data = {
-                "east": east,
-                "south": south,
-                "north": north,
-                "name": rng.choice((None, None, " ", "Run", "run", "Far", "Far Funpark", "Top", "4")),
-                "ref": rng.choice((None, None, "7", "7", "7 a", "7A", "8", "S 06")),
+                "start": start,
+                "end": end,
+                "name": rng.choice(names),
+                "ref": rng.choice(refs),
                 "grade": rng.choice(("easy", "easy", "easy", "Easy", "advanced", None, "freeride")),
                 "grooming": rng.choice((None, None, None, None, "backcountry")),
                 "gone": rng.random() < 0.15,
             }
-            way = self.piste(
+            way = line_piste(
                 area,
-                south,
-                north,
+                [start, end],
                 data["name"],
-                east=east,
                 ref=data["ref"],
                 piste_difficulty=data["grade"],
                 piste_grooming=data["grooming"],
@@ -491,8 +589,8 @@ class Random(Base):
             ways[way.pk] = data
         return ways
 
-    def test_entry_and_walk_give_the_same_as_the_rules_done_again(self):
-        compared = 0
+    def test_entry_walk_and_as_if_only_give_the_same_as_the_rules_done_again(self):
+        compared = split = 0
         for seed in range(12):
             rng = random.Random(seed)
             Piste.objects.all().delete()
@@ -514,7 +612,193 @@ class Random(Base):
                         self.assertEqual(found, expected)
                         self.assertEqual(pistes(walked(ids)), expected)
                         compared += 1
+                for number in range(4):
+                    some = rng.sample(living, len(living) * 2 // 3)
+                    with self.subTest(seed=seed, without_others=number):
+                        only = Independent({way: ways[way] for way in some})
+                        self.assertEqual(pistes(piste_groups.as_if_only(some, CUTOFF)), only.pistes(some))
+                with patch.object(area_map, "split_unnamed", lambda piste_of, *_: piste_of):
+                    unsplit = pistes(piste_groups._group(CUTOFF))
+                split += unsplit != pistes(piste_groups._group(CUTOFF))
         self.assertGreater(compared, 300)
+        self.assertGreater(split, 5)  # in so many of the maps the split made a difference
+
+
+class Split(Base):
+    """``area_map.split_unnamed``: what a piste that is mostly unlabelled is split into."""
+
+    def setUp(self):
+        super().setUp()
+        self.area = self.make_area()
+
+    def way(self, *points, name=None, **fields):
+        return line_piste(self.area, points, name, **fields)
+
+    def assert_pistes(self, *expected):
+        """The pistes of all ways, from the kept grouping and from the walk."""
+        expected = {frozenset(way.pk for way in piste) for piste in expected}
+        ids = [way for piste in expected for way in piste]
+        self.assertCountEqual(ids, Piste.objects.values_list("pk", flat=True))
+        piste_groups.build()
+        piste_groups._held = None
+        self.assertEqual(self.answer(ids), (expected, 0))
+        self.assertEqual(pistes(walked(ids, None)), expected)
+        cache.clear()
+        piste_groups._held = None
+
+    def test_a_short_name_covers_only_its_own_ways(self):
+        egg = [self.way((0, 0), (0, 75), name="Egg"), self.way((0, 75), (0, 150), name="Egg")]
+        # 11 km without a label: a run that goes on from the end of "Egg", and a branch off each of its ways
+        run = [self.way((0, 150 + step), (0, 1150 + step)) for step in range(0, 8000, 1000)]
+        branches = [self.way((0, y), (700, y + 100)) for y in (1150, 3150, 5150)]
+        branches.append(self.way((0, 7150), (-900, 7250)))
+        self.assert_pistes(egg, run, *([branch] for branch in branches))
+
+    def test_a_quarter_of_the_length_named_keeps_the_piste_whole(self):
+        for named, whole in ((1000, True), (100, True), (99, False)):
+            with self.subTest(named=named):
+                Piste.objects.all().delete()
+                top = self.way((0, 0), (0, named), name="Long")
+                # 300 m in two ways that end together, so that they don't go on straight from each other
+                end = self.way((0, named), (0, named + 200))
+                side = self.way((0, named + 300), (0, named + 200))
+                self.assert_pistes(*([[top, end, side]] if whole else [[top], [end], [side]]))
+
+    def test_the_named_ways_stay_one_piste_across_the_unnamed(self):
+        upper, lower = self.way((0, 0), (0, 100), name="Egg"), self.way((0, 400), (0, 500), name="Egg")
+        between = self.way((0, 100), (0, 400))
+        rest = self.way((0, 500), (0, 1500))
+        self.assert_pistes([upper, lower], [between], [rest])
+
+    def test_at_a_fork_the_straight_branch_goes_on(self):
+        top = self.way((0, 0), (0, 200))
+        aside = self.way((0, 200), (100, 300))  # 45 degrees, and the lower id
+        straight = self.way((0, 200), (20, 400))
+        self.assert_pistes([top, straight], [aside])
+
+    def test_two_that_meet_at_the_bottom_are_two_pistes(self):
+        left, right = self.way((-100, 0), (0, 200)), self.way((100, 0), (0, 200))
+        self.assert_pistes([left], [right])
+        below = self.way((0, 200), (-20, 400))  # goes on from the right one
+        self.assert_pistes([left], [right, below])
+
+    def test_where_only_two_ways_meet_no_angle_counts(self):
+        upper = self.way((0, 0), (0, 200))
+        back = self.way((0, 200), (40, 50))  # a hairpin
+        self.assert_pistes([upper, back])
+        third = self.way((0, 200), (300, 210))  # with a third end there the angle counts: 84 degrees
+        self.assert_pistes([upper], [back], [third])
+
+    def test_up_to_sixty_degrees_where_three_meet(self):
+        for degrees, linked in ((59, True), (61, False)):
+            with self.subTest(degrees):
+                Piste.objects.all().delete()
+                top = self.way((0, 0), (0, 200))
+                turn = math.radians(degrees)
+                on = self.way((0, 200), (200 * math.sin(turn), 200 + 200 * math.cos(turn)))
+                off = self.way((0, 200), (-200, 200))
+                self.assert_pistes(*([[top, on]] if linked else [[top], [on]]), [off])
+
+    def test_the_direction_is_that_of_the_ends(self):
+        top = self.way((0, 0), (0, 200))
+        # As a whole it goes on to the side, over its first 30 m straight
+        bends = self.way((0, 200), (0, 235), (400, 240))
+        veers = self.way((0, 200), (25, 230), (25, 600))  # 40 degrees at first, then straight
+        self.assert_pistes([top, bends], [veers])
+
+    def test_each_end_is_used_once(self):
+        left = self.way((-40, 0), (0, 200))  # 11 degrees from "below"
+        right = self.way((20, 0), (0, 200))  # 6 degrees
+        below = self.way((0, 200), (0, 400))
+        aside = self.way((0, 200), (90, 290))  # 45 degrees from "left" is 56, from "right" 51
+        self.assert_pistes([right, below], [left, aside])
+
+    def test_the_end_at_the_start_of_another(self):
+        upper = self.way((0, 0), (0, 200))
+        near, far = self.way((0, 204), (0, 400)), self.way((200, 206), (200, 400))
+        other = self.way((200, 0), (200, 200))
+        self.assert_pistes([upper, near], [far], [other])
+
+    def test_what_is_not_linked(self):
+        through = self.way((0, 0), (0, 400))
+        into = self.way((-100, 100), (0, 200))  # ends in its middle
+        uphill = self.way((0, 600), (0, 400))  # ends where it ends
+        other_grade = self.way((0, 400), (0, 500), name="Red", piste_difficulty="advanced")
+        red = self.way((0, 500), (0, 900), piste_difficulty="advanced")
+        self.assert_pistes([through], [into], [uphill], [other_grade], [red])
+
+    def test_two_grades_of_one_piste_are_not_linked(self):
+        easy = self.way((0, 0), (0, 100), name="Egg")
+        hard = self.way((0, 100), (0, 200), name="Egg", piste_difficulty="advanced")
+        upper = self.way((-500, 100), (0, 100))
+        lower = self.way((0, 100), (500, 100), piste_difficulty="advanced")  # straight on
+        self.assert_pistes([easy, hard], [upper], [lower])
+
+    def test_an_end_of_a_named_way_counts_at_a_junction(self):
+        named = self.way((0, 0), (0, 100), name="Egg")
+        upper = self.way((-200, 100), (0, 100))
+        lower = self.way((0, 100), (0, 1000))  # 90 degrees from "upper"
+        self.assert_pistes([named], [upper], [lower])
+
+    def test_loops_closed_ways_and_equal_angles_give_a_stable_result(self):
+        loop = [
+            self.way((0, 0), (0, 200)),
+            self.way((0, 200), (200, 200)),
+            self.way((200, 200), (0, 0)),
+        ]
+        itself = self.way((1000, 0), (1000, 200), (1100, 200), (1000, 2))  # ends 2 m from its start
+        closed = self.way((0, 200), (-100, 200), (-100, 300), (0, 200))  # an outline, at a corner of the loop
+        top = self.way((2000, 0), (2000, 200))
+        first, second = self.way((2000, 200), (2100, 300)), self.way((2000, 200), (1900, 300))
+        self.assert_pistes(loop, [itself], [closed], [top, first], [second])
+
+        piste_of = piste_groups._group(None)
+        with patch.object(area_map, "split_unnamed", lambda found, *_: found):
+            joined = piste_groups._group(None)
+        unlabelled = set(joined)
+        rows = piste_groups._way_lines(
+            piste_groups._rows(piste_groups._LINES_SQL, {"ids": list(joined), "direction": area_map.DIRECTION_M})
+        )
+        for seed in range(10):
+            rng = random.Random(seed)
+            lines = rng.sample(rows, len(rows))
+            entries = rng.sample(list(joined.items()), len(joined))
+            self.assertEqual(area_map.split_unnamed(dict(entries), unlabelled, lambda _: lines), piste_of)
+
+    def test_a_piste_with_a_name_on_every_way_is_left_alone(self):
+        ways = [self.way((0, 0), (0, 100), name="Egg"), self.way((0, 100), (300, 100), name="Egg")]
+        self.way((900, 0), (900, 100))  # alone without a label: nothing to split either
+        with patch.object(piste_groups, "_way_lines") as lines:
+            found = piste_groups._group(None)
+        lines.assert_not_called()
+        self.assertEqual({found[way.pk] for way in ways}, {ways[0].pk})
+
+    def test_a_walk_takes_one_query_more_only_to_split(self):
+        named = [self.way((0, 0), (0, 100), name="Egg"), self.way((0, 100), (0, 200), name="Egg")]
+        bare = [self.way((900, 0), (900, 100)), self.way((900, 100), (900, 200))]
+        counts = []
+        for ways in (named, bare):
+            with queued(), CaptureQueriesContext(connection) as queries:
+                piste_groups.whole_pistes([ways[0].pk])
+            counts.append(sum("ST_LineInterpolatePoint" in query["sql"] for query in queries))
+            self.assertEqual(len(walks(queries)), 1)
+        self.assertEqual(counts, [0, 1])
+        piste_groups.build()
+        with CaptureQueriesContext(connection) as queries:
+            piste_groups.whole_pistes([bare[0].pk])
+        self.assertFalse([query for query in queries if "ST_LineInterpolatePoint" in query["sql"]])
+
+    def test_a_gone_way_without_a_label_joins_nothing_and_counts_for_no_length(self):
+        egg = self.way((0, 0), (0, 150), name="Egg")
+        self.way((0, 150), (0, 1150))
+        old = self.way((0, 1150), (0, 1250))
+        gone(old)
+        for kept in (False, True):
+            with self.subTest(entry=kept), cutoff_at():
+                if kept:
+                    piste_groups.build()
+                found, _ = self.answer([egg.pk, old.pk], CUTOFF)
+                self.assertEqual(found, {frozenset((egg.pk,)), frozenset((old.pk,))})
 
 
 class OneTask(TransactionTestCase):

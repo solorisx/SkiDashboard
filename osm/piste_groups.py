@@ -1,7 +1,7 @@
 """Which ways are one piste, for the whole map: one answer for the day, the area map and the totals.
 
 The rules are those at ``area_map.SAME_PISTE_M``, ``TOUCH_M`` and ``NUMBER_PATTERN``; ``area_map.join_pistes``
-decides. The grouping of all living ways is built once per map version by a task and kept in the cache. Without an
+and then ``area_map.split_unnamed`` decide. The grouping of all living ways is built once per map version by a task and kept in the cache. Without an
 entry for this version and rule, a walk from the asked ways gives the same answer, only slower, and the task is queued.
 
 Ways that are gone from OSM (``history``) are in neither. A user's gone ways are joined afterwards, by label alone, so
@@ -22,7 +22,7 @@ logger = logging.getLogger(__name__)
 KEY = "zz-piste-groups"  # "zz-": the database cache culls in key order, so this outlives the other entries
 LOCK_KEY = "zz-lock:piste-groups"
 LOCK_SECONDS = 10 * 60
-RULE = 2  # raise when a rule of the grouping changes, so that a kept grouping counts as missing
+RULE = 3  # raise when a rule of the grouping changes, so that a kept grouping counts as missing
 
 _held = None  # (map version, rule, {way: piste}, {piste: [ways]}) of the entry this process has unpacked
 
@@ -195,6 +195,27 @@ _TOUCH_PAIRS_SQL = f"""
     ) near
 """
 
+# What area_map.split_unnamed needs of the given ways, as area_map.WayLine. "flat" has degrees of longitude shortened to
+# those of latitude, so that directions and the point DIRECTION_M along are those on the ground
+_LINES_SQL = f"""
+    SELECT id, grade, COALESCE(length, 0), ST_IsClosed(geom),
+        ST_X(ST_StartPoint(geom)), ST_Y(ST_StartPoint(geom)), ST_X(ST_EndPoint(geom)), ST_Y(ST_EndPoint(geom)),
+        ST_X(ST_LineInterpolatePoint(flat, part)) - ST_X(ST_StartPoint(flat)),
+        ST_Y(ST_LineInterpolatePoint(flat, part)) - ST_Y(ST_StartPoint(flat)),
+        ST_X(ST_EndPoint(flat)) - ST_X(ST_LineInterpolatePoint(flat, 1 - part)),
+        ST_Y(ST_EndPoint(flat)) - ST_Y(ST_LineInterpolatePoint(flat, 1 - part))
+    FROM (
+        SELECT id, grade, length, geom, flat,
+            LEAST(1, %(direction)s / 111200.0 / NULLIF(ST_Length(flat), 0)) AS part
+        FROM (
+            SELECT id, {area_map.grade_sql("piste")} AS grade, length, geom,
+                ST_Scale(geom, cos(radians(ST_Y(ST_StartPoint(geom)))), 1) AS flat
+            FROM osm_piste piste
+            WHERE id = ANY(%(ids)s)
+        ) way
+    ) way
+"""
+
 
 def _params(cutoff, ids=None):
     params = {"metres": area_map.SAME_PISTE_M, "ref_metres": area_map.SAME_REF_M, "touch": area_map.TOUCH_M}
@@ -207,6 +228,13 @@ def _rows(sql, params):
         cursor.execute("SET LOCAL jit = off")
         cursor.execute(sql, params)
         return cursor.fetchall()
+
+
+def _way_lines(rows):
+    return [
+        area_map.WayLine(way, grade, length, closed, (x, y), (u, v), (a or 0, b or 0), (c or 0, d or 0))
+        for way, grade, length, closed, x, y, u, v, a, b, c, d in rows
+    ]
 
 
 def _walk(ids, cutoff):
@@ -233,7 +261,12 @@ def _walk(ids, cutoff):
     pistes = area_map.join_pistes(label_links, unlabelled, touching, same_number, numbers)
     # A way that is only there to decide is no part of the result: its piste's other parts were not looked for
     reached = {b for _, b, state, *_ in rows if state != "closed"}
-    return {way: piste for way, piste in pistes.items() if way in reached}
+    pistes = {way: piste for way, piste in pistes.items() if way in reached}
+
+    def lines(ways):
+        return _way_lines(_rows(_LINES_SQL, {"ids": ways, "direction": area_map.DIRECTION_M}))
+
+    return area_map.split_unnamed(pistes, unlabelled, lines)  # only now: each piste left holds all its ways
 
 
 def _group(cutoff, only=None):
@@ -262,7 +295,13 @@ def _group(cutoff, only=None):
             same_number.append((a, b))
         else:
             label_links.append((a, b))  # one name in two grades
-    return area_map.join_pistes(label_links, unlabelled, touching, same_number, numbers)
+    pistes = area_map.join_pistes(label_links, unlabelled, touching, same_number, numbers)
+
+    def lines(found):
+        params.update(ids=found, direction=area_map.DIRECTION_M)
+        return _way_lines(rows(_LINES_SQL))
+
+    return area_map.split_unnamed(pistes, unlabelled, lines)
 
 
 def _members(piste_of):
