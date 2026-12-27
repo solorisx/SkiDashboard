@@ -186,24 +186,22 @@ function Foot({ totals, pending, unseen, period }: { totals: TotalsData; pending
           </div>
         </div>
       )}
-      <div className="flex gap-x-3 max-[992px]:hidden sm:flex-wrap [&:not(:lang(en))]:max-sm:flex-wrap [&:not(:lang(en))]:max-sm:gap-y-6 max-sm:ml-auto sm:-mx-4 sm:-mb-3 sm:mt-3 sm:gap-0 sm:divide-x sm:divide-border sm:border-t sm:border-border">
-        <Entry to={`/areas/most-ridden${searchOf(period)}`} label={t("most.entry")} short={t("most.entryShort")} />
-        <Entry to="/areas/badges" label={t("badges.title")} short={t("badges.title")} />
+      <div className="flex gap-x-3 max-[992px]:hidden sm:flex-wrap sm:-mx-4 sm:-mb-3 sm:mt-3 sm:gap-0 sm:divide-x sm:divide-border sm:border-t sm:border-border">
+        <Entry to={`/areas/most-ridden${searchOf(period)}`} label={t("most.entry")} />
+        <Entry to="/areas/badges" label={t("badges.title")} />
       </div>
     </div>
   );
 }
 
 /** A way from the totals to a page of its own. */
-function Entry({ to, label, short }: { to: string; label: string; short: string }) {
+function Entry({ to, label }: { to: string; label: string }) {
   return (
     <Link
       to={to}
-      aria-label={label}
-      className="flex items-center justify-between gap-1 font-semibold wrap-normal focus-visible:outline-2 focus-visible:outline-link max-sm:-my-3 max-sm:py-3 max-sm:text-sm sm:min-h-12 sm:flex-auto sm:gap-3 sm:px-4 sm:py-2 sm:first:rounded-bl-xl sm:last:rounded-br-xl sm:focus-visible:-outline-offset-2"
+      className="flex items-center justify-between gap-1 font-semibold wrap-normal focus-visible:outline-2 focus-visible:outline-link sm:min-h-12 sm:flex-auto sm:gap-3 sm:px-4 sm:py-2 sm:first:rounded-bl-xl sm:last:rounded-br-xl sm:focus-visible:-outline-offset-2"
     >
-      <span className="sm:hidden">{short}</span>
-      <span className="max-sm:hidden">{label}</span>
+      <span>{label}</span>
       <Chevron />
     </Link>
   );

@@ -98,3 +98,10 @@ test("keeps its room while loading, and offers the request again when it failed"
   fireEvent.click(screen.getByRole("button", { name: t("app.retry") }));
   expect(refetch).toHaveBeenCalledOnce();
 });
+
+test("while loading it keeps the room of the card, which from 992 px has the link at its end", () => {
+  show(undefined, { isPending: true });
+  const room = document.querySelector('[data-season="loading"]')!.className.split(" ");
+  // Each below 992 px ends there: else `sm:` would win over the height from 992 px
+  expect(room.filter((name) => /(^|:)h-/.test(name))).toEqual(["h-72", "sm:max-[992px]:h-62", "min-[992px]:h-70"]);
+});

@@ -95,7 +95,7 @@ export function Group({ linked = false }: { linked?: boolean }) {
             key={to}
             {...link(to)}
             aria-current={to === shown?.to ? "page" : undefined}
-            className="flex min-h-[44px] items-center gap-1.5 px-1 pb-0.5 text-[length:min(0.875rem,4.5vw)] font-semibold whitespace-nowrap text-text-muted focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-link aria-[current=page]:border-b-2 aria-[current=page]:border-link aria-[current=page]:pb-0 aria-[current=page]:text-link"
+            className="flex min-h-[44px] min-w-[44px] items-center justify-center gap-1.5 px-1 pb-0.5 text-[length:min(0.875rem,4.5vw)] font-semibold whitespace-nowrap text-text-muted focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-link aria-[current=page]:border-b-2 aria-[current=page]:border-link aria-[current=page]:pb-0 aria-[current=page]:text-link"
           >
             <span className="*:size-5 @max-[20rem]:hidden">
               <Icon stroke={stroke}>{icon}</Icon>

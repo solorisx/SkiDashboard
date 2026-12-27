@@ -7429,6 +7429,7 @@ const rowShape = (row: Locator) =>
       lines: new Set(links.map((link) => Math.round(link.getBoundingClientRect().top))).size,
       icons: links.filter((link) => link.querySelector("svg")!.getClientRects().length).length,
       low: links.filter((link) => link.getBoundingClientRect().height < 43.5).length,
+      narrow: links.filter((link) => link.getBoundingClientRect().width < 43.5).length,
       cut: links.filter((link) => {
         const { left, right } = link.getBoundingClientRect();
         return left < 0 || right > document.documentElement.clientWidth || link.scrollWidth > link.clientWidth;
@@ -7451,7 +7452,7 @@ test.describe("the row of places", () => {
           const row = page.getByRole("navigation", { name: group, exact: true });
           await expect(row.locator("[aria-current=page]"), name).toHaveText([place]);
           await expect(marked(page), name).toHaveText([group === "Your ski days" ? "Days" : "Areas"]);
-          expect(await rowShape(row), name).toEqual({ lines: 1, icons: 3, low: 0, cut: 0 });
+          expect(await rowShape(row), name).toEqual({ lines: 1, icons: 3, low: 0, narrow: 0, cut: 0 });
           await expect(page.getByRole("main").getByText("Loading…"), name).toHaveCount(0);
           await expect(page.locator('[data-season="loading"]'), name).toHaveCount(0);
           // The first control of the page, and the next after the heading
@@ -7502,11 +7503,11 @@ test.describe("the row of places", () => {
         await page.goto(path);
         const row = page.getByRole("navigation", { name: group, exact: true });
         await expect(page.getByRole("heading", { level: 1 }), name).toBeFocused();
-        expect(await rowShape(row), name).toEqual({ lines: 1, icons: width === 360 ? 3 : 0, low: 0, cut: 0 });
+        expect(await rowShape(row), name).toEqual({ lines: 1, icons: width === 360 ? 3 : 0, low: 0, narrow: 0, cut: 0 });
         if (width === 360) continue;
         await page.addStyleTag({ content: "html { font-size: 200% }" });
         expect(await overflow(page), name).toBeLessThanOrEqual(0);
-        expect(await rowShape(row), name).toMatchObject({ icons: 0, low: 0, cut: 0 });
+        expect(await rowShape(row), name).toMatchObject({ icons: 0, low: 0, narrow: 0, cut: 0 });
       }
     });
   }

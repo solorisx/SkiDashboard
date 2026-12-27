@@ -56,7 +56,7 @@ const card = "mb-1 rounded-xl border border-border bg-bg-card p-4";
 export function SeasonCard({ query }: { query: UseQueryResult<Season> }) {
   const season = query.data;
   // The room of the card, so that the list doesn't jump. Below 992 px it has no link at its end
-  if (query.isPending) return <div data-season="loading" className={`${card} h-72 sm:h-62 min-[992px]:h-70`} aria-hidden="true" />;
+  if (query.isPending) return <div data-season="loading" className={`${card} h-72 sm:max-[992px]:h-62 min-[992px]:h-70`} aria-hidden="true" />;
   if (!season) {
     return (
       <div role="alert" className={card}>

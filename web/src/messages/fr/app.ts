@@ -76,7 +76,6 @@ export const app: Texts<typeof english> = {
   "most.intro": "Vos remontées par nombre de trajets, vos pistes par distance, dans tous les domaines.",
   "badges.title": "Badges",
   "most.entry": "Remontées et pistes les plus parcourues",
-  "most.entryShort": "Les plus parcourues",
   "most.lifts": "Remontées",
   "most.pistes": "Pistes",
   "most.rides.one": "trajet",
