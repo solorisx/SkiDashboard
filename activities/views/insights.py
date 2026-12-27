@@ -13,7 +13,7 @@ from django.utils import translation
 
 from ..devices import is_garmin
 from ..badges import shown
-from ..models import Activity, ActivityBadge
+from ..models import Activity, ActivityBadge, ActivitySource
 from ..utils.queries import get_filter_query, get_user_activities_base_query
 from ..utils.seasons import count_ski_days, get_seasons, get_season_dates, local_date, parse_season_string, user_today
 from core.languages import language_of
@@ -273,11 +273,15 @@ def generate_season_share_image_view(request, season):
         return answer(text, 429, **{"Retry-After": str(limit.retry_after)})
 
     try:
-        devices = scope.mine(Activity).filter(start_time__range=bounds).values_list("device_name", flat=True)
+        days = scope.mine(Activity).filter(start_time__range=bounds)
+        devices = days.values_list("device_name", flat=True)
+        polar = ActivitySource.Provider.POLAR
         figures = recap(scope, request.user, season)
         details = {
             "so_far": season == get_current_season_label(request.user),
             "from_garmin": any(map(is_garmin, devices.order_by().distinct())),
+            # An attached copy from Polar shows none of its data
+            "from_polar": days.filter(sources__provider=polar, sources__canonical=True).exists(),
             "cost": cost(scope, request.user, season) if request.GET.get("cost") == "1" else None,
         }
         with translation.override(language_of(request.user)):
