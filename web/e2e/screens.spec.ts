@@ -2262,10 +2262,10 @@ for (const theme of ["light", "dark"] as const) {
       await page.getByRole("button", { name: /parts not counted/ }).click();
       await expect(cardName(page)).toHaveText("Unnamed piste");
       const left = page.locator("[data-card] ul").first().locator("button");
-      await expect(left).toHaveCount(10);
-      await left.nth(1).click();
+      await expect(left).toHaveCount(4);
+      await left.nth(2).click();
       await expect(page.locator("[data-reason]")).toHaveText("Not counted: 62 % ridden, 80 % needed");
-      await expect(page.locator("[data-card]")).toContainText("Part 2 of 59");
+      await expect(page.locator("[data-card]")).toContainText("Part 3 of 59");
       await expect(page.locator("[data-card]")).toContainText("The piste counts all the same, by another part.");
       expect(await overflow(page)).toBeLessThanOrEqual(0);
       await checkScreen("piste-check-parts");

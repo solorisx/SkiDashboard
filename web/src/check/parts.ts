@@ -29,25 +29,37 @@ const RANK: Record<Reason, number> = {
 const rank = (reason: Reason | null) => (reason ? RANK[reason] : 12);
 /** No run can count for these: they stand below what was ridden. */
 const NEVER = new Set<Reason | null>(["type", "not_then", "area"]);
+/** Found and stored, but left out of the list on the day's page. */
+const UNLISTED = new Set<Reason | null>(["unnamed", "short"]);
+
+/** An outline of an area, no line down: the rules leave it out, and its length says nothing. */
+export const closed = ({ coordinates }: Way) => String(coordinates[0]) === String(coordinates.at(-1));
 
 /** A way with the run that got furthest on it. `reason` is null if it counts, `share` if there is no figure. */
 export type Part = { way: Way; run: Run | undefined; reason: Reason | null; share: number | null };
 export type Whole = {
   piste: Piste;
-  /** Not counted, the largest share first; then the counted ones; then those that no run was near */
+  /** All of the below, in this order */
   parts: Part[];
+  /** Missed by a rule, the largest share first */
   missed: Part[];
+  /** Ridden, but not in the day's list */
+  unlisted: Part[];
   counted: Part[];
+  /** No run was near */
   far: Part[];
+  areas: Part[];
   /** The one that got furthest: its reason is the piste's */
   best: Part;
+  /** Of its lines; 0 if it has only areas */
   metres: number;
 };
 
 function partOf(piste: Piste, way: Way): Part {
   const run = way.runs.toSorted((a, b) => rank(b.reason) - rank(a.reason) || (b.share ?? 0) - (a.share ?? 0))[0];
   // Without a run the answer has no reason for the way; the piste's is one only if none of its ways has a run
-  const reason = run ? run.reason : piste.ways.some(({ runs }) => runs.length) ? "no_run" : piste.reason;
+  const own = run ? run.reason : piste.ways.some(({ runs }) => runs.length) ? "no_run" : piste.reason;
+  const reason = own === "no_run" && closed(way) ? "area" : own;
   // The rules take no share of an area: theirs is always 0
   return { way, run, reason, share: reason === "area" ? null : (run?.share ?? null) };
 }
@@ -57,30 +69,40 @@ const byShare = (a: Part, b: Part) =>
   Number(NEVER.has(a.reason)) - Number(NEVER.has(b.reason)) || (b.share ?? -1) - (a.share ?? -1) || rank(b.reason) - rank(a.reason) || a.way.id - b.way.id;
 const byTime = (a: Part, b: Part) => (a.run?.started_at ?? "").localeCompare(b.run?.started_at ?? "") || a.way.id - b.way.id;
 
+const isArea = ({ way, reason }: Part) => NEVER.has(reason) && closed(way);
+
 export function wholeOf(piste: Piste): Whole {
   const all = piste.ways.map((way) => partOf(piste, way));
-  const near = all.filter(({ run }) => run);
+  const areas = all.filter(isArea);
+  const lines = all.filter((part) => !isArea(part));
+  const near = lines.filter(({ run }) => run);
   const counted = near.filter(({ reason }) => !reason).toSorted(byTime);
-  // Of a piste that no run was near, all parts are listed
-  const missed = (near.length ? near.filter(({ reason }) => reason) : all).toSorted(byShare);
-  const far = near.length ? all.filter(({ run }) => !run) : [];
+  const unlisted = near.filter(({ reason }) => UNLISTED.has(reason)).toSorted(byTime);
+  const missed = near.filter(({ reason }) => reason && !UNLISTED.has(reason)).toSorted(byShare);
   const best = all.reduce((a, b) => (rank(b.reason) - rank(a.reason) || (b.share ?? 0) - (a.share ?? 0) || b.way.metres - a.way.metres) > 0 ? b : a);
-  return { piste, parts: [...missed, ...counted, ...far], missed, counted, far, best, metres: all.reduce((sum, { way }) => sum + way.metres, 0) };
+  const metres = all.reduce((sum, { way }) => sum + (closed(way) ? 0 : way.metres), 0);
+  // Of a piste with no line that a run was near, all parts are listed
+  const groups = near.length
+    ? { missed, unlisted, counted, far: lines.filter(({ run }) => !run), areas }
+    : { missed: all.toSorted(byShare), unlisted, counted, far: [], areas: [] };
+  return { piste, parts: Object.values(groups).flat(), ...groups, best, metres };
 }
 
-/** The two lists: what isn't counted, the largest share first, and what is, in the order of the day. */
+/** The three lists: what a rule missed, the largest share first; what was ridden but isn't in the day's list; what counts. */
 export function listsOf(pistes: Piste[]) {
   const wholes = pistes.map(wholeOf);
   return {
-    missed: wholes.filter(({ piste }) => !piste.counted).toSorted((a, b) => byShare(a.best, b.best)),
+    missed: wholes.filter(({ piste }) => !piste.counted && !UNLISTED.has(piste.reason)).toSorted((a, b) => byShare(a.best, b.best)),
+    unlisted: wholes.filter(({ piste }) => !piste.counted && UNLISTED.has(piste.reason)).toSorted((a, b) => byTime(a.best, b.best)),
     counted: wholes.filter(({ piste }) => piste.counted).toSorted((a, b) => byTime(a.best, b.best)),
   };
 }
 export type Lists = ReturnType<typeof listsOf>;
+export const inOrder = ({ missed, unlisted, counted }: Lists) => [...missed, ...unlisted, ...counted];
 
 const RIDDEN = new Set<Reason | null>(["share", "crossed", "beside"]);
 /** What the page opens with: the first that was ridden and yet doesn't count. */
-export const firstOf = ({ missed, counted }: Lists) => missed.find(({ piste }) => RIDDEN.has(piste.reason)) ?? missed[0] ?? counted[0];
+export const firstOf = (lists: Lists) => lists.missed.find(({ piste }) => RIDDEN.has(piste.reason)) ?? inOrder(lists)[0];
 
 /** Rounded down: 79.6 % must not read as the 80 % it needs. `up` where a figure has to be over its limit. */
 export const percent = (share: number, up = false) =>
@@ -92,7 +114,7 @@ export const ownName = ({ name, ref }: Way) => [name, ref].filter(Boolean).join(
 /** Whether the way that took the place is one of the same piste, and the name of its piste if that has one. */
 function other(run: Run | undefined, whole: Whole, lists: Lists) {
   const id = run?.beside?.way;
-  const found = [...lists.missed, ...lists.counted].find(({ parts }) => parts.some(({ way }) => way.id === id));
+  const found = inOrder(lists).find(({ parts }) => parts.some(({ way }) => way.id === id));
   return { same: found === whole, name: found && (found.piste.name ?? found.piste.ref) ? pisteName(found.piste) : null };
 }
 
@@ -112,10 +134,16 @@ export function reasonText({ reason, share, run }: Part, whole: Whole, lists: Li
 
 /** The card's sentence. */
 export function sentence(part: Part, whole: Whole, lists: Lists, limits: Limits) {
-  if (part.reason) return t("why.not", { why: reasonText(part, whole, lists, limits) });
+  const { reason, share, way } = part;
+  if (reason === "unnamed" || reason === "short") {
+    // Unnamed ones are left out for their length, or as they are a connection, freeride or the like
+    const why = t(reason === "unnamed" && way.metres <= limits.counted_metres ? "why.because.unnamedShort" : `why.because.${reason}`);
+    return share === null ? t("why.riddenPlain", { why }) : t("why.ridden", { share: percent(share), why });
+  }
+  if (reason) return t(reason === "area" ? "why.notChecked" : "why.not", { why: reasonText(part, whole, lists, limits) });
   // One that was added by hand counts with any share, or none
-  if (part.share === null || part.share < limits.share) return t("why.countedPlain");
-  return t("why.countedShare", { share: percent(part.share), limit: percent(limits.share) });
+  if (share === null || share < limits.share) return t("why.countedPlain");
+  return t("why.countedShare", { share: percent(share), limit: percent(limits.share) });
 }
 
 /** What it means, or whether it was bad luck. Nothing for what counts. */

@@ -122,23 +122,30 @@ test("of two runs the bar says that it is of both", async () => {
 /** The first list of the card. */
 const parts = () => [...document.querySelectorAll<HTMLElement>("[data-card] ul:first-of-type button")];
 
-test("a counted piste of 59 parts: what isn't counted first, ten rows, and a tap chooses the part", async () => {
+test("a counted piste of 59 parts: three groups, what a rule missed first, and a tap chooses the part", async () => {
   show({ check: unnamedArea() });
   await card();
   const counted = row(t("day.unnamedPiste"));
-  expect(counted.textContent).toContain(tn("why.partsLeft", 23));
+  // Not those that were ridden but have no name, nor the areas
+  expect(counted.textContent).toContain(tn("why.partsLeft", 4));
   fireEvent.click(counted);
   const groups = [...document.querySelectorAll("[data-card] h3")].map((one) => one.textContent);
-  expect(groups).toEqual([`${t("why.partsNot")} 23`, `${t("why.partsCounted")} 30`]);
+  expect(groups).toEqual([`${t("why.partsNot")} 4`, `${t("why.unlisted")} 33`, `${t("why.partsCounted")} 6`]);
   expect(cardText()).toContain(tn("why.partsFar", 6));
-  expect(parts()).toHaveLength(10);
-  // Each with its own name or none, its length, the run, the reason and the share
-  expect(parts()[0]!.textContent).toMatch(/^No name on the map\d+ m · \d\d:\d\d · 80 % needed62 %$/);
-  fireEvent.click(parts()[1]!);
-  expect(cardText()).toContain(t("why.partOf", { part: 2, count: 59 }));
+  expect(cardText()).toContain(tn("why.areas", 10));
+  expect(parts()).toHaveLength(4);
+  // What tells the rows apart comes first, the missing name small
+  expect(parts()[1]!.textContent).toMatch(/^\d+ m · \d\d:\d\dNo name on the map · 80 % needed79 %$/);
+  const unlisted = [...document.querySelectorAll<HTMLElement>("[data-card] ul")[1]!.querySelectorAll("button")];
+  expect(unlisted).toHaveLength(10);
+  expect(unlisted.some((one) => /^\d+ m · \d\d:\d\dNo name and no number on the map100 %$/i.test(one.textContent))).toBe(true);
+  fireEvent.click(unlisted.find((one) => one.textContent.includes("no name and no number"))!);
+  expect(document.querySelector("[data-reason]")?.textContent).toBe("Ridden: 100 %. Not in the day's list, because it has no name and is short");
+  fireEvent.click(parts()[2]!);
+  expect(cardText()).toContain(t("why.partOf", { part: 3, count: 59 }));
   expect(cardText()).toContain(t("why.byAnother"));
   expect(cardText()).toContain("Not counted: 62 % ridden, 80 % needed");
-  expect(parts()[1]!.getAttribute("aria-current")).toBe("true");
+  expect(parts()[2]!.getAttribute("aria-current")).toBe("true");
   expect(marked()).toEqual([t("day.unnamedPiste")]);
   // The links are those of the part, and nothing of the day goes along
   const id = 900_000 + shownOnMap().chosen!;
@@ -151,6 +158,10 @@ test("a counted piste of 59 parts: what isn't counted first, ten rows, and a tap
   expect(document.querySelectorAll('[data-card] li [aria-current="true"]')).toHaveLength(1);
   act(() => shownOnMap().onTap(108));
   expect(cardText()).toContain(`Not counted: ${t("why.no_run")}`);
+  // An area: the length of its outline says nothing
+  act(() => shownOnMap().onTap(104));
+  expect(cardText()).toContain(`Not checked: ${t("why.area")}`);
+  expect(cardText()).not.toContain("2.4 km");
 });
 
 test("a piste of one way has no list of parts, and says its own name on the map", async () => {
@@ -163,6 +174,27 @@ test("a piste of one way has no list of parts, and says its own name on the map"
 });
 
 const missed = () => rows().filter((one) => one.closest("section")!.querySelector("h2")!.textContent.startsWith(t("why.notCounted")));
+
+test("a piste that was ridden but isn't listed stands in a list of its own, with what a rule missed of it", async () => {
+  const ways = [ridden(1, 0, 1, "unnamed", { metres: 80 }), ridden(2, 0.001, 0.7, "share", { metres: 300 })];
+  show({ check: { limits, pistes: [piste(null, ways, { reason: "unnamed" })] } });
+  await card();
+  const titles = [...document.querySelectorAll("section:not([data-card]) h2")].map((one) => one.textContent);
+  expect(titles).toEqual([`${t("why.unlisted")} 1`]);
+  expect(rows()[0]!.textContent).toContain(`380 m · ${t("why.unnamed")} · ${tn("why.partsLeft", 1)}`);
+  // Not every piste counts
+  expect(screen.queryByText(t("why.allCount"))).toBeNull();
+});
+
+test("a piste of areas only shows no length", async () => {
+  const ring = [[8, 47], [8.01, 47], [8.01, 47.01], [8, 47]];
+  const areas = [1, 2].map((id) => way(id, { metres: 13_200, coordinates: ring, runs: [run("area", { share: 0 })] }));
+  show({ check: { limits, pistes: [piste("Fictive Area", areas, { reason: "area" })] } });
+  await card();
+  expect(document.body.textContent).not.toContain("km");
+  // Both can be chosen
+  expect(parts()).toHaveLength(2);
+});
 
 test("150 pistes: ten rows, then ten more with the focus on the first of them; the chosen one always shows", async () => {
   show({ check: manyPistes() });

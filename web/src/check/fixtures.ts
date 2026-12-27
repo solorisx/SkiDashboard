@@ -93,31 +93,29 @@ export function eachReason(): PisteCheck {
         const share = { crossed: 0.85, area: 0 }[reason as string] ?? 1;
         const off = reason === "no_run";
         const one = ridden(5 + i, 0.01 + i * 0.0012, off ? 0 : share, reason, off ? { runs: [], farthest: 48 } : {}, reason === "crossed" ? { along: 0.31 } : {});
+        if (reason === "area") one.coordinates = [...one.coordinates, one.coordinates[0]!];
         return piste(reason === "unnamed" ? null : `Fictive ${reason}`, [one], { reason, difficulty: ["advanced", "novice", null][i % 3]! });
       }),
     ],
   };
 }
 
-/** A piece of a piste far down the slope: of ten, four wholly or nearly ridden, one that no run was near. */
+/** The outline of an area round a point of the slope. */
+const ring = ([lon = 0, lat = 0]: number[]) => [[0, 0], [0.0012, 0.0002], [0.0014, -0.0011], [0.0001, -0.0012], [0, 0]].map(([x = 0, y = 0]) => [lon + x, lat + y]);
+
+/** A small piece of a piste far down the slope. Most were ridden but have no name; a few were missed, and some are areas. */
 function piece(i: number): Way {
   const out = ((i * 7) % 23) * 0.001 - 0.011;
   const [from, to] = [(i % 10) / 10, (i % 10) / 10 + 0.1];
-  const share = [1, 0.93, 0.62, 0.41, 1, 0.21][i % 6]!;
-  const reason = share > 0.8 ? null : ("share" as const);
-  const end = from + (to - from) * share;
-  return way(100 + i, {
-    name: i === 7 ? "Valley Link" : null,
-    metres: 140 + ((i * 37) % 300),
-    coordinates: course(out, to, from),
-    covered: i % 9 === 8 ? [] : [course(out, end, from)],
-    spans: i % 9 === 8 ? [] : [[0, share]],
-    runs: i % 9 === 8 ? [] : [run(reason, { share, along: reason ? null : share, started_at: `2026-01-10T${10 + (i % 4)}:${10 + i % 50}:00Z` })],
-    together: i % 9 === 8 ? 0 : share,
-    within_75: i % 9 === 8 ? 0 : share,
-    within_100: i % 9 === 8 ? 0 : Math.min(1, share + 0.2),
-    farthest: 90,
-  });
+  const [coordinates, started_at] = [course(out, to, from), `2026-01-10T${10 + (i % 4)}:${10 + (i % 50)}:00Z`];
+  if (i % 9 === 8) return way(100 + i, { metres: 180, coordinates, farthest: 90 });
+  // The outline is far longer than any line
+  if (i % 5 === 4) return way(100 + i, { metres: 2400, coordinates: ring(coordinates[0]!), runs: [run("area", { share: 0, started_at })] });
+  const share = { 3: 0.62, 12: 0.79, 31: 0.41 }[i] ?? 1;
+  const reason = share < 1 ? "share" : i === 16 ? "beside" : i % 10 === 0 ? null : i % 7 ? "unnamed" : "short";
+  const change = { name: i === 7 ? "Valley Link" : null, metres: reason === "unnamed" ? 38 + (i % 50) : 110 + i, coordinates, covered: [course(out, from + (to - from) * share, from)] };
+  const beside = reason === "beside" ? { way: 120, overlap: 0.97, fitting: 0.14, its_fitting: 0.96, metres: 38.2, its_metres: 5.1 } : null;
+  return ridden(100 + i, out, share, reason, change, { started_at, beside });
 }
 
 /** The usual state of some areas: most ways without a name, and all of one colour are one piste, which counts. */

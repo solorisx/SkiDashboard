@@ -2,11 +2,11 @@ import { expect, test } from "vitest";
 
 import { t } from "../messages/whyNot";
 import { eachReason, limits, piste, ridden, run, unnamedArea, way } from "./fixtures";
-import { figures, firstOf, hint, listsOf, type Part, percent, type Piste, sentence, type Way, type Whole, wholeOf } from "./parts";
+import { figures, firstOf, hint, inOrder, listsOf, type Part, percent, type Piste, sentence, type Way, type Whole, wholeOf } from "./parts";
 
 const only = (one: Way, change: Partial<Piste> = {}) => {
   const lists = listsOf([piste("Fictive Run", [one], { reason: one.runs[0]?.reason ?? null, ...change })]);
-  const whole = (lists.missed[0] ?? lists.counted[0])!;
+  const whole = inOrder(lists)[0]!;
   return { lists, whole, part: whole.best };
 };
 /** The sentence, the hint and the figures as "label: value aside". */
@@ -19,7 +19,7 @@ const card = ({ part, whole, lists }: { part: Part; whole: Whole; lists: ReturnT
 /** The card of the piste with this reason among all of them. */
 const of = (reason: string | null) => {
   const lists = listsOf(eachReason().pistes);
-  const whole = [...lists.missed, ...lists.counted].find((one) => one.piste.reason === reason)!;
+  const whole = inOrder(lists).find((one) => one.piste.reason === reason)!;
   return card({ part: whole.best, whole, lists });
 };
 
@@ -62,7 +62,7 @@ test.each([
   ["type", "Not counted: not a ski piste on the map", "The map has it as something else, such as a sled run, a cross-country trail or freeride.", FULL],
   ["not_then", "Not counted: gone from the map before this day", "Only pistes that were on the map that day can count.", FULL],
   // The rules have no share of an area
-  ["area", "Not counted: drawn as an area on the map", "Its line on the map is closed, so it is an area. Only lines can count.", [
+  ["area", "Not checked: drawn as an area on the map", "Its line on the map is closed, so it is an area. Only lines can count.", [
     "All runs of the day together: 0 %",
     "All runs, within 75 m: 1 %",
     "All runs, within 100 m: 3 %",
@@ -75,8 +75,8 @@ test.each([
     "Farthest from your runs: 48 m",
   ]],
   ["removed", "Not counted: you removed it by hand", "\"Fix this day\" can add it again.", FULL],
-  ["short", "Not counted: only a short piece beside another piste", "Beside another piste of the run, a short piece isn't listed: under 250 m without a name, under 100 m on a connection.", FULL],
-  ["unnamed", "Not counted: no name and no number on the map", "Without a name and a number, only a downhill piste of over 100 m is listed.", FULL],
+  ["short", "Ridden: 100 %. Not in the day's list, because it is only a short piece beside another piste", "Beside another piste of the run, a short piece isn't listed: under 250 m without a name, under 100 m on a connection.", FULL],
+  ["unnamed", "Ridden: 100 %. Not in the day's list, because it has no name and no number", "Without a name and a number, only a downhill piste of over 100 m is listed.", FULL],
   ["would_count", "Not counted: today it would count", "The map or the rules have changed since this day was analysed.", FULL],
   [null, "Counted: 100 % ridden, 80 % needed", "", ["Within 50 m of this run: 100 % needs 80 %", "Followed along its length: 100 % needs over 50 %", ...ALL]],
 ])("%s: its sentence, what it means and the figures", (reason, says, means, shown) => {
@@ -87,7 +87,7 @@ test("every limit in a text is the server's", () => {
   const by = { ...limits, metres: 40, share: 0.7, along: 0.45, fitting_metres: 20, fitting: 0.4, nearer_metres: 12, redrawn_overlap: 0.55, run_descent: 60, gap_seconds: 240, short_metres: 230, short_connection_metres: 90, counted_metres: 110 };
   const lists = listsOf(eachReason().pistes);
   const says = (reason: string) => {
-    const whole = lists.missed.find((one) => one.piste.reason === reason)!;
+    const whole = inOrder(lists).find((one) => one.piste.reason === reason)!;
     return JSON.stringify(card({ part: whole.best, whole, lists }, by));
   };
   expect(says("share")).toContain("71 % ridden, 70 % needed");
@@ -132,7 +132,7 @@ test("of several runs, the one that got furthest speaks", () => {
 /** The sentence of way 1. */
 const first = (pistes: Piste[]) => {
   const lists = listsOf(pistes);
-  const whole = [...lists.missed, ...lists.counted].find(({ parts }) => parts.some((one) => one.way.id === 1))!;
+  const whole = inOrder(lists).find(({ parts }) => parts.some((one) => one.way.id === 1))!;
   return sentence(whole.parts.find((one) => one.way.id === 1)!, whole, lists, limits);
 };
 
@@ -159,15 +159,47 @@ test("the largest share first, and what can't count at all last; the first that 
   expect(firstOf(listsOf([]))).toBeUndefined();
 });
 
-test("a counted piste of 59 parts: what isn't counted first, by share; what no run was near is only a number", () => {
+const reasons = (parts: Part[]) => [...new Set(parts.map(({ reason }) => reason))].toSorted();
+
+test("a counted piste of 59 parts: what a rule missed first, then ridden but unlisted, then counted; the rest are numbers", () => {
   const whole = wholeOf(unnamedArea().pistes[0]!);
+  expect(whole.missed.map(({ reason, share }) => [reason, share])).toEqual([["beside", 1], ["share", 0.79], ["share", 0.62], ["share", 0.41]]);
+  expect(reasons(whole.unlisted)).toEqual(["short", "unnamed"]);
+  expect(reasons(whole.counted)).toEqual([null]);
+  expect(reasons(whole.far)).toEqual(["no_run"]);
+  expect(reasons(whole.areas)).toEqual(["area"]);
+  expect([whole.missed, whole.unlisted, whole.counted, whole.far, whole.areas].map(({ length }) => length)).toEqual([4, 33, 6, 6, 10]);
+  expect(whole.parts).toEqual([...whole.missed, ...whole.unlisted, ...whole.counted, ...whole.far, ...whole.areas]);
   expect(whole.best.reason).toBeNull();
-  expect(whole.parts).toHaveLength(59);
-  expect(whole.missed.length + whole.counted.length + whole.far.length).toBe(59);
-  expect(whole.far).toHaveLength(6);
-  expect(whole.missed.every(({ reason }) => reason === "share")).toBe(true);
-  expect(whole.missed[0]!.share).toBe(0.62);
-  expect(whole.far[0]!.reason).toBe("no_run");
+});
+
+const ring = [[8, 47], [8.01, 47], [8.01, 47.01], [8, 47]];
+
+test("the length of a piste is that of its lines, never of the outline of an area", () => {
+  const line = ridden(1, 0, 1, null, { metres: 700 });
+  const areas = [way(2, { metres: 2400, coordinates: ring, runs: [run("area", { share: 0 })] }), way(3, { metres: 5000, coordinates: ring })];
+  const mixed = wholeOf(piste("Fictive Run", [line, ...areas], { counted: true, reason: null }));
+  expect(mixed.metres).toBe(700);
+  // The answer has no run for the second; it is an area all the same
+  expect(mixed.areas.map(({ way: { id }, reason, share }) => [id, reason, share])).toEqual([[2, "area", null], [3, "area", null]]);
+  expect(mixed.far).toEqual([]);
+  // Of areas only: they are all there is to list
+  const none = wholeOf(piste("Fictive Run", areas, { reason: "area" }));
+  expect([none.metres, none.missed.length, none.areas.length]).toEqual([0, 2, 0]);
+});
+
+const unlistedSays = (reason: "unnamed" | "short", metres: number, share: number | null = 1, by = limits) => {
+  const { part, whole, lists } = only(ridden(1, 0, 1, reason, { metres }, { share }));
+  expect([lists.missed.length, lists.unlisted.length]).toEqual([0, 1]);
+  return sentence(part, whole, lists, by);
+};
+
+test("ridden but not in the day's list: why, by its length and the limit of the answer", () => {
+  expect(unlistedSays("unnamed", 100)).toBe("Ridden: 100 %. Not in the day's list, because it has no name and is short");
+  // A connection, freeride and the like
+  expect(unlistedSays("unnamed", 101)).toBe("Ridden: 100 %. Not in the day's list, because it has no name and no number");
+  expect(unlistedSays("unnamed", 101, 1, { ...limits, counted_metres: 120 })).toContain("is short");
+  expect(unlistedSays("short", 90, null)).toBe("Ridden. Not in the day's list, because it is only a short piece beside another piste");
 });
 
 test("a way without a run in a piste that no run was near has the piste's reason, and is listed", () => {

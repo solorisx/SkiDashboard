@@ -15,7 +15,7 @@ import { textPane } from "../map/panes";
 import { t, tn } from "../messages/whyNot";
 import { Card } from "./Card";
 import { CheckMap } from "./CheckMap";
-import { firstOf, type Limits, listsOf, percent, reasonText, type Whole } from "./parts";
+import { firstOf, inOrder, type Limits, listsOf, percent, reasonText, type Whole } from "./parts";
 import { Rows, RowText } from "./Rows";
 
 /** For staff, on days of their own: why a piste near the track is on the day or not. */
@@ -49,7 +49,7 @@ function Check({ day }: { day: Day }) {
     () => check.data && lines.data && { title: t("why.mapTitle"), track: lines.data.track, pistes: check.data.pistes, timeZone },
     [check.data, lines.data, timeZone],
   );
-  const wholes = lists && [...lists.missed, ...lists.counted];
+  const wholes = lists && inOrder(lists);
   // A way that is gone after a refetch: the first piste again
   const whole = wholes?.find(({ parts }) => parts.some(({ way }) => way.id === choice?.way)) ?? (lists && firstOf(lists));
   const part = whole?.parts.find(({ way }) => way.id === choice?.way) ?? whole?.best;
@@ -107,7 +107,7 @@ function Legend({ limits }: { limits: PisteCheck["limits"] }) {
 
 type Of = { lists: ReturnType<typeof listsOf>; limits: Limits; chosen: Whole; timeZone: string; choose: (way: number) => void };
 
-/** All pistes near the track, in two lists with one search: they reach what a tap on the map can't. */
+/** All pistes near the track, in three lists with one search: they reach what a tap on the map can't. */
 function Lists({ lists, limits, chosen, timeZone, choose }: Of) {
   const [text, setText] = useState("");
   const words = plain(text);
@@ -118,13 +118,16 @@ function Lists({ lists, limits, chosen, timeZone, choose }: Of) {
     return search([...byPiste.keys()], words).map((piste) => byPiste.get(piste)!);
   };
   const missed = found(lists.missed);
+  const unlisted = found(lists.unlisted);
   const counted = found(lists.counted);
-  const total = missed.length + counted.length;
+  const total = missed.length + unlisted.length + counted.length;
   const facts = (whole: Whole) => {
     const { piste, best, metres, missed: left } = whole;
     const time = best.run ? formatTime(best.run.started_at, timeZone) : "";
     const why = reasonText(best, whole, lists, limits, true);
-    return [distance(metres), piste.counted ? time : why, piste.counted && left.length ? tn("why.partsLeft", left.length) : ""];
+    // What isn't listed for its name or length can still have parts that a rule missed
+    const more = piste.counted || lists.unlisted.includes(whole);
+    return [metres ? distance(metres) : "", piste.counted ? time : why, more && left.length ? tn("why.partsLeft", left.length) : ""];
   };
   const list = (title: string, wholes: Whole[]) => (
     <section>
@@ -166,8 +169,9 @@ function Lists({ lists, limits, chosen, timeZone, choose }: Of) {
       <output data-found className="sr-only">
         {words ? (total ? tn("fix.pisteFound", total) : t("fix.pisteNoMatch")) : ""}
       </output>
-      {!lists.missed.length && <p className="pt-4">{t("why.allCount")}</p>}
+      {!lists.missed.length && !lists.unlisted.length && <p className="pt-4">{t("why.allCount")}</p>}
       {missed.length > 0 && list(t("why.notCounted"), missed)}
+      {unlisted.length > 0 && list(t("why.unlisted"), unlisted)}
       {counted.length > 0 && list(t("why.counted"), counted)}
       {words && !total && <p className="pt-4">{t("fix.pisteNoMatch")}</p>}
     </div>

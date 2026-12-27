@@ -6,7 +6,7 @@ import { formatTime } from "../format";
 import { beside, gradeOf, pisteName, PisteSign, schemeOf } from "../lines/signs";
 import { editUrl, wayUrl } from "../map/osm";
 import { t, tn } from "../messages/whyNot";
-import { figures, hint, type Limits, type Lists, ownName, type Part, percent, reasonText, sentence, type Way, type Whole } from "./parts";
+import { closed, figures, hint, type Limits, type Lists, ownName, type Part, percent, reasonText, sentence, type Way, type Whole } from "./parts";
 import { Rows, RowText } from "./Rows";
 
 /** The way from its top to its bottom, filled where a run of the day was near it. */
@@ -43,7 +43,7 @@ function Out({ href, text }: { href: string; text: string }) {
 
 type Shown = { part: Part; whole: Whole; lists: Lists; limits: Limits; timeZone: string };
 
-/** The parts of a piste of several ways: those that a run was near, what isn't counted first. */
+/** The parts of a piste of several ways: those that a run was near, what a rule missed first. */
 function Parts({ part, whole, lists, limits, timeZone, choose }: Shown & { choose: (way: number) => void }) {
   const list = (title: string, parts: Part[]) =>
     parts.length > 0 && (
@@ -56,21 +56,25 @@ function Parts({ part, whole, lists, limits, timeZone, choose }: Shown & { choos
           keyOf={({ way }) => way.id}
           chosen={({ way }) => way.id === part.way.id}
           choose={({ way }) => choose(way.id)}
-          render={(one) => (
-            <RowText
-              name={ownName(one.way) || t("why.noName")}
-              facts={[distance(one.way.metres), one.run ? formatTime(one.run.started_at, timeZone) : "", reasonText(one, whole, lists, limits, true)]}
-              share={one.share === null ? "" : percent(one.share)}
-            />
-          )}
+          render={(one) => {
+            const own = ownName(one.way);
+            const reason = reasonText(one, whole, lists, limits, true);
+            const facts = [closed(one.way) ? "" : distance(one.way.metres), one.run ? formatTime(one.run.started_at, timeZone) : ""].filter(Boolean);
+            // Without a name, what tells the rows apart comes first
+            const name = own || facts.join(" · ") || t("why.noName");
+            const rest = own ? facts : name === t("why.noName") || one.reason === "unnamed" ? [] : [t("why.noName")];
+            return <RowText name={name} facts={[...rest, reason]} share={one.share === null ? "" : percent(one.share)} />;
+          }}
         />
       </>
     );
   return (
     <>
       {list(t("why.partsNot"), whole.missed)}
+      {list(t("why.unlisted"), whole.unlisted)}
       {list(t("why.partsCounted"), whole.counted)}
       {whole.far.length > 0 && <p className="pt-3 text-sm text-text-muted">{tn("why.partsFar", whole.far.length)}</p>}
+      {whole.areas.length > 0 && <p className="pt-3 text-sm text-text-muted">{tn("why.areas", whole.areas.length)}</p>}
     </>
   );
 }
@@ -84,7 +88,7 @@ export function Card({ focus, choose, ...shown }: Shown & { focus: Ref<HTMLHeadi
   const facts = [
     beside(gradeOf(piste.difficulty, scheme).text, piste),
     parts.length > 1 ? t("why.partOf", { part: parts.indexOf(part) + 1, count: parts.length }) : "",
-    distance(way.metres),
+    closed(way) ? "" : distance(way.metres),
     run ? t("why.runAt", { time: formatTime(run.started_at, timeZone) }) : "",
   ];
   const note = hint(part, limits);

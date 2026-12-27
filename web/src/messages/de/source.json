@@ -1346,6 +1346,13 @@
   "why.notCounted": "31110ef9",
   "why.counted": "c037c159",
   "why.not": "96f129d1",
+  "why.notChecked": "180b0b50",
+  "why.unlisted": "b43c0287",
+  "why.ridden": "94da8604",
+  "why.riddenPlain": "e9275238",
+  "why.because.unnamedShort": "d226b27b",
+  "why.because.unnamed": "a6c277a9",
+  "why.because.short": "d1ca64ec",
   "why.countedShare": "89949839",
   "why.countedPlain": "264d3722",
   "why.byAnother": "c3a4ee21",
@@ -1403,5 +1410,7 @@
   "why.partsLeft.other": "cee07dd0",
   "why.partsFar.one": "d5feac19",
   "why.partsFar.other": "c04377eb",
+  "why.areas.one": "ec588f41",
+  "why.areas.other": "af0be933",
   "why.allCount": "8ec4c60e"
 }
