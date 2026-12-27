@@ -77,6 +77,8 @@ NEWER_PISTE_METERS = 40
 NEWER_PISTE_MIN_LENGTH = 130
 REDRAWN_PISTE_SHARE = 0.6
 
+# A run has ridden a piste way if at least this share of its length, in percent, is near the run
+PISTE_RIDDEN_PERCENT = 80
 # A run follows a piste way if its points near the way span more than this share of the way's length
 PISTE_FOLLOW_MIN_SPAN = 0.5
 # Longest step between the points of a run for that comparison; recorded points can be much farther apart
@@ -3047,7 +3049,7 @@ class ActivityParser:
             # Advance timestamp for next potential lift ride
             lift_start_time = lift_start_time + timedelta(minutes=lift_ride.aerialway_duration or 1)
 
-    def _calculate_piste_coverage(self, piste: Piste, buffered_lap_geom) -> float:
+    def _calculate_piste_coverage(self, piste: Piste, buffered_lap_geom, note: Optional[dict] = None) -> float:
         """
         Calculate what percentage of a piste is covered by the lap track.
         Handles both line-based and area-based pistes differently.
@@ -3055,6 +3057,7 @@ class ActivityParser:
         Args:
             piste: The piste to check coverage for
             buffered_lap_geom: Buffered lap geometry in a metric projection, in which coverage is measured
+            note: Gets the ``covered`` geometry in that projection, and whether the way is ``closed``
 
         Returns:
             Coverage percentage (0-100)
@@ -3073,6 +3076,8 @@ class ActivityParser:
 
             # Determine if piste is area or line based on way nodes
             is_area = piste.is_area()
+            if note is not None:
+                note.update(covered=intersection, closed=is_area)
 
             if is_area:
                 # For area pistes (closed ways), use area coverage
@@ -3109,9 +3114,9 @@ class ActivityParser:
             logger.warning(f"Error calculating coverage for piste {piste.id}: {e}")
             return 0.0
 
-    def _follows_piste(self, piste: Piste, lap_points: np.ndarray, srid: int) -> bool:
+    def _span_along(self, piste: Piste, lap_points: np.ndarray, srid: int) -> float:
         """
-        Whether a run goes along a piste, not only across it.
+        How much of a piste a run goes along: little if it only goes across.
 
         Args:
             piste: The piste to check
@@ -3119,30 +3124,28 @@ class ActivityParser:
             srid: A metric projection
 
         Returns:
-            True if the points within PISTE_BUFFER_METERS of the piste, projected onto it, span more than
-            PISTE_FOLLOW_MIN_SPAN of its length
+            The share of the piste's length that the points within PISTE_BUFFER_METERS of it, projected onto it, span
         """
         try:
             line = shapely.LineString(piste.geom.transform(srid, clone=True).coords)
             shapely.prepare(line)
             near = lap_points[shapely.dwithin(lap_points, line, self.config.PISTE_BUFFER_METERS)]
             if not near.size:
-                return False
-            positions = shapely.line_locate_point(line, near, normalized=True)
-            return bool(np.ptp(positions) > PISTE_FOLLOW_MIN_SPAN)
+                return 0.0
+            return float(np.ptp(shapely.line_locate_point(line, near, normalized=True)))
         except SoftTimeLimitExceeded:
             raise
         except Exception as e:
             logger.warning(f"Error checking whether piste {piste.id} was followed: {e}")
-            return False
+            return 0.0
 
     def _process_piste_rides(self, activity_instance: Activity, activity_streams=None) -> None:
         """
-        Process and create piste ride instances based on 80% coverage threshold.
+        Process and create piste ride instances based on their coverage.
 
-        A piste is considered "ridden" if 80% or more of its length lies within
+        A piste is considered "ridden" if PISTE_RIDDEN_PERCENT or more of its length lies within
         PISTE_BUFFER_METERS of a downhill lap's GPS track and the lap also follows it
-        (see _follows_piste): crossing a short piste covers it, but is no ride. Processing is
+        (see _span_along): crossing a short piste covers it, but is no ride. Processing is
         done lap by lap to avoid counting pistes during lift rides (gaps between laps).
 
         Args:
@@ -3185,11 +3188,29 @@ class ActivityParser:
                 f"Created {len(piste_rides_to_create)} PisteRides across {len(laps)} laps for activity {activity_instance.id}"
             )
         else:
-            logger.info(f"No pistes met 80% threshold for activity {activity_instance.id}")
+            logger.info(f"No pistes met the {PISTE_RIDDEN_PERCENT}% threshold for activity {activity_instance.id}")
 
         self.profiler.end_operation("process_piste_rides")
 
-    def _pistes_of_run(self, lap: Lap, covered: LineString, followed: LineString) -> Tuple[List[Piste], List[Piste]]:
+    def _rideable_pistes(self, pistes: QuerySet) -> QuerySet:
+        """Those of a type, grade and grooming that can be ridden."""
+        return (
+            pistes.filter(
+                Q(piste_type__isnull=True) | Q(piste_type="") | Q(piste_type__iregex=_RIDEABLE_PISTE_TYPE_REGEX)
+            )
+            .exclude(piste_difficulty="freeride")
+            .exclude(piste_grooming="backcountry")
+        )
+
+    def _pistes_of_day(self, pistes: QuerySet) -> QuerySet:
+        """Those that existed on the day of ``_set_history``."""
+        if not self._gone_pistes_expired_before:
+            return pistes
+        return pistes.exclude(verified_on__lt=self._gone_pistes_expired_before)
+
+    def _pistes_of_run(
+        self, lap: Lap, covered: LineString, followed: LineString, trace: Optional[dict] = None
+    ) -> Tuple[List[Piste], List[Piste]]:
         """
         The pistes of one run by the rules of _process_piste_rides.
 
@@ -3197,6 +3218,11 @@ class ActivityParser:
             lap: The run, for the log
             covered: The line that a piste's length has to be near to
             followed: The line that the run has to follow a piste with
+            trace: Gets what the rules went by: ``near``, the projected area in which a piste is covered, and ``ways``,
+                {piste id: note} of the pistes there. A note has the ``share`` and ``covered`` part of its length,
+                whether it is ``closed``, the share it was followed ``along`` once enough was covered, and, if a rule
+                dropped it, the ``reason``: "area", "share", "crossed", "redrawn" or "beside", for the last two with
+                the piste ``instead`` and the figures of the comparison. The log then has no names
 
         Returns:
             The pistes ridden, and those of them that stay when the ones only beside the run are left out
@@ -3209,49 +3235,56 @@ class ActivityParser:
         lap_points = _dense_points(run_line, PISTE_FOLLOW_STEP_METERS)
 
         # Find intersecting pistes for this lap
-        intersecting_pistes = (
-            Piste.objects.filter(
-                Q(piste_type__isnull=True) | Q(piste_type="") | Q(piste_type__iregex=_RIDEABLE_PISTE_TYPE_REGEX),
-                geom__intersects=buffered_lap_geom,
-                geom__isnull=False,
-            )
-            .exclude(piste_difficulty="freeride")
-            .exclude(piste_grooming="backcountry")
-            .select_related("way")
-        )
-        if self._gone_pistes_expired_before:
-            intersecting_pistes = intersecting_pistes.exclude(verified_on__lt=self._gone_pistes_expired_before)
+        intersecting_pistes = Piste.objects.filter(geom__intersects=buffered_lap_geom, geom__isnull=False)
+        intersecting_pistes = self._pistes_of_day(self._rideable_pistes(intersecting_pistes)).select_related("way")
 
         logger.debug(f"Lap {lap.lap_index}: Found {intersecting_pistes.count()} intersecting pistes")
+
+        notes = None
+        if trace is not None:
+            notes = {}
+            trace.update(near=projected_lap_geom, ways=notes)
 
         # Calculate coverage for each piste
         lap_ridden_pistes = []
         for piste in intersecting_pistes:
-            coverage_pct = self._calculate_piste_coverage(piste, projected_lap_geom)
+            note = None if notes is None else notes.setdefault(piste.pk, {})
+            coverage_pct = self._calculate_piste_coverage(piste, projected_lap_geom, note)
+            if note is not None:
+                note["share"] = coverage_pct / 100
 
-            piste_name = piste.name or piste.ref or f"unnamed_{piste.id}"
+            named = piste.name or piste.ref if trace is None else None
+            piste_name = named or f"unnamed_{piste.id}"
             logger.debug(f"Lap {lap.lap_index} - Piste {piste.id} '{piste_name}': {coverage_pct:.1f}% coverage")
 
-            if coverage_pct >= 80.0:
-                if not self._follows_piste(piste, lap_points, srid):
+            if coverage_pct >= PISTE_RIDDEN_PERCENT:
+                along = self._span_along(piste, lap_points, srid)
+                if note is not None:
+                    note["along"] = along
+                if not along > PISTE_FOLLOW_MIN_SPAN:
+                    if note is not None:
+                        note["reason"] = "crossed"
                     logger.debug(f"Lap {lap.lap_index} - Piste '{piste_name}' was only crossed")
                     continue
                 lap_ridden_pistes.append(piste)
                 logger.info(f"Lap {lap.lap_index} - Piste '{piste_name}' qualified with {coverage_pct:.1f}% coverage")
+            elif note is not None:
+                note["reason"] = "area" if note.get("closed") else "share"
 
-        lap_ridden_pistes = self._without_redrawn_pistes(lap_ridden_pistes, srid)
+        lap_ridden_pistes = self._without_redrawn_pistes(lap_ridden_pistes, srid, notes)
 
-        kept = self._without_pistes_beside(lap_ridden_pistes, run_line, srid)
+        kept = self._without_pistes_beside(lap_ridden_pistes, run_line, srid, notes)
         logger.debug(f"Lap {lap.lap_index}: {len(kept)} unique pistes qualified")
         return lap_ridden_pistes, kept
 
-    def _without_redrawn_pistes(self, pistes: List[Piste], srid: int) -> List[Piste]:
+    def _without_redrawn_pistes(self, pistes: List[Piste], srid: int, notes: Optional[dict] = None) -> List[Piste]:
         """
         The pistes of one lap without the gone ones that the living ones among them have taken the place of.
 
         Args:
             pistes: The pistes ridden on the lap
             srid: A metric projection
+            notes: As the ``ways`` of ``_pistes_of_run``
         """
         limit = self._gone_limit
         if limit is None:
@@ -3272,12 +3305,20 @@ class ActivityParser:
             widths = [
                 NEWER_PISTE_METERS if long and history.is_newer(p, piste) else REDRAWN_PISTE_METERS for p in living
             ]
-            near = shapely.union_all(shapely.buffer([line(p) for p in living], widths))
-            return old.intersection(near).length >= REDRAWN_PISTE_SHARE * old.length
+            near = shapely.buffer([line(p) for p in living], widths)
+            overlap = old.intersection(shapely.union_all(near)).length / old.length
+            if overlap < REDRAWN_PISTE_SHARE:
+                return False
+            if notes is not None:
+                nearest = living[int(np.argmax(shapely.length(shapely.intersection(old, near))))]
+                notes[piste.pk].update(reason="redrawn", instead=nearest.pk, overlap=overlap)
+            return True
 
         return [piste for piste in pistes if not redrawn(piste)]
 
-    def _without_pistes_beside(self, pistes: List[Piste], run_line: LineString, srid: int) -> List[Piste]:
+    def _without_pistes_beside(
+        self, pistes: List[Piste], run_line: LineString, srid: int, notes: Optional[dict] = None
+    ) -> List[Piste]:
         """
         The pistes of one lap without those that only lie beside the one the run was on.
 
@@ -3289,6 +3330,7 @@ class ActivityParser:
             pistes: The pistes ridden on the lap
             run_line: The run's track in the projection ``srid``
             srid: A metric projection
+            notes: As the ``ways`` of ``_pistes_of_run``
         """
         if len(pistes) < 2:
             return pistes
@@ -3307,7 +3349,8 @@ class ActivityParser:
             piste, beside = lines[pk], lines[other]
             if shares[other] < FITTING_PISTE_SHARE:
                 return False
-            if shapely.dwithin(on_piste[pk], beside, BESIDE_PISTE_METERS).mean() < BESIDE_PISTE_SHARE:
+            overlap = shapely.dwithin(on_piste[pk], beside, BESIDE_PISTE_METERS).mean()
+            if overlap < BESIDE_PISTE_SHARE:
                 return False
             if beside.length < BESIDE_PISTE_LENGTH_SHARE * piste.length:
                 return False
@@ -3322,10 +3365,14 @@ class ActivityParser:
             if len(points) < MIN_COMPARED_POINTS:
                 return False
             to_piste, to_other = shapely.distance(points, piste), shapely.distance(points, beside)
-            return (
-                np.median(to_piste) - np.median(to_other) >= NEARER_PISTE_METERS
-                and (to_piste < to_other).mean() < NEARER_PISTE_MAX_SHARE
-            )
+            metres, its_metres = np.median(to_piste), np.median(to_other)
+            if metres - its_metres < NEARER_PISTE_METERS or (to_piste < to_other).mean() >= NEARER_PISTE_MAX_SHARE:
+                return False
+            if notes is not None:
+                notes[pk].update(reason="beside", instead=other, overlap=float(overlap))
+                notes[pk].update(fitting=float(shares[pk]), its_fitting=float(shares[other]))
+                notes[pk].update(metres=float(metres), its_metres=float(its_metres))
+            return True
 
         dropped = {pk for pk in doubtful if any(takes_the_place_of(other, pk) for other in lines if other != pk)}
         return [piste for piste in pistes if piste.pk not in dropped]

@@ -807,6 +807,56 @@ class DeleteADay(DaysTestCase):
         self.assertNotIn("secret", logs.output[0])
 
 
+class PisteCheckOfADay(DaysTestCase):
+    def setUp(self):
+        super().setUp()
+        self.activity = self.ride(on(2026, 1, 15), "gondola_and_chair")
+        User.objects.filter(pk=self.user.pk).update(is_staff=True)
+        self.url = f"/days/{self.activity.pk}/piste-check"
+
+    def test_counted_are_the_pistes_listed_on_the_day(self):
+        data = self.get(self.url)
+
+        listed = {
+            (item["name"], item["ref"]) for run in self.day(self.activity)["runs"] for item in run["pistes"]
+            if item["listed"]
+        }  # fmt: skip
+        self.assertTrue(listed)
+        self.assertEqual({(p["name"], p["ref"]) for p in data["pistes"] if p["counted"]}, listed)
+        self.assertEqual([p for p in data["pistes"] if p["counted"] != (p["reason"] is None)], [])
+        self.assertEqual((data["limits"]["metres"], data["limits"]["share"]), (50, 0.8))
+
+    def test_a_lap_added_by_hand_has_no_figures(self):
+        piste = Piste.objects.get(name="Ridge Traverse")
+        body = {
+            "time": "11:00",  # in Zurich; the recording ends long before
+            "lifts": [Aerialway.objects.get(name="Alpha Gondola").pk],
+            "pistes": [{"piste_ids": [piste.pk]}],
+            "revision": self.get(f"/days/{self.activity.pk}/rides")["revision"],
+        }
+        Activity.objects.filter(pk=self.activity.pk).update(processed_on=on(2026, 1, 15, 12))
+        response = self.client.post(f"/api/v1/days/{self.activity.pk}/laps", body, content_type="application/json")
+        self.assertEqual(response.status_code, 201, response.content)
+
+        [way] = [way for p in self.get(self.url)["pistes"] for way in p["ways"] if way["id"] == piste.pk]
+
+        self.assertEqual(way["runs"][-1], {
+            "started_at": "2026-01-15T10:00:00Z", "share": None, "along": None, "reason": None, "beside": None,
+        })  # fmt: skip
+
+    def test_only_for_staff_on_their_own_days(self):
+        other = User.objects.create_user("other")
+        theirs = make_activity(other)
+        self.assertEqual(self.get(f"/days/{theirs.pk}/piste-check", 404), self.get("/days/0/piste-check", 404))
+        self.assertEqual(Client().get(f"/api/v1{self.url}").status_code, 401)
+        self.assertTrue(self.get("/me")["flags"]["staff"])
+
+        User.objects.filter(pk=self.user.pk).update(is_staff=False)
+
+        self.get(self.url, 404)
+        self.assertFalse(self.get("/me")["flags"]["staff"])
+
+
 class AddedLapOfAParsedDay(DaysTestCase):
     def setUp(self):
         super().setUp()

@@ -7,6 +7,7 @@ from datetime import datetime, timedelta, timezone
 from itertools import count
 from math import cos, radians, sin
 from types import SimpleNamespace
+from unittest import mock
 
 from django.conf import settings
 from django.contrib.auth import get_user_model
@@ -17,6 +18,7 @@ from django.test import SimpleTestCase, TestCase
 from django.test.utils import CaptureQueriesContext
 from pyproj import Geod
 
+from activities import activity_parser
 from activities.activity_parser import ActivityParser, _lap_line, calc_ridden_segments
 from activities.models import ActivityPisteSegment, Lap, PisteRide
 from activities.tasks import recompute_activity_segments_task
@@ -497,6 +499,49 @@ def run_through(*corners, step=20):
     for a, b in zip(corners, corners[1:]):
         points += along(a, b, step)[1:]
     return points
+
+
+class TraceTests(PisteCase):
+    """The figures that a run's match notes on demand are those it went by."""
+
+    def test_a_trace_changes_no_result(self):
+        self.piste("Blue 1", (0, 1000), (0, 0))
+        self.piste("Red 2", (40, 1000), (40, 0))
+        self.piste("Half", (0, 1000), (0, 1700))
+        self.piste("Crossed", (0, 500), (60, 500))
+        lap = self.lap(along((0, 1050), (0, 0)))
+        # What is covered goes by the first line only, also where the followed one is longer
+        followed = LineString([lonlat(0, 1700), lonlat(0, 0)], srid=4326)
+        trace = {}
+
+        with CaptureQueriesContext(connection) as plain:
+            expected = self.parser._pistes_of_run(lap, lap.geom, followed)
+        with CaptureQueriesContext(connection) as traced:
+            found = self.parser._pistes_of_run(lap, lap.geom, followed, trace)
+
+        self.assertEqual(found, expected)
+        self.assertEqual(len(traced), len(plain))
+        notes = {piste.name: trace["ways"][piste.pk] for piste in Piste.objects.all()}
+        self.assertEqual({name: note.get("reason") for name, note in notes.items()}, {
+            "Blue 1": None, "Red 2": "beside", "Half": "share", "Crossed": "crossed",
+        })  # fmt: skip
+        self.assertAlmostEqual(notes["Half"]["share"], 100 / 700, places=2)
+        for piste in Piste.objects.all():
+            line = piste.geom.transform(trace["near"].srid, clone=True)
+            near = line.intersection(trace["near"])
+            with self.subTest(piste.name):
+                self.assertAlmostEqual(notes[piste.name]["share"], near.length / line.length, places=9)
+                self.assertAlmostEqual(notes[piste.name]["covered"].length, near.length, places=6)
+
+    def test_the_share_is_compared_as_noted(self):
+        self.piste("Way", (0, 1000), (0, 0))
+        lap = self.lap(along((0, 1000), (0, 300)))  # 75 %
+        for percent, kept in ((74, 1), (76, 0)):
+            trace = {}
+            with self.subTest(percent), mock.patch.object(activity_parser, "PISTE_RIDDEN_PERCENT", percent):
+                self.assertEqual(len(self.parser._pistes_of_run(lap, lap.geom, lap.geom, trace)[1]), kept)
+                [note] = trace["ways"].values()
+                self.assertEqual(note["share"] >= percent / 100, bool(kept))
 
 
 class PisteBesideTests(PisteCase):
