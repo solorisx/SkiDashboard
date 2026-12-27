@@ -18,6 +18,7 @@ from osm.models import Piste
 
 from . import activity_parser as rules
 from . import days
+from .added_laps import minute_of
 from .corrected_days import _run_line
 from .models import Lap, PisteRide, RideCorrection
 
@@ -73,12 +74,15 @@ def _pistes(scope, user, activity):
             parser._pistes_of_run(lap, lap.geom, run, traces[lap.pk])
             followed.append(run)
 
-    rides = list(
-        scope.mine(PisteRide).filter(lap__activity=activity).order_by("timestamp", "id").values("id", "lap", "piste")
-    )
-    items = {}  # {ride id: (the run's key, its item on the day's page)}
-    for key, entry in days.day_rides(scope, user, [activity.pk])[activity.pk].items():
-        items.update({ride: (key, item) for item in entry["pistes"] for ride in item["ride_ids"]})
+    # By the runs read above: a parse that replaces them meanwhile has rides on others
+    stored = scope.mine(PisteRide).filter(lap__in=laps).order_by("timestamp", "id")
+    rides = list(stored.values("id", "lap", "piste", "timestamp"))
+    entries = days.day_rides(scope, user, [activity.pk])[activity.pk]
+    items = {ride: item for entry in entries.values() for item in entry["pistes"] for ride in item["ride_ids"]}
+    for ride in rides:
+        # As in day_rides, a lap that the user added is one of its own
+        added = (ride["lap"], minute_of(ride["timestamp"]))
+        ride["run"] = added if added in entries else ride["lap"]
     removed = _removed(activity, laps)
     ids = {ride["piste"] for ride in rides}.union(*(trace["ways"] for trace in traces.values()))
     near = metric_buffer(_track_line(activity, lines), parser.config.PISTE_BUFFER_METERS)
@@ -151,8 +155,8 @@ def _runs(laps, traces, rides, items, removed):
     reasons = {place: note.get("reason", "would_count") for place, note in notes.items()}
     reasons.update({(run, way): "removed" for run, way in removed if run is not None})
     for ride in rides:
-        key, item = items.get(ride["id"], (ride["lap"], None))
-        reasons[key, ride["piste"]] = "unnamed" if item is None else None if item["listed"] else "short"
+        item = items.get(ride["id"])
+        reasons[ride["run"], ride["piste"]] = "unnamed" if item is None else None if item["listed"] else "short"
     runs = defaultdict(list)
     for (key, way), reason in reasons.items():
         # A lap that the user added has no line of its own
@@ -267,7 +271,8 @@ def _whole_pistes(scope, checked, rides, items):
     """One entry per whole piste of the ways of ``checked``, {way id: (way, its answer, its reason without a run)}."""
     cutoff = days.cutoff_of(scope)
     seeds = set(checked)
-    if cutoff:  # as on the day's page: the user's rides on gone ways join parts, wherever they are
+    if cutoff:  # as on the day's page: a gone way joins parts only if the user rode it, then wherever it is
+        seeds = {pk for pk, (way, *_) in checked.items() if not (way.verified_on and way.verified_on < cutoff)}
         gone = scope.mine(PisteRide).filter(piste__verified_on__lt=cutoff)
         seeds.update(gone.values_list("piste", flat=True).distinct())
     whole = days._whole_pistes(seeds, cutoff)
@@ -277,7 +282,7 @@ def _whole_pistes(scope, checked, rides, items):
     shown = defaultdict(list)  # what the day's page has of a piste, listed ones first
     for ride in rides:
         if ride["id"] in items:
-            shown[whole.get(ride["piste"], ride["piste"])].append(items[ride["id"]][1])
+            shown[whole.get(ride["piste"], ride["piste"])].append(items[ride["id"]])
     # Not on the page: the label it would have there, that of its nearest ways, else of another way of it
     others = [_as_ride(way) for key, ways in groups.items() if key not in shown for way, *_ in ways]
     borrowed = days._borrowed_labels(others, whole)

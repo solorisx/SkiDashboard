@@ -11,11 +11,11 @@ from django.db import connection
 from django.test.utils import CaptureQueriesContext
 
 from activities import activity_parser, piste_check
-from activities.models import Lap, PisteRide, RideCorrection
+from activities.models import Lap, LiftRide, PisteRide, RideCorrection
 from activities.ride_edits import add_piste, delete_piste
 from api.base import Scope
 from osm import history, piste_groups, topology
-from osm.models import Node, Piste, WayNode
+from osm.models import Aerialway, Node, Piste, Way, WayNode
 
 from .regression.resort import lonlat
 from .test_piste_matching import START, PisteCase, along
@@ -355,6 +355,71 @@ class PisteCheckTests(PisteCase):
         reasons = [[run["reason"] for run in way["runs"]] for way in piste["ways"]]
         self.assertEqual(reasons, [["share", "share"], ["crossed"]])
         self.assertEqual((piste["counted"], piste["reason"]), (False, "crossed"))
+
+    def test_a_gone_way_that_was_never_ridden_joins_no_pistes(self):
+        """As on the day's page: two pistes of one name, too far apart to be one."""
+        top = self.piste("Blue", (0, 5000), (0, 4600))
+        former = self.piste("Blue", (0, 2900), (0, 2600))
+        bottom = self.piste("Blue", (0, 1000), (0, 0))
+        self.gone(former, days=400)
+        self.lap(along((0, 5000), (0, 500)))
+        self.parse()
+
+        found = {tuple(p["piste_ids"]): (p["counted"], p["reason"]) for p in self.check()["pistes"]}
+
+        self.assertEqual(
+            found, {(top.pk,): (True, None), (former.pk,): (False, "not_then"), (bottom.pk,): (False, "share")}
+        )
+
+    def test_a_gone_way_that_was_ridden_joins_them(self):
+        ways = [self.piste("Blue", (0, y), (0, y - 400)) for y in (5000, 2900, 1000)]
+        self.gone(ways[1], days=60)
+        self.lap(along((0, 5000), (0, 800)))
+        self.parse()
+
+        [piste] = self.check()["pistes"]
+
+        self.assertEqual((piste["piste_ids"], piste["counted"]), ([way.pk for way in ways], True))
+
+    def test_a_day_that_is_parsed_again_meanwhile(self):
+        self.piste("Blue", (0, 1000), (0, 0))
+        self.down()
+        self.parse()
+        parser_of = piste_check._parser_of
+
+        def parsed_again(*args):
+            # The runs are read already: they are replaced by others, with rides of their own
+            Lap.objects.all().delete()
+            self.samples = []
+            self.down()
+            self.match(self.streams())
+            return parser_of(*args)
+
+        with mock.patch.object(piste_check, "_parser_of", side_effect=parsed_again):
+            [piste] = self.check()["pistes"]
+
+        self.assertEqual(len(piste["ways"][0]["runs"]), 1)
+        self.one("Blue", None)
+
+    def test_a_way_not_listed_on_a_lap_added_by_hand_is_not_on_the_run_before_it(self):
+        lap = self.lap(along((0, 1000), (0, 200)))
+        self.parse()
+        way = self.piste(None, (0, 90), (0, 0))
+        lift = Aerialway.objects.create(way=Way.objects.create(osm_id=next(self.osm_ids)), aerialway="chair_lift")
+        at = START + timedelta(hours=2)
+        rides = {
+            "lift_add": LiftRide.objects.create(lap=lap, aerialway=lift, timestamp=at),
+            "piste_add": PisteRide.objects.create(lap=lap, piste=way, timestamp=at + timedelta(seconds=1)),
+        }
+        for kind, ride in rides.items():
+            after = {"timestamp": at.isoformat()}
+            RideCorrection.objects.create(
+                activity=self.activity, kind=kind, ride_id=ride.pk, after=after, activity_version=self.activity.version
+            )
+
+        _, run = self.one(None, "unnamed")
+
+        self.assertEqual((run["started_at"], run["share"], run["reason"]), (at, None, "unnamed"))
 
     def unnamed_ways(self):
         """Ways that touch without a name, and a short one with a name that the day gives all of them."""
