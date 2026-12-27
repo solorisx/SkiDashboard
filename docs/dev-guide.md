@@ -912,7 +912,7 @@ A finding is an `ERROR`, so it is mailed with its class name, on the first day, 
 - While the source is connected again, nothing is deleted. Disconnecting again without `days` ends a removal that still waits
 - While an import of the user runs, the task waits 2 s for it (it holds the user's row meanwhile), then tries again every minute, 30 times, then logs an ERROR. Repeat the request
 - A day with another copy comes back without names and corrections: an uploaded file is imported by the task itself; Strava days are queued (no mail, nothing written to Strava) and Polar's history starts again, if connected
-- A file waiting for its import is a pending bulk file: the bulk import may take it, and its user can cancel it. If the task is stopped before the import, the sync tick queues it again after an hour (`uploads.requeue_lost`), also with the bulk import off
+- A file waiting for its import is a pending bulk file: the bulk import may take it; cancelling the waiting imports leaves it. If the task is stopped before the import, the sync tick queues it again after an hour (`uploads.requeue_lost`), also with the bulk import off
 - A kept file that fails through our fault keeps its data: it shows as failed and is queued again a day later. Only a file that can't be read, or whose day was deleted, is emptied
 - A Strava day whose import had begun may be written after the removal; the page then counts it
 

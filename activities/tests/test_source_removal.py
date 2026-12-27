@@ -702,6 +702,17 @@ class KeptFileTests(RemovalMixin, TestCase):
         self.again.assert_called_once_with(self.file.pk)
         self.assertEqual(self.row(), ("pending", self.data))
 
+    def test_cancelling_waiting_imports_leaves_it_waiting_and_it_is_read_later(self):
+        with mock.patch.object(source_removal, "bring_back"):
+            self.remove()
+
+        self.assertEqual(bulk.cancel_waiting(self.user), 0)
+
+        self.assertEqual(self.row(), ("pending", self.data))
+        uploads.import_upload(self.file.pk)
+        self.assertEqual(self.row()[0], "done")
+        self.assertTrue(Activity.objects.exists())
+
     @override_settings(BULK_IMPORT_ENABLED=True)
     def test_the_bulk_import_gives_up_without_emptying_it(self):
         with mock.patch.object(source_removal, "bring_back"):

@@ -217,8 +217,11 @@ def cancel_waiting(user) -> int:
     """Delete the user's waiting bulk files, with their busy notes, and return the number of files.
 
     Never waits: the row an import is writing is locked and stays, so that file ends up complete.
+    Kept files (``processed_on`` set already) were a day once and stay.
     """
-    waiting = dict(_pending().filter(user=user).select_for_update(skip_locked=True).values_list("pk", "sha256"))
+    waiting = dict(
+        _pending().filter(user=user, processed_on=None).select_for_update(skip_locked=True).values_list("pk", "sha256")
+    )
     UploadedFile.objects.filter(pk__in=waiting).delete()
     delete_failed_uploads(user=user, sha256__in=waiting.values(), error=MSG_BUSY)
     return len(waiting)
