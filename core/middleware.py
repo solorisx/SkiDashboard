@@ -34,6 +34,7 @@ TRANSLATED = frozenset(
         "data_export",
         "data_export_files",
         "data_export_part",
+        "data_export_polar",
         "socialaccount_login_cancelled",
         "socialaccount_login_error",
         "socialaccount_signup",

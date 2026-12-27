@@ -24,6 +24,7 @@ from activities.models import (
     PisteRide,
     PolarConnection,
     RideCorrection,
+    StoredTrack,
     Trip,
     UploadedFile,
 )
@@ -523,6 +524,7 @@ class ExportContentTests(TestCase):
         self.client.force_login(self.user)
         page = self.client.get(URL).content.decode()
         privacy = self.client.get(reverse("privacy_policy")).content.decode()
+        self.assertIn("height of each point of a track for days from Strava.", page)
         for text in (readme, page):
             self.assertIn("Strava profile", text)
             self.assertIn("ome recording details, such as the time and height of each point of a track", text)
@@ -549,9 +551,11 @@ class ExportContentTests(TestCase):
 
         def polar(user, number, canonical):
             day = make_activity(user, WHEN + timedelta(days=number), number)
-            ActivitySource.objects.create(
+            source = ActivitySource.objects.create(
                 activity=day, user=user, provider="polar", external_id=f"p-{number}", canonical=canonical
             )
+            if canonical:
+                StoredTrack.objects.create(source=source, data=b"")
 
         def connect(user):
             PolarConnection.objects.create(user=user, access_token="a", refresh_token="r", expires_at=WHEN)
@@ -560,15 +564,18 @@ class ExportContentTests(TestCase):
         connect(self.other)
         polar(self.user, 12, canonical=False)  # attached to another recording
         self.assertNotIn("Polar", readme())
+        self.assertNotIn("polar/", readme())
         self.assertIn("in uploads/. - Your password and the keys of the Strava connection. The download", readme())
+        self.assertIn("and your uploaded files have parts of their own.", readme())
 
         polar(self.user, 13, canonical=True)
-        self.assertIn(
-            "in uploads/. Days from Polar: the data comes from Polar. Slopelog keeps the time and height of each point "
-            "to process the day again; they are not in this download. Polar Flow has them. - Your password and the "
-            "keys of the Strava connection.",
-            readme(),
-        )
+        for text in (
+            "polar/ The track of each day from Polar with the time and height of each point:",
+            "named after the same id. The data comes from Polar.",
+            "in uploads/. Days from Polar: both are in polar/. - Your password and the keys of the Strava connection.",
+            "and your uploaded files and your tracks from Polar have parts of their own.",
+        ):
+            self.assertIn(text, readme())
 
         ActivitySource.objects.filter(user=self.user, provider="polar").delete()
         connect(self.user)
