@@ -221,7 +221,7 @@ def clean_up_deleted_user(user_id):
     from django.core.cache import cache
     from django.utils import timezone
 
-    from activities import history_import, sync_status
+    from activities import history_import, polar_history, sync_status
     from activities.utils import completeness_cache
 
     if User.objects.filter(pk=user_id).exists():
@@ -232,6 +232,7 @@ def clean_up_deleted_user(user_id):
     Session.objects.filter(pk__in=keys).delete()
     cache.delete(sync_status.key(user_id))
     history_import.forget(user_id)
+    polar_history.forget(user_id)
     completeness_cache.forget(user_id)
 
 

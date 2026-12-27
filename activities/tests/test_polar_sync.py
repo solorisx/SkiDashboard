@@ -311,6 +311,7 @@ class SyncTestCase(PolarMixin, TransactionTestCase):
         super().setUp()
         cache.clear()
         self.queued = self.start_patch("activities.tasks.look_at_polar_task.apply_async")
+        self.steps = self.start_patch("activities.tasks.polar_history_step_task.apply_async")
         self.mail = self.start_patch("activities.tasks.send_activity_summary_email_task.delay")
         self.start_patch("activities.tasks.refresh_badges_task.delay")
         UserProfile.objects.create(user=self.user, profile_confirmed=True)
@@ -627,6 +628,29 @@ class SameDayTests(SyncTestCase):
         self.assertEqual((Activity.objects.count(), ActivitySource.objects.count()), (0, 0))
         self.assertFalse(PolarConnection.objects.exists())
 
+    def test_another_account_connected_during_the_look(self):
+        """Nothing of the earlier account is written: no day, no source, no try, no ``reconnect``."""
+        here = make_activity(self.user, self.start - timedelta(days=5), 60)
+        plain = self.answer
+
+        def answer(request):
+            if ("features" in request.url.params) == fetching:
+                PolarConnection.objects.update(connected_on=django_timezone.now(), tries={}, last_looked_on=None)
+                if refuse:
+                    return httpx.Response(403)
+            return plain(request)
+
+        self.answer = answer
+        for fetching, refuse in ((True, False), (True, True), (False, False), (False, True)):
+            with self.subTest(fetching=fetching, refuse=refuse):
+                self.sessions = [simple_session(1, self.start)]
+                if not fetching:
+                    self.sessions.append(simple_session(2, here.start_time))
+                self.look()
+                self.assertEqual((Activity.objects.count(), self.sources()), (1, []))
+                row = self.row()
+                self.assertEqual((row.tries, row.last_looked_on, row.reconnect), ({}, None, False))
+
 
 class ErrorTests(SyncTestCase):
     def setUp(self):
@@ -645,8 +669,6 @@ class ErrorTests(SyncTestCase):
         cases = {
             "no route": self.answer_with([{**self.sessions[0], "exercises": []}]),
             "not there": self.answer_with([]),
-            "text": httpx.Response(200, text="foreign-text"),
-            "another shape": httpx.Response(200, json={"trainingSessions": [{"foreign-text": 1}]}),
         }
         for name, self.fetch in cases.items():
             with self.subTest(name):
@@ -658,6 +680,20 @@ class ErrorTests(SyncTestCase):
                 self.look()
                 self.assertEqual(self.asked(), [False])
                 self.assertFalse(Activity.objects.exists())
+
+    def test_an_answer_nobody_can_read_is_no_try(self):
+        """As with a 503: the page of a maintenance says nothing about the day."""
+        for self.fetch in (
+            httpx.Response(200, text="foreign-text"),
+            httpx.Response(200, json={"trainingSessions": [{"foreign-text": 1}]}),
+        ):
+            for _ in range(4):
+                self.assertIsNone(self.look_logged())
+                self.assertEqual(self.row().tries, {})
+                self.assertIsNotNone(self.row().last_looked_on)
+        self.fetch = None
+        self.look()
+        self.assertEqual(Activity.objects.count(), 1)
 
     def test_too_large(self):
         body = json.dumps({"trainingSessions": self.sessions}).encode() + b" " * 100_000
@@ -885,6 +921,13 @@ class WhenTests(SyncTestCase):
         self.assertEqual(self.requests, [])
         self.look()
         self.assertEqual(len(self.requests), 1)
+
+    def test_a_look_that_finds_the_user_taken(self):
+        """Only behind another look it is dropped. None: the history has just let go."""
+        for value, queued in ((True, False), (polar_sync.HISTORY, True), (None, True)):
+            with self.subTest(value), mock.patch.object(polar_sync, "add_if_free", return_value=False):
+                cache.set(polar_sync.LEASE_KEY % self.user.pk, value, 300)
+                self.assertEqual(self.look() is not None, queued)
 
     def test_not_set_up(self):
         self.sessions = [simple_session(1, self.start)]

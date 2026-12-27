@@ -45,11 +45,12 @@ STAGGER_SECONDS = 10
 # One day of all sports: eight hours with a point per second are 3 MB and 29,000 objects
 MAX_ANSWER_BYTES = 12 * 1024 * 1024
 MAX_ANSWER_OBJECTS = 100_000  # and lists: once parsed even an empty one takes 600 to 1,500 bytes
-IMPORTS_RUNNING_WAIT_SECONDS = (20, 40)
+WAIT_SECONDS = (20, 40)  # while an import or the history is at work
 # "zz-" keys are culled last (see core/ratelimit.py)
 PAUSE_KEY = "zz-polar:pause"  # Polar said "too many": no request for anybody
 PAUSE_SECONDS = 900
-LEASE_KEY = "zz-polar:look:%s"  # one look at a time per user
+LEASE_KEY = "zz-polar:look:%s"  # one look, or step of the history, at a time per user
+HISTORY = "history"  # its value for a step of the history (polar_history.py)
 LEASE_SECONDS = 300  # longer than the time limit of the task
 MORE_KEY = "zz-polar:more:%s"  # the user's next look is queued: the tick and the app need not
 MORE_SECONDS = 600
@@ -93,6 +94,9 @@ def look(user_id, minutes=0, tried=()):
     if not enabled() or paused() or (minutes and cache.get(MORE_KEY % user_id)):
         return
     if not add_if_free(LEASE_KEY % user_id, True, LEASE_SECONDS):
+        # Behind another look there is nothing to do. The history is at work often, but never for long
+        if cache.get(LEASE_KEY % user_id) is not True:
+            queue(user_id, minutes, tried, countdown=random.randint(*WAIT_SECONDS))
         return
     again = None
     try:
@@ -102,7 +106,7 @@ def look(user_id, minutes=0, tried=()):
     except ImportsRunning:
         # Without ``minutes`` nothing else would come back to it soon. Else the user stays due
         if not minutes:
-            again = {"tried": tried, "countdown": random.randint(*IMPORTS_RUNNING_WAIT_SECONDS)}
+            again = {"tried": tried, "countdown": random.randint(*WAIT_SECONDS)}
     except Exception as exc:
         # Looked at all the same: else the user would come first in every tick
         _log(user_id, exc, logging.ERROR)
@@ -121,25 +125,24 @@ def _look(user_id, minutes, tried):
         return None
     user = connection.user
     with transaction.atomic():  # before the requests, which would be for nothing. The lock ends with the block
-        _lock(user)
+        lock_imports(user)
 
     today = timezone.now().date()
     try:
         token = polar_link.access_token(user)
         # The end is exclusive, and tomorrow has begun in the east
-        sessions = polar.listed(_ask(token, today - WINDOW, today + timedelta(days=2)))
+        sessions = polar.listed(ask(token, today - WINDOW, today + timedelta(days=2)))
     except Exception as exc:
         polar_trouble(connection, exc)
         _save(connection, last_looked_on=timezone.now())
         return None
 
-    known = ActivitySource.objects.filter(user=user, provider=POLAR).values_list("external_id", flat=True)
-    known = set(known) | ignored_external_ids(user, POLAR)
+    known = known_ids(user)
     sessions = [session for session in sessions if session.id not in known]
     tries = {session.id: connection.tries[session.id] for session in sessions if session.id in connection.tries}
     waiting = [s for s in sessions if s.id not in tried and tries.get(s.id, 0) < MAX_TRIES]
     if waiting:
-        waiting = without_known_days(user, waiting)
+        waiting = without_known_days(connection, waiting)
     more = len(waiting) > 1
     changes = {"tries": tries} if tries != connection.tries else {}
     if waiting:
@@ -168,21 +171,33 @@ def _look(user_id, minutes, tried):
     return tried if more else None
 
 
-def _lock(user):
+def lock_imports(user):
+    """Until the current transaction ends. Raises ``ImportsRunning`` if another one has the lock."""
     if not try_lock_user_imports(user.pk):
         raise ImportsRunning
 
 
+def _current(connection):
+    """The row of ``connection``, if the user hasn't disconnected or connected again, maybe another account."""
+    return PolarConnection.objects.filter(pk=connection.pk, connected_on=connection.connected_on)
+
+
 def _save(connection, **changes):
-    PolarConnection.objects.filter(pk=connection.pk).update(**changes)
+    _current(connection).update(**changes)
+
+
+def known_ids(user):
+    """The ids of the sessions that are here or were deleted here."""
+    known = ActivitySource.objects.filter(user=user, provider=POLAR).values_list("external_id", flat=True)
+    return set(known) | ignored_external_ids(user, POLAR)
 
 
 def polar_trouble(connection, exc):
     """Log an error of a request or an import, pause after a 429, have the user connect again after a 403.
 
-    Returns whether it is Polar's trouble. Else the session has no usable track.
+    Returns whether it is Polar's trouble, also an answer nobody can read. Else the session has no usable track.
     """
-    from arcticlink import AccessLinkError, APIError, TransportError
+    from arcticlink import AccessLinkError, APIError, ResponseValidationError, TransportError
 
     status = getattr(exc, "status_code", None)
     if status == 429:
@@ -191,17 +206,20 @@ def polar_trouble(connection, exc):
         _save(connection, reconnect=True)
     expected = isinstance(exc, (AccessLinkError, FileParseError, polar_link.NoAccess))
     _log(connection.user_id, exc, logging.WARNING if expected else logging.ERROR)
-    return isinstance(exc, (APIError, TransportError))
+    return isinstance(exc, (APIError, ResponseValidationError, TransportError))
 
 
 def _log(user_id, exc, level):
-    logger.log(level, "Polar: a look for user %s failed: %s", user_id, type(exc).__name__)
+    logger.log(level, "Polar: a look or a step of the history for user %s failed: %s", user_id, type(exc).__name__)
 
 
-def without_known_days(user, sessions):
+def without_known_days(connection, sessions):
     """Those of ``sessions`` that are new. A copy of a day that is here is attached to it. Raises ``ImportsRunning``."""
+    user = connection.user
     with transaction.atomic():
-        _lock(user)
+        lock_imports(user)
+        if not _current(connection).exists():
+            return []
         return [
             s for s in sessions if not _is_here(user, s.id, s.start, s.end) and not is_deleted_day(user, s.start, s.end)
         ]
@@ -226,11 +244,11 @@ def import_session(connection, token, session_id, day, quiet=False):
     All is checked again under the import lock: the user can do anything while Polar answers. Raises
     ``ImportsRunning``, and what ``polar_trouble`` takes.
     """
-    track = polar.read(_ask(token, day, day + timedelta(days=1), polar.FEATURES), session_id)
+    track = polar.read(ask(token, day, day + timedelta(days=1), polar.FEATURES), session_id)
     user = connection.user
     with transaction.atomic():
-        _lock(user)
-        if not PolarConnection.objects.filter(pk=connection.pk).exists():
+        lock_imports(user)
+        if not _current(connection).exists():
             return
         if _is_here(user, session_id, track.start_time, track.end_time):
             return
@@ -249,7 +267,7 @@ def import_session(connection, token, session_id, day, quiet=False):
         )
 
 
-def _ask(token, start, end, features=()):
+def ask(token, start, end, features=()):
     """Polar's sessions from ``start`` to before ``end``, in one request."""
     import httpx
     from arcticlink import AccessLinkClient, RetryPolicy

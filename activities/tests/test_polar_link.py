@@ -4,6 +4,7 @@ import json
 import logging
 import threading
 import time
+from contextlib import nullcontext
 from datetime import timedelta
 from unittest import mock
 from urllib.parse import parse_qs, parse_qsl, urlsplit
@@ -11,6 +12,7 @@ from urllib.parse import parse_qs, parse_qsl, urlsplit
 import httpx
 from django.contrib import admin
 from django.contrib.auth.models import User
+from django.core.cache import cache
 from django.db import connection, transaction
 from django.db.migrations.executor import MigrationExecutor
 from django.test import Client, TestCase, TransactionTestCase, override_settings
@@ -91,6 +93,7 @@ class ConnectTests(PolarMixin, TestCase):
         super().setUp()
         self.enterContext(override_settings(NEW_CLIENT_ENABLED=True, NEW_CLIENT_USER_IDS=frozenset({self.user.pk})))
         self.client.force_login(self.user)
+        self.steps = self.enterContext(mock.patch("activities.tasks.polar_history_step_task.apply_async"))
 
     def connect(self):
         """Start connecting; the state that Polar would send back."""
@@ -140,24 +143,36 @@ class ConnectTests(PolarMixin, TestCase):
         left = PolarConnection.objects.get().expires_at - timezone.now()
         self.assertAlmostEqual(left.total_seconds(), 3600, delta=30)
 
-    def test_connect_again_replaces_the_tokens_only(self):
+    def test_connect_again_starts_anew(self):
+        """It can be another Polar account."""
         long_ago = timezone.now() - timedelta(days=9)
-        kept = {
-            "connected_on": long_ago,
-            "last_looked_on": long_ago,
-            "history_from": long_ago.date(),
-            "tries": {"5": 1},
-        }
-        self.make_connection(reconnect=True, **kept)
+        before = self.make_connection(
+            reconnect=True,
+            connected_on=long_ago,
+            last_looked_on=long_ago,
+            history_from=long_ago.date(),
+            tries={"5": 1},
+        )
         state = self.connect()
         with CaptureQueriesContext(connection) as queries:
             self.assertEqual(self.come_back(state=state, code="code-1"), "connected")
         self.assertEqual(self.row(), ("access-1", "refresh-1", False))
-        self.assertEqual(PolarConnection.objects.values(*kept).get(), kept)
+        row = PolarConnection.objects.get()
+        self.assertEqual((row.pk, row.last_looked_on, row.history_from, row.tries), (before.pk, None, None, {}))
+        self.assertLess(timezone.now() - row.connected_on, timedelta(minutes=1))
         self.assertTrue(
             [q for q in queries if "activities_polarconnection" in q["sql"] and "FOR UPDATE" in q["sql"]],
             "the row is not locked",
         )
+
+    def test_connecting_starts_the_history(self):
+        for self.steps.side_effect in (None, OSError("foreign-text")):
+            cache.clear()
+            self.steps.reset_mock()
+            state = self.connect()
+            with self.assertLogs("activities.polar_link", "WARNING") if self.steps.side_effect else nullcontext():
+                self.assertEqual(self.come_back(state=state, code="code-1"), "connected")
+            self.steps.assert_called_once()
 
     def test_cancelled_at_polar(self):
         self.assertEqual(self.come_back(state=self.connect(), error="access_denied"), "cancelled")

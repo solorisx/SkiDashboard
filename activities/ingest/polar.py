@@ -8,6 +8,7 @@ What Polar's answers look like is known here and nowhere else (tried in solorisx
 - the feature ``routes`` brings the points, each with milliseconds since the start of its route, the first without
 - heights are whole metres, without gaps. Not yet seen from a real watch (solorisx/slopelog-planning#656)
 - the average and highest heart rate can be missing at the session
+- a list covers at most 90 days, the end not counted, and reaches back ten years
 """
 
 from __future__ import annotations

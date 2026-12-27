@@ -118,11 +118,19 @@ def finish(request):
     try:
         with _oauth(_callback_url(request)) as oauth:
             fields = _fields(oauth.exchange_code(code))
+        # It can be another Polar account, so looks and history start anew. Known days aren't fetched again
+        fields |= {"connected_on": timezone.now(), "last_looked_on": None, "history_from": None, "tries": {}}
         # Locks the row if there is one, and then saves these fields only
         PolarConnection.objects.update_or_create(user=user, defaults=fields)
     except Exception as exc:
         _log("connecting", user, exc)
         return "failed"
+    from . import polar_history
+
+    try:
+        polar_history.kick()
+    except Exception as exc:  # the next tick starts it
+        _log("starting the history", user, exc)
     return "connected"
 
 

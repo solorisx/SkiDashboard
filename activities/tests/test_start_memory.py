@@ -19,6 +19,7 @@ ANALYSING = {
     "reprocess_uploaded_activity_task": (1,),
     "history_import_step_task": ("token",),
     "look_at_polar_task": (1,),
+    "polar_history_step_task": ("token",),
 }
 NOT_ANALYSING = {
     "area_backfill_step_task",

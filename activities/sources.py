@@ -312,6 +312,9 @@ def restore_ignored(user, pk: int) -> Optional[IgnoredSource]:
         if ignored.start and ignored.end:
             same_day = overlapping_ignored(user, ignored.start, ignored.end)
             IgnoredSource.objects.filter(pk__in=same_day).update(start=None, end=None)
+        from .polar_history import restored  # imports this module
+
+        restored(user, ignored)
     return ignored
 
 
