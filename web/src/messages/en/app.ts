@@ -74,7 +74,6 @@ export const app = {
   "most.intro": "Your lifts by rides and your pistes by distance, over all ski areas.",
   "badges.title": "Badges",
   "most.entry": "Most ridden lifts and pistes",
-  "most.entryShort": "Most ridden",
   "most.lifts": "Lifts",
   "most.pistes": "Pistes",
   "most.rides.one": "ride",

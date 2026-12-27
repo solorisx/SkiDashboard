@@ -180,8 +180,8 @@ test("a past season is its own list, and its rows lead to the pages of that seas
   await vi.waitFor(() => expect(document.body.textContent).toContain("3 rides on 2 days"));
   expect(router.state.location.search).toBe("?season=2024-2025");
   expect(asked).toEqual(["", "2024-2025"]);
-  expect(screen.getAllByRole("link").map((a) => a.getAttribute("href"))).toEqual([
-    "/areas",
+  // Without the row of places
+  expect(screen.getAllByRole("link").filter((a) => !a.closest("nav")).map((a) => a.getAttribute("href"))).toEqual([
     "/areas/3/lifts/1?season=2024-2025",
     "/areas/3/pistes/11?season=2024-2025",
   ]);

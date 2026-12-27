@@ -3,7 +3,7 @@ import { createMemoryRouter, RouterProvider } from "react-router";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 
 import { t } from "../messages";
-import { Nav } from "./Nav";
+import { Group, Nav } from "./Nav";
 
 function show(path: string) {
   const element = (
@@ -83,8 +83,9 @@ test.each([
   ["/areasx", []],
   ["/next", ["Next"]],
   ["/settings", ["More"]],
-  ["/trips", ["More"]],
-  ["/trips/5", ["More"]],
+  ["/trips", ["Days"]],
+  ["/trips/", ["Days"]],
+  ["/trips/5", ["Days"]],
   ["/tripsx", []],
   ["/settings/deleted-days", ["More"]],
   ["/next/", ["Next"]],
@@ -175,14 +176,14 @@ test.each([
   expect(current()).toEqual(expected ? [expected] : []);
 });
 
-test("a resize moves the trips between their place and More, without a reload", () => {
+test("a resize moves the trips between their place and Days, without a reload", () => {
   const { resize } = window992(false);
   show("/trips/5");
-  expect([names().length, current()]).toEqual([5, [t("nav.more")]]);
+  expect([names().length, current()]).toEqual([5, [t("nav.days")]]);
   resize(true);
   expect([names().length, current()]).toEqual([9, [t("more.trips")]]);
   resize(false);
-  expect([names().length, current()]).toEqual([5, [t("nav.more")]]);
+  expect([names().length, current()]).toEqual([5, [t("nav.days")]]);
 });
 
 test("a resize moves the season between its place and Days", () => {
@@ -201,4 +202,71 @@ test("a resize moves badges and most ridden between their places and Areas", () 
   expect([names().length, current()]).toEqual([9, [t("badges.title")]]);
   resize(false);
   expect([names().length, current()]).toEqual([5, [t("nav.areas")]]);
+});
+
+function group(path: string, linked = false) {
+  const element = (
+    <>
+      <main>
+        <Group linked={linked} />
+        <h1 tabIndex={-1}>{t("nav.more")}</h1>
+      </main>
+    </>
+  );
+  const router = createMemoryRouter([{ path: "*", element }], { initialEntries: [path] });
+  render(<RouterProvider router={router} />);
+  return router;
+}
+const places = () =>
+  screen.queryAllByRole("link").map((link) => [link.textContent, link.getAttribute("href"), link.getAttribute("aria-current")]);
+
+test.each([
+  ["/", "days.title", [["Days", "/", "page"], ["Season", "/season", null], ["Trips", "/trips", null]]],
+  ["/season?season=2024-2025", "days.title", [["Days", "/", null], ["Season", "/season?season=2024-2025", "page"], ["Trips", "/trips", null]]],
+  ["/trips/", "days.title", [["Days", "/", null], ["Season", "/season", null], ["Trips", "/trips/", "page"]]],
+  [
+    "/areas?season=this&sort=name",
+    "areas.title",
+    [["Areas", "/areas?season=this&sort=name", "page"], ["Badges", "/areas/badges?season=this", null], ["Most ridden", "/areas/most-ridden?season=this", null]],
+  ],
+  [
+    "/areas/most-ridden?season=2024-2025",
+    "areas.title",
+    [["Areas", "/areas?season=2024-2025", null], ["Badges", "/areas/badges?season=2024-2025", null], ["Most ridden", "/areas/most-ridden?season=2024-2025", "page"]],
+  ],
+] as const)("the row of places on %s", (path, name, expected) => {
+  group(path);
+  expect(screen.getByRole("navigation", { name: t(name) }).className).toContain("min-[992px]:hidden");
+  expect(places()).toEqual(expected);
+  // Each with an icon that isn't read
+  expect(screen.getAllByRole("link").every((link) => link.querySelector('svg[aria-hidden="true"]'))).toBe(true);
+});
+
+test.each(["/more", "/next", "/passes", "/trips/5", "/areas/3", "/days/7", "/import", "/settings", "/nope"])(
+  "no row of places on %s",
+  (path) => {
+    group(path);
+    expect(screen.queryByRole("navigation")).toBeNull();
+  },
+);
+
+test.each([
+  ["/season", true],
+  ["/trips", true],
+  ["/areas/badges", true],
+  ["/areas/most-ridden", true],
+  ["/", false],
+  ["/areas", false],
+])("in the place of a link one level up, on %s: %o", (path, drawn) => {
+  group(path, true);
+  expect(screen.queryByRole("navigation") !== null).toBe(drawn);
+});
+
+test("tapping the shown place keeps the query and moves the focus to the heading", () => {
+  const router = group("/areas?sort=name");
+  const areas = screen.getByRole("link", { name: t("nav.areas") });
+  areas.focus();
+  fireEvent.click(areas);
+  expect(document.activeElement).toBe(screen.getByRole("heading"));
+  expect(router.state.location.search).toBe("?sort=name");
 });
