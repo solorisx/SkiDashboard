@@ -653,14 +653,14 @@ python3 manage.py shell
 
 **Django:**
 - `DJANGO_SECRET_KEY` — Django secret key
-- `DJANGO_DEBUG` — `True` or `False`
+- `DJANGO_DEBUG` — `True` or `False`. Debug switches apply on this computer only: on the cloud (see "HTTPS" below) `DEBUG` and Silk are always off, and each process names an ignored variable at start. `LOG_LEVEL=DEBUG` works everywhere
 - `ALLOWED_HOSTS` — Comma-separated allowed hosts
 - `CSRF_TRUSTED_ORIGINS` — Comma-separated trusted origins
 
 **HTTPS** (for the web service; change a variable and restart it):
 - `SECURE_COOKIES` — `true` or `false`: whether the session and CSRF cookies go over HTTPS only. Default: `true` on the cloud, else `false`. Empty or misspelt values keep the default
 - `SECURE_HSTS_SECONDS` — how long browsers insist on HTTPS after an HTTPS answer; `0` sends nothing. Default: `3600` on the cloud, else `0`. Negative values, text and anything above `31536000` (one year) keep the default. No subdomains, no preload
-- "On the cloud" means `RAILWAY_PROJECT_ID` is set or `RENDER=true`. DEBUG plays no part. A local copy that carries one of the two and is used over plain HTTP needs `SECURE_COOKIES=false`
+- "On the cloud" means `RAILWAY_PROJECT_ID` is set or `RENDER=true`. DEBUG plays no part (and is always off there). A local copy that carries one of the two and is used over plain HTTP needs `SECURE_COOKIES=false`
 - The app does not redirect to HTTPS (a plain-HTTP health check must keep answering 200). The hosting edge does: before the first deploy with these settings, open `http://` for every domain of the web service and check that the address turns into `https://`. Without the redirect nobody can sign in over HTTP
 - Longer HSTS, in steps, once each has run without trouble: `3600`, then `604800`, then `31536000`. While it lasts, a browser does not let anyone click past a broken certificate
 - The way back: `SECURE_COOKIES=false`, `SECURE_HSTS_SECONDS=0`. Cookies change at once; browsers forget HSTS after at most the last length sent to them (they learn the `0` sooner if they visit)
@@ -732,7 +732,7 @@ python3 manage.py shell
 
 **Optional:**
 - `TURNSTILE_SITE_KEY`, `TURNSTILE_SECRET_KEY` — enable the Cloudflare Turnstile bot check on signup (off unless both are set)
-- `ENABLE_SILK` — `true` to enable Django Silk profiling
+- `ENABLE_SILK` — `true` to enable Django Silk profiling (not on the cloud)
 - `LOG_LEVEL` — `DEBUG`, `INFO`, `WARNING`, `ERROR`
 - `LOG_FORMATTER` — `verbose` or `json`
 
@@ -930,7 +930,7 @@ A finding is an `ERROR`, so it is mailed with its class name, on the first day, 
 ### Django Silk (Optional Profiling)
 
 ```bash
-ENABLE_SILK=True  # in .env
+ENABLE_SILK=True  # in .env; ignored on the cloud
 # Access at: http://localhost:8000/silk/
 ```
 

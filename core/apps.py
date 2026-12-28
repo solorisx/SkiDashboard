@@ -1,4 +1,7 @@
+import logging
+
 from django.apps import AppConfig
+from django.conf import settings
 
 
 class core(AppConfig):
@@ -7,3 +10,7 @@ class core(AppConfig):
 
     def ready(self):
         import core.signals  # noqa: F401  Import signals when the app is ready
+
+        if settings.IGNORED_SWITCHES:
+            names = ", ".join(settings.IGNORED_SWITCHES)
+            logging.getLogger(__name__).warning("Ignored on the cloud: %s", names)

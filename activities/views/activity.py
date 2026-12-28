@@ -12,17 +12,17 @@ from django.db.models import F
 from django.db.models.functions import Round
 from django.contrib.gis.db.models.functions import AsGeoJSON, Centroid
 from django.http import Http404, HttpResponse
+from django.conf import settings
 from django.contrib import messages
 from django.shortcuts import get_object_or_404, redirect, render
 from functools import partial
 from itertools import groupby
 from operator import attrgetter
-import os
 from django.urls import reverse
 from django.utils import timezone as django_timezone, translation
 
 # Conditionally import silk_profile only if Silk is enabled
-if os.getenv("ENABLE_SILK", "false").lower() == "true":
+if settings.ENABLE_SILK:
     from silk.profiling.profiler import silk_profile
 else:
     # No-op decorator when Silk is disabled
