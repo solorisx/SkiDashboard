@@ -49,6 +49,13 @@ def make_lift(area, kind="chair_lift", stations=True):
     return lift
 
 
+def make_twin(area, name="Alp", lifts=3):
+    """``area`` once more, as OSM often has it: without a boundary, with its lifts as members."""
+    twin = SkiArea.objects.create(osm_id=next(_ids), name=name)
+    twin.ways.add(*[make_lift(area).way for _ in range(lifts)])
+    return twin
+
+
 def make_piste(area, kind="downhill"):
     x, y = _corner(area)
     way = Way.objects.create(osm_id=next(_ids))
@@ -1021,6 +1028,21 @@ class Next(AreasTestCase):
         self.assertEqual(([a["name"] for a in found["areas"]], found["unmapped"]), (["Alp"], 3))
         self.exclude()
         self.assertEqual((self.listed(), self.next()["unmapped"]), (["Alp", "Carpet"], 2))
+
+    def test_unmapped_counts_an_area_and_its_outline_once(self):
+        listed, outline = make_covered_area("Listed"), make_covered_area("Carpet")
+        twins = [make_twin(listed), make_twin(outline), make_twin(outline)]
+        network = self.network("Net", listed, *twins)
+        make_pass(self.user, skiarea_network=network)
+        # The lifts of "Carpet" are magic carpets, which this user leaves out: it has nothing to list
+        Aerialway.objects.filter(way__ski_areas__in=twins[1:]).update(aerialway="magic_carpet")
+        self.exclude("magic_carpet")
+        for members in ([], [outline]):
+            with self.subTest(outline_on_the_pass=bool(members)):
+                for area in members:
+                    SkiAreaNetworkMember.objects.create(ski_area_network=network, member=area)
+                found = self.next()
+                self.assertEqual(([a["name"] for a in found["areas"]], found["unmapped"]), (["Listed"], 1))
 
     def test_figures_match_the_areas_list(self):
         area, other = self.area(), self.area("Beta")

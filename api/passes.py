@@ -9,7 +9,8 @@ from datetime import date, datetime, time, timedelta, timezone as dt_timezone
 from decimal import Decimal
 from typing import Literal
 
-from django.db.models import Count, Q
+from django.contrib.postgres.aggregates import ArrayAgg
+from django.db.models import Q
 from django.http import Http404
 from ninja import Field, Schema, Status
 from pydantic import ConfigDict, model_validator
@@ -31,6 +32,7 @@ from cost.passes import add_pass, change_pass, delete_pass
 from cost.ticket_prices import clear_price, set_price
 from cost.verdict import assign, day_ticket, highest_price, pass_days, pass_verdict, ticket_prices
 from osm.models import SkiArea, SkiAreaNetwork
+from osm.same_areas import cached_polygon_of
 
 from .base import ScopedRouter, shared_data
 from .errors import ApiError
@@ -382,13 +384,19 @@ def _pass_values(request, body):
 def networks(request):
     """All networks by name, with the number of areas that are members today or later."""
     current = Q(members__valid_to__isnull=True) | Q(members__valid_to__gte=user_today(request.user))
-    return list(
+    found = list(
         request.scope.shared(SkiAreaNetwork)
-        # An area with several periods is one area
-        .annotate(areas=Count("members__member", distinct=True, filter=current))
+        # A network without members has one row in the join, which is not an area
+        .annotate(member_ids=ArrayAgg("members__member", filter=current & Q(members__member__isnull=False)))
         .order_by("name", "pk")
-        .values("id", "name", "areas")
+        .values_list("pk", "name", "member_ids")
     )
+    outlines = cached_polygon_of(member for *_, members in found for member in members or ())
+    # One place each: an area with several periods, or one that is a member together with its outline
+    return [
+        {"id": pk, "name": name, "areas": len({outlines.get(member, member) for member in members or ()})}
+        for pk, name, members in found
+    ]
 
 
 @router.post("/passes", response={200: PassIdOut, 201: PassIdOut})

@@ -14,7 +14,7 @@ from cost.models import SeasonPass, TicketPrice
 from osm.models import SkiAreaNetwork, SkiAreaNetworkMember
 
 from .support import make_activity
-from .test_areas import AreasTestCase, at, make_covered_area, make_lift, make_pass, ride
+from .test_areas import AreasTestCase, at, make_covered_area, make_lift, make_pass, make_twin, ride
 
 
 class Passes(AreasTestCase):
@@ -292,6 +292,18 @@ class UsersDay(AreasTestCase):
                     self.assertEqual(judged["verdict"]["state"] != "not_paid_off", valid)
                     self.assertEqual(is_active, valid)
                     season_pass.delete()
+
+    def test_networks_count_an_area_and_its_outline_once(self):
+        outline = make_covered_area("Fictive Alps")
+        twins = [make_twin(outline), make_twin(outline)]
+        for name, members in (("Both", [outline, *twins]), ("Twins", twins), ("Empty", [])):
+            network = SkiAreaNetwork.objects.create(name=name)
+            for area in members:
+                SkiAreaNetworkMember.objects.create(ski_area_network=network, member=area)
+
+        found = {network["name"]: network["areas"] for network in self.get("/api/v1/networks")}
+
+        self.assertEqual(found, {"Both": 1, "Empty": 0, "Twins": 1})
 
     def test_networks_count_members_of_the_users_day(self):
         area = make_covered_area("Fictive Alps")

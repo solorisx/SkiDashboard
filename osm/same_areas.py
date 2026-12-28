@@ -22,6 +22,7 @@ from . import history, topology
 from .models import Aerialway, LiftFilterConfig, Node, SkiArea, Station
 
 MIN_LIFTS = 3
+CACHE_KEY = "zz-polygons-of-ski-areas"  # "zz-": culled last
 
 # A polygon without a name in OSM is stored as "Unnamed area <osm id>"
 # The estimated cost grows with the tables, so Postgres would compile the query, which takes longer than it (as in
@@ -144,3 +145,17 @@ def polygon_of(area_ids):
         cursor.execute(sql, params)
         cursor.nextset()  # past the result of SET
         return dict(cursor.fetchall())
+
+
+def cached_polygon_of(area_ids):
+    """``polygon_of``, with each area looked up once per map version; those without an outline are kept too."""
+    area_ids = set(area_ids)
+    version = topology.map_version()  # before the reads: a map that changes meanwhile has another one
+    entry = cache.get(CACHE_KEY)
+    known = entry[1] if entry and entry[0] == version else {}
+    missing = area_ids - known.keys()
+    if missing:
+        found = polygon_of(missing)
+        known = {**known, **{area_id: found.get(area_id) for area_id in missing}}
+        cache.set(CACHE_KEY, (version, known), None)
+    return {area_id: known[area_id] for area_id in area_ids if known[area_id] is not None}

@@ -24,6 +24,7 @@ from cost.models import SeasonPass
 from osm import area_map as area_maps
 from osm import piste_groups
 from osm.models import LiftFilterConfig
+from osm.same_areas import cached_polygon_of
 
 from .base import ScopedRouter
 from .errors import ApiError
@@ -598,6 +599,10 @@ def areas_next(request, date: datetime.date, season: str = ""):
     if found:
         lines = _area_lines(request, [pk for pk, _ in found], period)
         listed = sorted(((pk, name) for pk, name in found if lines.lifts[pk]), key=lambda a: (a[1].casefold(), a[0]))
+    # Counted by place: an area and its outline are one, and counted nowhere if one of them is listed
+    shown = {pk for pk, _ in listed}
+    outlines = cached_polygon_of(wanted) if wanted - shown else {}
+    unmapped = {outlines.get(pk, pk) for pk in wanted} - {outlines.get(pk, pk) for pk in shown}
     return {
         "on_pass": bool(covering),
         "areas": [
@@ -614,5 +619,5 @@ def areas_next(request, date: datetime.date, season: str = ""):
             for pk, name in listed
         ],
         "upcoming": upcoming and {"name": _pass_name(upcoming), "valid_from": upcoming.valid_from},
-        "unmapped": len(wanted) - len(listed),
+        "unmapped": len(unmapped),
     }

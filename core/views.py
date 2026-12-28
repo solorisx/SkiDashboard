@@ -14,6 +14,7 @@ from django.http import FileResponse, Http404, HttpResponse, HttpResponseNotAllo
 from osm import history, topology
 from osm.area_map import covered_with_lines
 from osm.models import LiftFilterConfig, SkiAreaNetworkMember
+from osm.same_areas import cached_polygon_of
 
 
 from .core.skiarea_manager import init_networks
@@ -173,28 +174,38 @@ def _by_country(ski_areas):
 
 
 def _passes(season_start, season_end):
-    """The passes for several areas with their areas of that season, both by name. One query."""
-    lift_counts = {area["id"]: area["lift_count"] for area in _covered_areas()}
+    """The passes for several areas with their areas of that season, both by name. One query with a warm cache."""
+    covered = {area["id"]: area for area in _covered_areas()}
     # The periods of ``SkiAreaNetwork.list_members_array``, for all networks at once. A period that ends before it
     # starts holds no day
-    members = (
+    members = list(
         SkiAreaNetworkMember.objects.filter(
             Q(valid_from__isnull=True) | Q(valid_from__lte=season_end),
             Q(valid_to__isnull=True) | Q(valid_to__gte=season_start),
         )
         .exclude(valid_to__lt=F("valid_from"))
-        .order_by("ski_area_network__name", "member__name", "member_id", F("valid_from").asc(nulls_first=True))
+        .order_by("ski_area_network__name", F("valid_from").asc(nulls_first=True), "member__name", "member_id")
         .values_list("ski_area_network__name", "member_id", "member__name", "member__country", "max_days")
     )
+    outlines = cached_polygon_of(member_id for _, member_id, *_ in members)
     passes = {}
+    own = set()  # rows of a member of their own: their limit counts, as days are put on the outline
     for pass_name, area_id, name, country, max_days in members:
-        if name:
+        # A member whose outline is in the public list is shown as that
+        area = covered.get(outlines.get(area_id)) or {
+            "id": area_id,
+            "name": name,
+            "country": country,
+            "lift_count": covered.get(area_id, {}).get("lift_count"),
+        }
+        if area["id"] == area_id:
+            own.add((pass_name, area_id))
+        elif (pass_name, area["id"]) in own:
+            continue
+        if area["name"]:
             # Of several periods in a season, the later one replaces the earlier
-            passes.setdefault(pass_name, {})[area_id] = {
-                "id": area_id,
-                "name": name,
-                "country": country,
-                "lift_count": lift_counts.get(area_id),
+            passes.setdefault(pass_name, {})[area["id"]] = {
+                **area,
                 # None at all, or a year of them, is no limit
                 "days": max_days if 0 < max_days < 365 else None,
             }
