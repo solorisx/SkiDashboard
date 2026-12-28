@@ -10,10 +10,11 @@ RUN node scripts/generate.mjs && node scripts/build.mjs
 
 # --- Release number: git exists only in this stage. Nothing here may fail the build ---
 FROM python:3.12-slim-trixie@sha256:df5f432ededef71dda688441d1e57f631b2427541ac6cce5cf65da41745d3f76 AS release
-RUN apt-get update && apt-get install -y --no-install-recommends git ca-certificates || true
 COPY scripts/release-number.sh /release-number.sh
 ARG RAILWAY_GIT_COMMIT_SHA
-RUN sh /release-number.sh "$RAILWAY_GIT_COMMIT_SHA" > /release.txt || true
+# One step after the ARG: a failed install is not kept in the cache for the next commit
+RUN { apt-get update && apt-get install -y --no-install-recommends git ca-certificates; } || true; \
+    sh /release-number.sh "$RAILWAY_GIT_COMMIT_SHA" > /release.txt || true
 
 # Pinned to Debian trixie for GDAL 3.10 (bookworm ships 3.6, too old for Django's GIS fixes)
 FROM python:3.12-slim-trixie@sha256:df5f432ededef71dda688441d1e57f631b2427541ac6cce5cf65da41745d3f76
