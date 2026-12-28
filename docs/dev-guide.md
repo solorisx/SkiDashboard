@@ -1109,4 +1109,6 @@ Rollout (do steps 1-4 in one sitting; events are rejected from the deploy until 
 3. Delete the old subscription: `GET https://www.strava.com/api/v3/push_subscriptions?client_id=...&client_secret=...` to find its id, then `DELETE https://www.strava.com/api/v3/push_subscriptions/<id>` with the same `client_id` and `client_secret`. Then use the admin "subscribe" action; it reports the new subscription id.
 4. Set `STRAVA_WEBHOOK_SUBSCRIPTION_ID` to that id and redeploy.
 5. Scheduled sync can be turned off again once real events arrive and activities import normally.
-6. Optional: set `STRAVA_WEBHOOK_SIGNING_SECRET`, and `STRAVA_WEBHOOK_REQUIRE_SIGNATURE=true` once real events are seen to verify.
+6. Optional: set `STRAVA_WEBHOOK_SIGNING_SECRET`. That alone already refuses unsigned events and events that don't verify, so then check that a real event still arrives, and remove the variable if none does. While it is unset, the web log says once per process whether an event had the `X-Strava-Signature` header (`yes` or `no`). `STRAVA_WEBHOOK_REQUIRE_SIGNATURE=true` refuses every event while no secret is set.
+
+To change the path token, do steps 2 to 4 again (step 1 first, as above).

@@ -456,6 +456,22 @@ class SignatureTests(WebhookBase):
             self.post(event(object_id=2))
         self.assertEqual(sum("not configured" in line for line in logs.output), 1)
 
+    def test_unsigned_notice_says_whether_the_header_came_without_its_value(self):
+        import activities.views.webhook as webhook
+
+        value = "t=1700000000,v1=deadbeefcafe"
+        for present, extra in (("yes", {"HTTP_X_STRAVA_SIGNATURE": value}), ("no", {})):
+            with self.subTest(present=present):
+                webhook._signature_warning_logged = False
+                with self.assertLogs("activities.views.webhook", level="DEBUG") as logs:
+                    self.assertEqual(self.post(event(object_id=1), **extra).status_code, 200)
+                    self.assertEqual(self.post(event(object_id=2), **extra).status_code, 200)
+                notices = [line for line in logs.output if "not configured" in line]
+                self.assertEqual(len(notices), 1)
+                self.assertIn(f"Signature header present: {present}.", notices[0])
+                for part in (value, "deadbeefcafe", "1700000000"):
+                    self.assertNotIn(part, "\n".join(logs.output))
+
     def test_future_and_huge_timestamps_are_rejected(self):
         with override_settings(STRAVA_WEBHOOK_SIGNING_SECRET=SIGNING):
             for stamp in (int(time.time()) + 3600, 10**30):
