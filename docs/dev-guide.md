@@ -466,7 +466,7 @@ later removes the data), with your usual dev stack stopped.
 
 1. Create `.env` with local values only: `DJANGO_SECRET_KEY`, `POSTGRES_PASSWORD`, `DATABASE_USER=django`,
    `DATABASE_PASSWORD` (same as `POSTGRES_PASSWORD`), `DATABASE_HOST=db`, `DATABASE_PORT=5432`,
-   `DATABASE_NAME=compare`, `REDIS_URL=redis://redis:6379/0`. **No `SMTP_*` or `MAILGUN_*`**, no Strava
+   `DATABASE_NAME=compare_copy`, `REDIS_URL=redis://redis:6379/0`. **No `SMTP_*` or `MAILGUN_*`**, no Strava
    credentials. Never start `beat` or `web`, so do not run a plain `docker compose up`.
 2. Take a dump **for tests**, which leaves out the rows of the tables with sign-ins, tokens and sessions (a backup is
    complete and is another file), and restore it:
@@ -478,15 +478,16 @@ later removes the data), with your usual dev stack stopped.
        --exclude-table-data='activities_polarconnection' --exclude-table-data='activities_ignoredsource' \
        --exclude-table-data='activities_stravasyncsettings' "$SOURCE_DATABASE_URL"
    docker compose up -d db redis
-   docker compose exec db createdb -U django compare
-   docker compose exec -T db pg_restore --no-owner --no-privileges -U django -d compare < ~/slopelog-compare/tests.dump
+   docker compose exec db createdb -U django compare_copy
+   docker compose exec -T db pg_restore --no-owner --no-privileges -U django -d compare_copy < ~/slopelog-compare/tests.dump
    ```
 3. Clean it before running anything else, also before `migrate`. `<id>` is your user id in production:
    ```bash
-   docker compose run --rm web python3 manage.py clean_copy compare --keep-user <id>
+   docker compose run --rm web python3 manage.py clean_copy compare_copy --keep-user <id>
    docker compose run --rm web python3 manage.py migrate
    ```
-   This deletes every other user with their days, empties the tables above and removes names, e-mail addresses and
+   The name has to end in `_copy`: through a tunnel a database elsewhere looks local, but it keeps its own name.
+   The command deletes every other user with their days, empties the tables above and removes names, e-mail addresses and
    passwords. `--keep-all-days` instead of `--keep-user` keeps everybody's days, for a rehearsal of all of them. The
    command refuses on the cloud, with a database host that isn't local, with another database name than the
    settings', and when it finds a table or a text, JSON or binary column it doesn't know: list that in

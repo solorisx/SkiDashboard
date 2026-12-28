@@ -11,6 +11,7 @@ from django.core.management.base import BaseCommand, CommandError
 from django.db import connection, transaction
 
 LOCAL_HOSTS = ("", "localhost", "127.0.0.1", "::1", "db")  # "db" is the service in docker-compose.yaml
+SUFFIX = "_copy"  # a tunnel makes another database look local, but not its name
 
 # Emptied. A dump for tests leaves their rows out (dev guide)
 EMPTY = """account_emailaddress account_emailconfirmation activities_ignoredsource activities_polarconnection
@@ -157,7 +158,12 @@ def check_database(name):
     address = ip_address(info.hostaddr or "::1")  # empty for a socket
     if not (address.is_loopback or (host == "db" and address.is_private)):
         raise CommandError("Refused: the database host is not local")
-    if info.dbname != name:
+    with connection.cursor() as cursor:
+        cursor.execute("SELECT current_database()")
+        connected = cursor.fetchone()[0]
+    if not connected.endswith(SUFFIX):
+        raise CommandError(f"Refused: the name of the database must end in {SUFFIX}")
+    if connected != name:
         raise CommandError("Refused: connected to another database")
 
 
@@ -165,7 +171,7 @@ class Command(BaseCommand):
     help = "Remove sign-ins, tokens, names and other people's days from a local copy of the production database."
 
     def add_arguments(self, parser):
-        parser.add_argument("database", help="name of the database to clean, as in the settings")
+        parser.add_argument("database", help="name of the database to clean, as in the settings; ends in _copy")
         days = parser.add_mutually_exclusive_group(required=True)
         days.add_argument("--keep-user", type=int, metavar="ID", help="delete every other user with their days")
         days.add_argument("--keep-all-days", action="store_true", help="keep all users' days, without names")

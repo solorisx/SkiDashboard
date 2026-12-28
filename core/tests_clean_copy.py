@@ -20,7 +20,7 @@ from django.utils import timezone
 
 from activities.models import Activity, IgnoredSource, PolarConnection, StoredTrack, StravaSyncSettings, UploadedFile
 from activities.models import RideCorrection, Trip
-from core.management.commands.clean_copy import CLEAN, EMPTY, KEEP, all_columns, unlisted
+from core.management.commands.clean_copy import CLEAN, EMPTY, KEEP, SUFFIX, all_columns, unlisted
 from core.models import DataDownload, DataDownloadPart, UserProfile
 from core.tests_compare_parse import CompareParseTestCase
 from cost.models import SeasonPass, TicketPrice
@@ -82,6 +82,9 @@ class CopyTestCase(CompareParseTestCase):
     def setUp(self):
         super().setUp()
         self.name = connection.settings_dict["NAME"]
+        any_name = patch("core.management.commands.clean_copy.SUFFIX", "")  # the test database has its own name
+        any_name.start()
+        self.addCleanup(any_name.stop)
         self.other = self.user.__class__.objects.create_user("someone", "someone@example.com")
         UserProfile.objects.create(user=self.other, premium_granted_by=self.user)
         UserProfile.objects.filter(user=self.user).update(
@@ -174,7 +177,7 @@ class RefusalTests(CopyTestCase):
 
     def test_a_connection_that_leads_elsewhere(self):
         for host, address in (("", "8.8.8.8"), ("localhost", "10.0.0.5"), ("db", "8.8.8.8")):
-            info = SimpleNamespace(hostaddr=address, dbname=self.name)
+            info = SimpleNamespace(hostaddr=address)
             with (
                 self.subTest(host),
                 patch.dict(connection.settings_dict, {"HOST": host}),
@@ -186,6 +189,13 @@ class RefusalTests(CopyTestCase):
         self.assert_refused("another database", "other", "--keep-all-days")
         with patch.dict(connection.settings_dict, {"NAME": "other"}):
             self.assert_refused("connected to another database", "other", "--keep-all-days")
+
+    def test_a_name_that_is_not_a_copys(self):
+        with patch("core.management.commands.clean_copy.SUFFIX", SUFFIX):
+            self.assert_refused("must end in _copy", self.name, "--keep-all-days")
+            # The server's own answer counts, not the settings
+            with patch.dict(connection.settings_dict, {"NAME": "ski_copy"}):
+                self.assert_refused("must end in _copy", "ski_copy", "--keep-all-days")
 
     def test_an_unknown_user(self):
         self.assert_refused("no user", self.name, "--keep-user", "0")
