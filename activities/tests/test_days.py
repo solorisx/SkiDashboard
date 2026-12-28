@@ -1,5 +1,6 @@
 """What was new on a day, which rides the track shows, and the track of the map. Invented rows."""
 
+from contextlib import nullcontext
 from datetime import datetime, timedelta, timezone
 from itertools import count
 from unittest import mock
@@ -277,11 +278,212 @@ class NewRides(DayRidesTestCase):
         self.assertFalse(self.day(activity, season=False)[0][0]["is_new_season"])
 
 
+class UnnamedNew(DayRidesTestCase):
+    """A piste without name and number is new like any other, if it is long enough and not an old one drawn again."""
+
+    def setUp(self):
+        super().setUp()
+        self.enterContext(mock.patch("osm.history.cutoff", return_value=at(2025, 6, 1)))
+
+    def way(self, south=0.0, north=0.004, east=0.0, **fields):
+        """Without a name and number, running north from ``south`` to ``north`` degrees of latitude."""
+        line = ((7.0 + east, 46.0 + south), (7.0 + east, 46.0 + north))
+        return make_piste(line=line, **fields)
+
+    def gone(self, *args, **fields):
+        piste = self.way(*args, **fields)
+        Piste.objects.filter(pk=piste.pk).update(created_on=at(2020, 1, 1), verified_on=at(2025, 1, 1))
+        return piste
+
+    def new(self, activity):
+        """(new ever, new this season) pistes, by ``day_rides`` and, for ever, the same by ``new_by_activity``."""
+        ever = self.counts(activity)["pistes"]
+        found = days.new_by_activity(Scope(self.user), self.user)
+        self.assertEqual(found.get(activity.pk, {"pistes": 0})["pistes"], ever)
+        return ever, self.counts(activity, "is_new_season")["pistes"]
+
+    def test_the_first_day_only(self):
+        piste = self.way(length=250)
+        first, second = self.ride(at(2026, 1, 10), piste), self.ride(at(2026, 1, 11), piste)
+        self.assertEqual((self.new(first), self.new(second)), ((1, 1), (0, 0)))
+        (item,) = self.day(first)[1]
+        self.assertEqual((item["name"], item["is_new_ever"], item["listed"]), (None, True, True))
+
+    def test_too_short_or_not_half(self):
+        cases = {
+            "249 m": ([self.way(length=249, east=0.1)], 0),
+            "half": ([self.way(east=0.2, length=400), self.way(0.004, 0.008, east=0.2, length=400)], 0),
+            # The connection is no part of the length
+            "not counted": (
+                [self.way(east=0.3, length=200), self.way(0.004, 0.008, east=0.3, kind="connection", length=400)],
+                0,
+            ),
+        }
+        for label, (ways, expected) in cases.items():
+            with self.subTest(label):
+                self.assertEqual(self.new(self.ride(at(2026, 1, 10), ways[0])), (expected, expected))
+
+    def test_a_new_piste_is_listed_although_the_run_has_only_a_short_piece_of_it(self):
+        upper, lower = self.way(length=200), self.way(0.004, 0.008, length=200)
+        self.ride(at(2026, 1, 9), upper)
+        second = self.ride(at(2026, 1, 10), lower, make_piste("Run", north=0.5))
+        self.assertEqual(
+            [(item["is_new_ever"], item["listed"]) for item in self.day(second)[1]], [(True, True), (True, True)]
+        )
+
+    def test_drawn_again_it_is_not_new(self):
+        old, again = self.gone(), self.way()
+        self.ride(at(2024, 12, 1), old)
+        later = self.ride(at(2026, 1, 10), again)
+        # Ridden in an earlier season, so first in this one
+        self.assertEqual(self.new(later), (0, 1))
+        self.ride(at(2025, 12, 1), old)
+        self.assertEqual(self.new(later), (0, 0))
+
+    def test_drawn_again_as_two_ways(self):
+        old = self.gone()
+        first, second = self.way(0, 0.0024, length=600), self.way(0.0024, 0.004, length=400)
+        self.ride(at(2025, 12, 1), old)
+        for hour, way in ((9, first), (10, second)):
+            self.assertEqual(self.new(self.ride(at(2026, 1, 10, hour), way)), (0, 0))
+
+    def test_half_was_ridden_in_parts_and_as_the_old_way(self):
+        # 400 m ridden as it is, 300 m as the gone way: more than half of 1300 m
+        old = self.gone(0.004, 0.008)
+        low = self.way(0, 0.004, length=400)
+        self.way(0.004, 0.008, length=300)
+        high = self.way(0.008, 0.012, length=600)
+        self.ride(at(2025, 11, 1), low)
+        self.ride(at(2025, 12, 1), old)
+        later = self.ride(at(2026, 1, 10), high)
+        self.assertEqual(self.new(later), (0, 0))
+        PisteRide.objects.filter(piste=old).delete()
+        self.assertEqual(self.new(later), (1, 1))
+
+    def test_new_if_not_more_than_half_was_ridden_before(self):
+        old = self.gone()
+        self.way(0, 0.004, length=300)
+        rest = self.way(0.004, 0.008, length=900)
+        self.ride(at(2025, 12, 1), old)
+        self.assertEqual(self.new(self.ride(at(2026, 1, 10), rest)), (1, 1))
+
+    def test_ground_elsewhere_or_of_another_type_or_shared_in_time_counts_for_nothing(self):
+        cases = {
+            "elsewhere": (self.gone(east=0.1), self.way(east=0.2)),
+            "another type": (self.gone(east=0.3, kind="connection"), self.way(east=0.3)),
+            "a freeride way": (self.gone(east=0.4, difficulty="freeride"), self.way(east=0.4)),
+            "on the map together": (self.gone(east=0.5), self.way(east=0.5)),
+        }
+        Piste.objects.filter(pk=cases["on the map together"][1].pk).update(created_on=at(2021, 1, 1))
+        for label, (old, new) in cases.items():
+            with self.subTest(label):
+                self.ride(at(2025, 12, 1), old)
+                self.assertEqual(self.new(self.ride(at(2026, 1, 10), new)), (1, 1))
+
+    def test_a_shorter_way_on_ridden_ground_is_not_new(self):
+        old, part = self.gone(), self.way(0, 0.0015)
+        self.ride(at(2025, 12, 1), old)
+        self.assertEqual(self.new(self.ride(at(2026, 1, 10), part)), (0, 0))
+
+    def test_only_an_earlier_ride_counts_and_only_without_a_name_and_number(self):
+        old, again = self.gone(), self.way()
+        later = self.ride(at(2026, 1, 10), again)
+        after = self.ride(at(2026, 1, 11), old)
+        self.assertEqual((self.new(later), self.new(after)), ((1, 1), (0, 0)))
+        named = self.gone(east=0.1)
+        Piste.objects.filter(pk=named.pk).update(name="Old Run")
+        self.ride(at(2025, 12, 1), named)
+        self.assertEqual(self.new(self.ride(at(2026, 1, 12), self.way(east=0.1))), (1, 1))
+
+    def test_a_day_of_before_imported_later_is_the_new_one(self):
+        old, again = self.gone(), self.way()
+        on_gone, imported = self.ride(at(2025, 1, 10), old), self.ride(at(2023, 1, 10), again)
+        for built in (False, True):
+            with self.subTest(built=built):
+                if built:
+                    self.build()
+                self.assertEqual((self.new(imported)[0], self.new(on_gone)[0]), (1, 0))
+
+    def build(self):
+        piste_groups.build()
+        self.addCleanup(setattr, piste_groups, "_held", None)  # it outlives the rolled back ways
+        self.assertIsNotNone(piste_groups.kept())
+
+    def test_a_long_way_over_a_short_ridden_one_is_new(self):
+        old = self.gone(0, 0.003, length=333)
+        long = self.way(0, 0.027, length=3000)
+        self.ride(at(2024, 1, 10), old)
+        activity = self.ride(at(2026, 1, 10), long)
+        self.assertEqual(self.new(activity), (1, 1))
+        self.build()
+        self.assertEqual(self.new(activity), (1, 1))
+
+    def test_the_ground_of_several_ways_adds_up_in_each_season(self):
+        for number in range(5):
+            piste = self.gone(number * 0.003, (number + 1) * 0.003, length=333)
+            self.ride(at(2024, 1, 10 + number), piste)
+        long = self.way(0, 0.015, length=1665)
+        self.assertEqual(self.new(self.ride(at(2026, 1, 10), long)), (0, 1))
+
+    def test_gone_ways_on_the_same_ground_count_no_further_than_the_way(self):
+        ridden = self.way(0, 0.003, length=300)
+        rest = self.way(0.003, 0.012, length=900)
+        for day in (1, 2, 3):
+            self.ride(at(2024, 1, day), self.gone(0, 0.003, length=300))
+        self.assertNotEqual(ridden.pk, rest.pk)
+        self.assertEqual(self.new(self.ride(at(2026, 1, 10), rest)), (1, 1))
+
+    def test_drawn_again_twice(self):
+        first, second, third = self.gone(), self.gone(), self.way()
+        Piste.objects.filter(pk=first.pk).update(verified_on=at(2022, 1, 1))
+        Piste.objects.filter(pk=second.pk).update(created_on=at(2022, 6, 1))
+        self.ride(at(2021, 1, 10), first)
+        for year, way in ((2024, second), (2026, third)):
+            self.assertEqual(self.new(self.ride(at(year, 1, 10), way))[0], 0)
+
+    def test_what_the_rule_asks(self):
+        old, again = self.gone(), self.way()
+        ids = [self.ride(at(2026, 1, 10), again).pk]
+        bounds = days.season_of(Activity.objects.get(pk=ids[0]))[1]
+
+        def queries(rule=True):
+            """(all queries, those for the ground, those for rides) of the list of days."""
+            without = mock.patch.object(days, "_unnamed_not_new", lambda *args: [set() for _ in args[3]])
+            with nullcontext() if rule else without:
+                with CaptureQueriesContext(connection) as context:
+                    days.day_rides(Scope(self.user), self.user, ids, bounds)
+            sql = [query["sql"] for query in context.captured_queries]
+            return (
+                len(sql),
+                sum("ST_Intersection" in q for q in sql),
+                sum('FROM "activities_pisteride"' in q for q in sql),
+            )
+
+        def added():
+            return tuple(a - b for a, b in zip(queries(), queries(rule=False)))
+
+        # Without an entry the ground of the asked ways is read, and then the rides on it, per season too
+        self.assertEqual(added()[1:], (1, 2))
+        self.build()
+        queries()
+        self.assertEqual(added()[1:], (0, 2))
+        self.ride(at(2025, 12, 1), old)
+        with_entry = added()
+        self.assertEqual(with_entry[1:], (0, 2))
+        for number in range(11, 25):
+            ids.append(self.ride(at(2026, 1, number), self.way(east=number / 100)).pk)
+        self.build()
+        queries()
+        self.assertEqual(added(), with_entry)
+        ids[:] = [self.ride(at(2026, 2, 1), again).pk]  # nothing became new on it
+        self.assertEqual(added(), (0, 0, 0))
+
+
 class UnlabelledPistes(DayRidesTestCase):
-    def test_never_new_and_still_on_the_day(self):
+    def test_a_short_one_is_never_new_and_still_on_the_day(self):
         for name, ref in ((None, None), ("", ""), ("   ", None), (None, "  ")):
             with self.subTest(name=name, ref=ref):
-                piste = make_piste(name, ref)
+                piste = make_piste(name, ref, length=200)
                 activity = self.ride(at(2026, 1, 10), piste)
                 (item,) = self.day(activity)[1]
                 self.assertEqual((item["piste_ids"], item["name"], item["ref"]), ([piste.pk], None, None))

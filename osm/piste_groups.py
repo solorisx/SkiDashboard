@@ -5,6 +5,9 @@ and then ``area_map.split_unnamed`` decide. The grouping of all living ways is b
 and kept in the cache. Without an entry for this version and rule, a walk from the asked ways gives the same answer,
 only slower, and the task is queued.
 
+The entry also says which ways without a label share ground with one that was on the map at another time
+(``redrawn``). Without an entry that is asked for the given ways only.
+
 Ways that are gone from OSM (``history``) are in neither. A user's gone ways are joined afterwards, by label alone, so
 their numbers count for nothing.
 """
@@ -23,9 +26,10 @@ logger = logging.getLogger(__name__)
 KEY = "zz-piste-groups"  # "zz-": the database cache culls in key order, so this outlives the other entries
 LOCK_KEY = "zz-lock:piste-groups"
 LOCK_SECONDS = 10 * 60
-RULE = 3  # raise when a rule of the grouping changes, so that a kept grouping counts as missing
+REDRAWN_M = 15
+RULE = 4  # raise when a rule of the grouping changes, so that a kept grouping counts as missing
 
-_held = None  # (map version, rule, {way: piste}, {piste: [ways]}) of the entry this process has unpacked
+_held = None  # (map version, rule, {way: piste}, {piste: [ways]}, ``redrawn``) of the entry this process has unpacked
 
 # The SQL that the walk and the build share. The rows "part" and "other" have id, geom, ref, name_key, ref_key and grade
 _LIVING = "({0}.verified_on < %(cutoff)s::timestamptz) IS NOT TRUE"
@@ -218,6 +222,73 @@ _LINES_SQL = f"""
 """
 
 
+# Two ways without a label on the same ground, of which one was gone before the other was drawn: (way, other, how many
+# metres of the way lie on the other), in both directions
+# ST_CoveredBy first: PostGIS with GEOS 3.9.0 finds no intersection at all of a line that lies wholly in the strip
+_REDRAWN_SQL = f"""
+    SELECT id, other_id, metres::int FROM (
+        SELECT part.id, other.id AS other_id, part.length * CASE WHEN ST_CoveredBy(part.flat, strip.geom) THEN 1
+            ELSE ST_Length(ST_Intersection(part.flat, strip.geom)) / NULLIF(ST_Length(part.flat), 0) END AS metres
+        FROM (
+            SELECT *, ST_Scale(geom, cos(radians(ST_Y(ST_StartPoint(geom)))), 1) AS flat
+            FROM osm_piste piste WHERE BARE_PISTE ONLY OFFSET 0
+        ) part
+        CROSS JOIN LATERAL (
+            SELECT id, geom FROM osm_piste candidate
+            WHERE {_box("candidate", "near")} AND BARE_CANDIDATE AND (
+                part.verified_on < %(cutoff)s::timestamptz AND candidate.created_on > part.verified_on + %(spread)s
+                OR candidate.verified_on < %(cutoff)s::timestamptz
+                AND part.created_on > candidate.verified_on + %(spread)s
+            )
+            OFFSET 0
+        ) other
+        CROSS JOIN LATERAL (
+            SELECT ST_Buffer(
+                ST_Scale(other.geom, cos(radians(ST_Y(ST_StartPoint(part.geom)))), 1), %(near)s / 111200.0
+            ) AS geom OFFSET 0
+        ) strip
+    ) pair
+    WHERE metres > 50
+"""
+
+
+def _bare(row):
+    """Whether the way ``row`` has neither name nor number and counts, as ``area_map.PISTE_MEMBERS_SQL`` says."""
+    label = f"COALESCE({area_map.key_sql(row + '.name')}, {area_map.key_sql(row + '.ref')}) IS NULL"
+    return (
+        f"{label} AND {row}.piste_type = 'downhill' AND {row}.length > 100"
+        f" AND {row}.piste_difficulty IS DISTINCT FROM 'freeride'"
+        f" AND {row}.piste_grooming IS DISTINCT FROM 'backcountry'"
+    )
+
+
+def _redrawn(cutoff, ids=None):
+    if not cutoff:
+        return []
+    sql = _REDRAWN_SQL.replace("BARE_PISTE", _bare("piste")).replace("BARE_CANDIDATE", _bare("candidate"))
+    sql = sql.replace("ONLY", "" if ids is None else "AND id = ANY(%(ids)s)")
+    return _rows(sql, {"cutoff": cutoff, "spread": history.SPREAD, "near": REDRAWN_M, "ids": ids})
+
+
+def redrawn(ways, cutoff):
+    """{way: [(other way, metres of the way on it)]} of those of ``ways`` that share ground with a way without a label
+    that was gone before they were drawn, or drawn after they were gone."""
+    ways = list(ways)
+    if not cutoff or not ways:
+        return {}
+    found = kept()
+    if found is not None:
+        return {way: found[4][way] for way in ways if way in found[4]}
+    return _by_way(_redrawn(cutoff, ways))
+
+
+def _by_way(rows):
+    found = {}
+    for way, other, metres in rows:
+        found.setdefault(way, []).append((other, metres))
+    return found
+
+
 def _params(cutoff, ids=None):
     params = {"metres": area_map.SAME_PISTE_M, "ref_metres": area_map.SAME_REF_M, "touch": area_map.TOUCH_M}
     return {**params, "cutoff": cutoff, "ids": ids}
@@ -322,12 +393,18 @@ def build():
         if len(ways) > 1:
             for way in ways:
                 pairs.extend((way, piste))
+    again = array("q")
+    for row in _redrawn(history.cutoff()):
+        again.extend(row)
     # No expiry: whatever changes pistes must call topology.bump_map(), also a data migration
-    cache.set(KEY, {"version": version, "rule": rule, "ways": zlib.compress(pairs.tobytes())}, None)
+    entry = {"version": version, "rule": rule}
+    entry.update(ways=zlib.compress(pairs.tobytes()), redrawn=zlib.compress(again.tobytes()))
+    cache.set(KEY, entry, None)
 
 
 def kept():
-    """(map version, rule, {way: piste}, {piste: ways}) of the pistes of several ways, or None without a usable entry."""
+    """(map version, rule, {way: piste}, {piste: ways}, ``redrawn``), the two in the middle of the pistes of several
+    ways, or None without a usable entry."""
     global _held
     version = topology.map_version()
     if _held and _held[:2] == (version, RULE):
@@ -337,11 +414,13 @@ def kept():
         if not entry or entry["version"] != version or entry["rule"] != RULE:
             return None
         pairs = array("q", zlib.decompress(entry["ways"]))  # ValueError unless whole integers
+        again = array("q", zlib.decompress(entry["redrawn"]))
+        redrawn_of = _by_way(zip(again[::3], again[1::3], again[2::3], strict=True))
         piste_of = dict(zip(pairs[::2], pairs[1::2], strict=True))
     except Exception:  # whatever is wrong with a damaged entry, the walk answers instead
         logger.warning("The kept grouping of pistes can't be read", exc_info=True)
         return None
-    _held = (version, RULE, piste_of, _members(piste_of))
+    _held = (version, RULE, piste_of, _members(piste_of), redrawn_of)
     return _held
 
 
@@ -368,7 +447,7 @@ def _living_pistes(ids, cutoff):
     if found is None:
         _queue()
         return _walk(ids, cutoff)
-    _, _, piste_of, members = found
+    _, _, piste_of, members, _ = found
     pistes = {piste_of.get(way, way) for way in ids}
     return {way: piste for piste in pistes for way in members.get(piste, (piste,))}
 

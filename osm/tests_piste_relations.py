@@ -339,7 +339,7 @@ class OldDays(AreasTestCase):
         area = SkiArea.objects.create(
             osm_id=8_800_000_001, name="Alp", geom=MultiPolygon(Polygon.from_bbox((9.9, 46.9, 10.1, 47.1)), srid=4326)
         )
-        ways = {1: run(0, metres=300, piste__difficulty="easy")}
+        ways = {1: run(0, metres=200, piste__difficulty="easy")}  # too short to be new without a name
         import_map(ways)
         piste = Piste.objects.get()
         days = [ride(self.user, area, [piste], datetime(2026, 1, day, 9, tzinfo=tz.utc)) for day in (3, 4)]
