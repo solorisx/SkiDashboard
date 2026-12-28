@@ -14,6 +14,7 @@ export const app: Texts<typeof english> = {
   "app.oldApp": "Aller à l’app actuelle",
   "app.notFound": "Cette page n’existe pas.",
   "app.home": "Aller à vos journées de ski",
+  "app.polarCredit": "Avec des données de Polar.",
   "version.ready": "Une nouvelle version est prête.",
   "version.reload": "Recharger",
   "nav.title": "Principale",

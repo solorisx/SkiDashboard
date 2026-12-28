@@ -7,6 +7,7 @@ export const remove: Texts<typeof english> = {
   "delete.open": "Diesen Tag löschen",
   "delete.title": "{date} löschen?",
   "delete.text": "Die Bahnen und Pisten dieses Tages zählen dann nicht mehr.",
+  "delete.polar": "Bei Polar bleibt der Tag, und er wird nicht wieder importiert. Dateien, die du dafür hinzugefügt hast, werden auch gelöscht. Um ihn zurückzuholen, stell ihn in den Einstellungen unter «Gelöschte Tage» wieder her. Der Name, den du ihm gegeben hast, und Fahrten, die du korrigiert hast, kommen nicht zurück.",
   "delete.strava":
     "Auf Strava bleibt der Tag, und er wird nicht wieder importiert. Dateien, die du dafür hinzugefügt hast, werden auch gelöscht. Um ihn zurückzuholen, stell ihn in den Einstellungen unter «Gelöschte Tage» wieder her und füge solche Dateien nochmals hinzu. Der Name, den du ihm gegeben hast, und Fahrten, die du korrigiert hast, kommen nicht zurück.",
   "delete.file":

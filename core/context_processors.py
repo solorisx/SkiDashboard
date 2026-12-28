@@ -1,8 +1,17 @@
 from django.conf import settings
 
+from activities.models import Activity, ActivitySource
 from core.moved import OLD_APP_COOKIE
 from core.new_client import client_enabled_for, client_for_everyone
 from core.premium import is_premium_user
+
+
+def _polar_days(request):
+    """Whether a day of the user is made from Polar's data. An attached copy shows none of it."""
+    if not request.user.is_authenticated:
+        return False
+    polar = ActivitySource.Provider.POLAR
+    return Activity.objects.filter(user=request.user, sources__provider=polar, sources__canonical=True).exists()
 
 
 def premium_status(request):
@@ -15,6 +24,8 @@ def premium_status(request):
         "old_app_chosen": OLD_APP_COOKIE in request.COOKIES and client_enabled_for(request.user),
         # Once the client is for all, installing from any page installs it
         "client_for_all": client_for_everyone(),
+        # A call, so that only a template that shows the credit asks the database
+        "polar_days": lambda: _polar_days(request),
     }
 
 

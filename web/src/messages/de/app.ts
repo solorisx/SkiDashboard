@@ -13,6 +13,7 @@ export const app: Texts<typeof english> = {
   "app.oldApp": "Zur bisherigen App",
   "app.notFound": "Diese Seite gibt es nicht.",
   "app.home": "Zu deinen Skitagen",
+  "app.polarCredit": "Mit Daten von Polar.",
   "version.ready": "Eine neue Version ist bereit.",
   "version.reload": "Neu laden",
   "nav.title": "Hauptmenü",

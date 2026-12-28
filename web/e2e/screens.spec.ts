@@ -1483,13 +1483,92 @@ const DELETED = "**/api/v1/deleted-days";
 const deletedDays = {
   connected: true,
   total: 14,
-  // From Strava, from a file, and one deleted before its day was kept
+  // From Strava, from a file, one deleted before its day was kept, and one from Polar
   items: [
     { id: 1, provider: "strava", start: "2026-01-10T08:30:00Z", strava_url: "https://www.strava.com/activities/1", deleted_on: "2026-01-14T12:00:00Z" },
     { id: 2, provider: "file", start: "2025-12-28T08:30:00Z", strava_url: null, deleted_on: "2026-01-02T12:00:00Z" },
     { id: 3, provider: "strava", start: null, strava_url: "https://www.strava.com/activities/3", deleted_on: "2025-12-20T12:00:00Z" },
+    { id: 4, provider: "polar", start: "2025-12-14T08:30:00Z", strava_url: null, deleted_on: "2025-12-19T12:00:00Z" },
   ],
 };
+
+/** The seeded account's `/me` with something else in it; `theme` again, as this answers instead of the fixture's. */
+const changeMe = (page: Page, change: object) =>
+  page.route("**/api/v1/me", async (route) => {
+    // Playwright's error would print the request headers, the session cookie among them
+    const response = await route.fetch().catch(() => {
+      throw new Error("could not fetch /api/v1/me");
+    });
+    await route.fulfill({ response, json: { ...(await response.json()), ...change } });
+  });
+
+const CREDIT = "With data from Polar.";
+
+for (const theme of ["light", "dark"] as const) {
+  test.describe(`${theme}, the credit for Polar`, () => {
+    test.use({ theme });
+    test("credit for Polar: once, at the bottom of the days and the season", async ({ page, checkScreen }) => {
+      await changeMe(page, { theme, polar_days: true });
+      for (const [path, name] of [
+        ["/app/", "polar-days"],
+        ["/app/season", "polar-season"],
+      ] as const) {
+        await page.goto(path);
+        await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
+        await expect(page.getByText(CREDIT)).toHaveCount(1);
+        await checkScreen(name);
+      }
+    });
+  });
+}
+
+for (const width of [320, 360]) {
+  test(`credit for Polar: at ${width} px and twice the text size it is above the navigation bar`, async ({ page }, info) => {
+    test.skip(info.project.name !== "phone", "sets its own window size");
+    await page.setViewportSize({ width, height: 640 });
+    await changeMe(page, { polar_days: true });
+    for (const path of ["/app/", "/app/more", "/app/feedback"]) {
+      await page.goto(path);
+      await expect(page.getByText(CREDIT)).toHaveCount(1);
+      await page.addStyleTag({ content: "html { font-size: 200% }" });
+      // Again until the screen has its answers, which make it longer
+      const under = async () => {
+        await toEnd(page);
+        const line = (await page.getByText(CREDIT).boundingBox())!;
+        return line.y + line.height - (await box(page, "nav")).y;
+      };
+      await expect.poll(under, { message: path }).toBeLessThanOrEqual(0);
+      expect(await overflow(page), path).toBeLessThanOrEqual(0);
+    }
+  });
+}
+
+test("credit for Polar: beside a map it stands under the text, and the map stays in its place", async ({ page }, info) => {
+  test.skip(info.project.name !== "desktop", "the map is beside the text from 1100 px");
+  await changeMe(page, { polar_days: true });
+  await openDay(page);
+  await expect(page.locator("[data-ready]")).toBeVisible();
+  for (const size of ["100%", "200%"]) {
+    await page.evaluate((value) => (document.documentElement.style.fontSize = value), size);
+    await expect
+      .poll(async () => {
+        await toEnd(page);
+        return Math.abs((await box(page, ".hero")).y);
+      }, { message: size })
+      // Up to a pixel of rounding, as without the credit
+      .toBeLessThanOrEqual(1);
+    const column = await box(page, "main:has(.hero) > div:last-child");
+    for (const selector of ["[data-credit]", 'a[href="/app/feedback"]']) {
+      const at = await box(page, selector);
+      expect(at.x, size).toBeGreaterThanOrEqual(column.x);
+      expect(at.y + at.height, size).toBeLessThanOrEqual(800);
+    }
+    const link = await box(page, 'a[href="/app/feedback"]');
+    const line = await box(page, "[data-credit]");
+    expect(line.y + line.height, size).toBeLessThanOrEqual(link.y + 1);
+  }
+  await page.screenshot({ path: "e2e-results/screens/polar-day-desktop.png" });
+});
 
 for (const theme of ["light", "dark"] as const) {
   test.describe(`${theme}, deleted days`, () => {
@@ -1505,7 +1584,7 @@ for (const theme of ["light", "dark"] as const) {
       await page.goto("/app/settings");
       await page.getByRole("link", { name: "Deleted days (14)" }).click();
       await expect(page.getByRole("heading", { level: 1, name: "Deleted days" })).toBeFocused();
-      await expect(page.getByText("11 older ones aren't shown.")).toBeVisible();
+      await expect(page.getByText("10 older ones aren't shown.")).toBeVisible();
       await checkScreen("deleted-days");
       const first = page.getByRole("button", { name: "Restore, deleted on 14 Jan 2026" });
       await first.press("Enter");

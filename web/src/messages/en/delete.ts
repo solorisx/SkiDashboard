@@ -4,6 +4,7 @@ export const remove = {
   "delete.open": "Delete this day",
   "delete.title": "Delete {date}?",
   "delete.text": "Its lifts and pistes no longer count.",
+  "delete.polar": "It stays at Polar and isn't imported again. Any file you added for it is deleted too. To bring it back, restore it under Settings, Deleted days. The name you gave it and rides you corrected don't come back.",
   "delete.strava":
     "It stays on Strava and isn't imported again. Any file you added for it is deleted too. To bring it back, restore it under Settings, Deleted days, and add such a file again. The name you gave it and rides you corrected don't come back.",
   "delete.file":

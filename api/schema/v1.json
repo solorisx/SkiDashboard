@@ -1465,6 +1465,10 @@
             "title": "Ended At",
             "type": "string"
           },
+          "from_polar": {
+            "title": "From Polar",
+            "type": "boolean"
+          },
           "id": {
             "title": "Id",
             "type": "integer"
@@ -1603,6 +1607,7 @@
           "season_pass",
           "season_pass_id",
           "corrected",
+          "from_polar",
           "strava_url",
           "uncovered_start"
         ],
@@ -2653,6 +2658,10 @@
             "title": "Polar",
             "type": "string"
           },
+          "polar_days": {
+            "title": "Polar Days",
+            "type": "boolean"
+          },
           "read_again": {
             "title": "Read Again",
             "type": "boolean"
@@ -2678,7 +2687,8 @@
           "current_season",
           "flags",
           "read_again",
-          "polar"
+          "polar",
+          "polar_days"
         ],
         "title": "MeOut",
         "type": "object"

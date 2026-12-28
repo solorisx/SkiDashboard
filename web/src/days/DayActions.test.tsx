@@ -43,6 +43,7 @@ const day: Day = {
   season_pass: null,
   season_pass_id: null,
   corrected: false,
+  from_polar: false,
   strava_url: "https://www.strava.com/activities/42",
   uncovered_start: null,
 };
@@ -120,6 +121,26 @@ test("a day without a Strava link: its file goes with it", async () => {
   await button(t("delete.no"));
   expect(text()).toContain(t("delete.file"));
   expect(text()).not.toContain(t("delete.strava"));
+});
+
+test.each([
+  ["without a Strava link", null],
+  ["with a Strava copy attached", day.strava_url],
+])("a day from Polar stays at Polar, %s", async (_name, strava_url) => {
+  show({ from_polar: true, strava_url });
+  await ask();
+  await button(t("delete.no"));
+  expect(text()).toContain(t("delete.polar"));
+  expect([text().includes(t("delete.strava")), text().includes(t("delete.file"))]).toEqual([false, false]);
+});
+
+test.each([true, false])("after deleting a day, from Polar (%s), the user is asked anew", async (from_polar) => {
+  const { client } = show({ from_polar });
+  const marked = vi.spyOn(client, "invalidateQueries");
+  await ask();
+  await confirm();
+  await screen.findByText(texts("day.deleted"));
+  expect(marked.mock.calls.map(([filter]) => filter?.queryKey)).toEqual(from_polar ? [["me"]] : []);
 });
 
 test.each([204, 404])("answered %i it leads to the days, says so once, and keeps nothing of the day", async (status) => {
