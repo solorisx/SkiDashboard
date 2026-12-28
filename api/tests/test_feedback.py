@@ -4,9 +4,11 @@ import logging
 import os
 import smtplib
 import socket
+import tempfile
 import threading
 import time
 from contextlib import contextmanager
+from pathlib import Path
 from unittest.mock import patch
 
 import requests
@@ -16,6 +18,7 @@ from django.core.cache import cache
 from django.test import Client, TestCase, override_settings
 
 from api import feedback
+from core import version
 from core.models import UserProfile
 
 URL = "/api/v1/feedback"
@@ -38,6 +41,8 @@ class FeedbackTestCase(TestCase):
         environment = patch.dict(os.environ, {"RAILWAY_GIT_COMMIT_SHA": "abc123"})
         environment.start()
         self.addCleanup(environment.stop)
+        self.release = Path(self.enterContext(tempfile.TemporaryDirectory())) / "release.txt"
+        self.enterContext(patch.object(version, "RELEASE_FILE", self.release))
         self.client.force_login(self.user)
 
     def post(self, client=None, agent=AGENT, **changes):
@@ -70,6 +75,17 @@ class MailTests(FeedbackTestCase):
         self.assertEqual(message.subject, f"[Slopelog] Feedback from user {self.user.pk} on /areas/3")
         self.assertEqual(message.body, self.context() + TEXT)
         self.assertEqual((message.content_subtype, message.attachments), ("plain", []))
+
+    def test_the_mail_names_release_and_commit(self):
+        self.release.write_text("1.3.2\n")
+        with patch.dict(os.environ, {"RAILWAY_GIT_COMMIT_SHA": "d0d24d30" + "a1" * 16}):
+            self.assertEqual(self.post().status_code, 204)
+        self.assertIn("\nCommit: 1.3.2 (d0d24d30)\n", mail.outbox[0].body)
+
+    def test_a_dash_without_a_commit(self):
+        with patch.dict(os.environ, {"RAILWAY_GIT_COMMIT_SHA": ""}):
+            self.assertEqual(self.post().status_code, 204)
+        self.assertIn("\nCommit: -\n", mail.outbox[0].body)
 
     def test_no_page(self):
         self.assertEqual(self.post(page=None).status_code, 204)

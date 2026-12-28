@@ -17,6 +17,7 @@ from whitenoise.middleware import WhiteNoiseMiddleware
 
 from core import client_shell, languages
 from core.models import UserProfile
+from core import version
 from core.shell_texts import SHELL_TEXTS
 
 SOURCE = Path(settings.BASE_DIR) / "web" / "index.html"
@@ -29,6 +30,8 @@ class ClientShellTests(TestCase):
         self.enterContext(mock.patch.object(client_shell, "INDEX", SOURCE))
         self.user = User.objects.create_user("lea", "lea@example.com", "pw")
         self.enterContext(override_settings(NEW_CLIENT_USER_IDS=frozenset({self.user.pk})))
+        self.release = Path(self.enterContext(tempfile.TemporaryDirectory())) / "release.txt"
+        self.enterContext(mock.patch.object(version, "RELEASE_FILE", self.release))
 
     def test_flag_off_serves_nobody(self):
         with override_settings(NEW_CLIENT_ENABLED=False):
@@ -79,6 +82,15 @@ class ClientShellTests(TestCase):
         with mock.patch.dict(os.environ, {"RAILWAY_GIT_COMMIT_SHA": "d0d24d30" + "a1" * 16}):
             head = self.client.get("/app/").content.decode().split("</head>")[0]
         self.assertIn('<meta name="app-commit" content="d0d24d30" />', head)
+
+    def test_the_page_and_the_worker_name_the_release(self):
+        self.client.force_login(self.user)
+        self.release.write_text("1.3.2\n")
+        tag = '<meta name="app-commit" content="1.3.2 (d0d24d30)" />'
+        with mock.patch.dict(os.environ, {"RAILWAY_GIT_COMMIT_SHA": "d0d24d30" + "a1" * 16}):
+            self.assertIn(tag, self.client.get("/app/").content.decode().split("</head>")[0])
+            # In the worker it is a JSON string
+            self.assertIn("1.3.2 (d0d24d30)", self.client.get("/app/sw.js").content.decode())
 
     def test_no_commit_tag_without_a_hexadecimal_commit(self):
         self.client.force_login(self.user)

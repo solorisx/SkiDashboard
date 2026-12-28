@@ -46,6 +46,11 @@ RUN mkdir -p /app/core/logs
 COPY start.sh /app/start.sh
 RUN chmod +x /app/start.sh
 
+# The release's number, for core/version.py. Without a tag or an answer the file is empty
+ARG RAILWAY_GIT_COMMIT_SHA
+RUN curl -sf -m 10 "https://github.com/solorisx/SkiDashboard.git/info/refs?service=git-upload-pack" | tr -d '\0' \
+ | sed -nE "s#^.{4}$RAILWAY_GIT_COMMIT_SHA refs/tags/v([0-9]+\.[0-9]+\.[0-9]+)(\^\{\})?\$#\1#p" | tail -n 1 > /app/release.txt || true
+
 # Default envs (override in Render/compose as needed)
 ENV DJANGO_SETTINGS_MODULE=core.settings \
     WEB_CONCURRENCY=2

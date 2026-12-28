@@ -3,8 +3,6 @@
 import hashlib
 import json
 import logging
-import os
-import re
 from pathlib import Path
 
 from django.conf import settings
@@ -21,6 +19,7 @@ from .languages import KNOWN, language_of
 from .moved import uses_new, way_back
 from .new_client import client_enabled_for, worker_enabled
 from .shell_texts import SHELL_TEXTS
+from .version import version
 
 logger = logging.getLogger(__name__)
 
@@ -59,9 +58,9 @@ def _built(language):
 
 
 def _commit_tag():
-    """The commit the app runs, for More (ADR-0018). Nothing if the hosting names none."""
-    commit = os.getenv("RAILWAY_GIT_COMMIT_SHA", "")
-    return f'<meta name="app-commit" content="{commit[:8]}" />' if re.fullmatch("[0-9a-fA-F]+", commit) else ""
+    """The release and commit the app runs, for More (ADR-0018). Nothing if the hosting names no commit."""
+    text = version()
+    return f'<meta name="app-commit" content="{text}" />' if text else ""
 
 
 def _page(language, dark=False):
