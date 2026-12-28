@@ -3,6 +3,7 @@ import { useInRouterContext } from "react-router";
 
 import { ApiError } from "../api/client";
 import { t } from "../messages";
+import { useOffline } from "../offline/state";
 import { PageUp, type Parent, Up } from "./up";
 
 export const action =
@@ -104,6 +105,9 @@ export function Failed({
   page?: boolean;
   texts?: { gone?: string; plan?: string };
 }) {
+  const { down } = useOffline();
+  // A page that is never stored, while the server may be starting: it is asked for again once it answers
+  if (down === "waiting" && error instanceof ApiError && error.status >= 502 && error.status <= 504) return <Loading />;
   const gone = error instanceof ApiError && error.status === 404 ? texts.gone : undefined;
   const plan = error instanceof ApiError && error.code === "plan_limit" ? texts.plan : undefined;
   // From offline/store.ts: neither the server nor the device has an answer

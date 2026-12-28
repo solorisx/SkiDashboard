@@ -1,7 +1,9 @@
+import { QueryObserver } from "@tanstack/react-query";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 
 import { api, type ApiError, live, session } from "../api/client";
 import { signedInAs } from "../api/imports";
+import { createQueryClient } from "../app/queryClient";
 import { offline } from "./state";
 import { ASK_MS, dropOlder, keep, LIMIT, MAX_AGE_MS, MOST_OF_SEASONS, SHAPE, stored as lookUp, sweep, WAIT_MS } from "./store";
 import { cacheOf, claim, MARK, wipe } from "./wipe";
@@ -84,6 +86,13 @@ afterEach(async () => {
   // Back online, so that nothing goes on asking
   server = online(1, "live");
   if (offline.now().down) await api.GET("/api/v1/me").catch(() => {});
+  // A question left open is given up
+  await vi.advanceTimersByTimeAsync(20_000);
+  // The last answer lies in the past of the next test: a fresh one would excuse its 502s
+  vi.setSystemTime(new Date("2026-01-01T00:00:00Z"));
+  localStorage.clear();
+  await claim(1, false);
+  await api.GET("/api/v1/me").catch(() => {});
   await settle();
   vi.useRealTimers();
   vi.restoreAllMocks();
@@ -413,7 +422,7 @@ test("a silent server: the stored answer after 5 seconds; the late one is stored
   expect(through).not.toHaveBeenCalled();
   await vi.advanceTimersByTimeAsync(1);
   expect(through).toHaveBeenCalledWith(["live"]);
-  expect(offline.now().down).toBe("server");
+  expect(offline.now().down).toBe("waiting");
   release!(answerOf(1, ["late"]));
   await settle();
   expect(await (await all.get(cacheOf("1"))!.match(at(DAYS)))!.json()).toEqual(["late"]);
@@ -457,16 +466,401 @@ test("slow, and nothing is stored: it is waited for", async () => {
   expect(offline.now().down).toBeNull();
 });
 
-test("nothing stored: fails as ever at first, then says so", async () => {
+test("nothing stored, no network: fails as ever at first, then says so", async () => {
   server = noNetwork;
   await expect(read()).rejects.toThrow("Failed to fetch");
   await expect(read()).rejects.toMatchObject({ status: 0, code: "offline" });
-  server = async () => new Response("", { status: 503 });
+});
+
+const gateway = (status = 502) => async () => new Response("", { status });
+/** The server is silent or answers for the proxy; `/me` is stored, and so are the days. */
+async function started() {
+  await api.GET("/api/v1/me");
+  await read();
+  // Long enough after an answer for a 502 to say something about the server
+  await vi.advanceTimersByTimeAsync(10_000);
+  asked.length = 0;
+}
+const TICK = 5000;
+const ticks = (count: number) => vi.advanceTimersByTimeAsync(TICK * count);
+
+test.each([
+  ["502", gateway(502)],
+  ["503", gateway(503)],
+  ["504", gateway(504)],
+  ["silence", silent],
+])("%s: the stored days as soon as ever, connecting; unreachable after 12 ticks and not 11", async (_, answered) => {
+  await started();
+  server = answered;
+  const through = vi.fn<(data: unknown) => void>();
+  void read().then(through);
+  await vi.advanceTimersByTimeAsync(answered === silent ? WAIT_MS : 0);
+  expect(through).toHaveBeenCalledWith(["live"]);
+  expect(offline.now().down).toBe("waiting");
+  await ticks(11);
+  expect(offline.now().down).toBe("waiting");
+  await ticks(1);
+  expect(offline.now().down).toBe("server");
+});
+
+test("while the page is hidden nothing is asked and nothing counted", async () => {
+  await started();
+  server = gateway();
+  await read();
+  await ticks(6);
+  const seen = vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
+  asked.length = 0;
+  await ticks(30);
+  expect(asked).toEqual([]);
+  expect(offline.now().down).toBe("waiting");
+  seen.mockReturnValue("visible");
+  await ticks(5);
+  expect(offline.now().down).toBe("waiting");
+  await ticks(1);
+  expect(offline.now().down).toBe("server");
+});
+
+test("each new wait counts from the start", async () => {
+  await started();
+  server = gateway();
+  await read();
+  await ticks(8);
+  server = online(1, "live");
+  await ticks(1);
+  expect(offline.now().down).toBeNull();
+  await ticks(2);
+  server = gateway();
+  await read();
+  await ticks(11);
+  expect(offline.now().down).toBe("waiting");
+});
+
+test.each([502, 503, 504])("nothing stored, %i and then an answer: held, sent once more, nothing fails", async (status) => {
+  server = gateway(status);
+  const through = vi.fn<(data: unknown) => void>();
+  const failed = vi.fn<(error: unknown) => void>();
+  void read().then(through, failed);
+  await ticks(3);
+  expect(offline.now().down).toBe("waiting");
+  expect([through.mock.calls, failed.mock.calls]).toEqual([[], []]);
+  asked.length = 0;
+  server = online(1, "fresh");
+  await ticks(1);
+  expect(through).toHaveBeenCalledExactlyOnceWith(["fresh"]);
+  expect(failed).not.toHaveBeenCalled();
+  expect(asked).toEqual(["/api/v1/me", DAYS]);
+  expect(offline.now().down).toBeNull();
+  expect(back).toHaveBeenCalledOnce();
+});
+
+test("a held request fails once the server is called unreachable, or the network is gone", async () => {
+  server = gateway();
+  const first = read().catch((error: unknown) => error);
+  await ticks(11);
+  await ticks(1);
+  expect(await first).toMatchObject({ status: 0, code: "server" });
+  // A later one while it is unreachable fails as ever
   await expect(read()).rejects.toMatchObject({ status: 0, code: "server" });
-  server = silent;
-  const result = read().catch((error: unknown) => error);
+  server = online(1, "live");
+  await ticks(6);
+  await ticks(2);
+  server = gateway();
+  const second = read().catch((error: unknown) => error);
+  await settle();
+  server = noNetwork;
+  await ticks(1);
+  expect(await second).toMatchObject({ status: 0, code: "offline" });
+});
+
+test("a held request that the screen gives up is let go, and not sent again", async () => {
+  server = gateway();
+  const controller = new AbortController();
+  const result = api.GET(DAYS, { signal: controller.signal }).catch((error: unknown) => error);
+  await settle();
+  controller.abort(new Error("left"));
+  expect(await result).toEqual(new Error("left"));
+  asked.length = 0;
+  server = online(1, "live");
+  await ticks(1);
+  expect(asked).toEqual(["/api/v1/me"]);
+});
+
+const ADDRESSES = ["days", "areas", "season", "seasons", "trips", "badges"].map((name) => `/api/v1/${name}` as typeof DAYS);
+/** Six addresses on the screen, and `back` asks for all again, as the app does; `/days` always answers 502. */
+test.each([
+  ["stored", true],
+  ["not stored", false],
+])("A: one address alone goes on failing, %s: no round without end", async (_, isStored) => {
+  if (isStored) await started();
+  const quick = online(1, "live");
+  // The refusal comes first, the answers of the others after it
+  server = async (request) => {
+    if (request.url.endsWith("/days")) return new Response("", { status: 502 });
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    return quick(request);
+  };
+  // As TanStack Query: one that is still waited for isn't asked a second time
+  const open = new Set<string>();
+  const readAll = () =>
+    ADDRESSES.filter((path) => !open.has(path)).forEach((path) => {
+      open.add(path);
+      void api.GET(path).catch(() => {}).finally(() => open.delete(path));
+    });
+  back.mockImplementation(readAll);
+  asked.length = 0;
+  readAll();
+  await vi.advanceTimersByTimeAsync(120_000);
+  expect(back.mock.calls.length).toBeLessThanOrEqual(1);
+  expect(asked.filter((path) => path === DAYS).length).toBeLessThanOrEqual(6);
+  // Not many more than the addresses themselves
+  expect(asked.length).toBeLessThanOrEqual(29);
+  expect(offline.now().down).toBeNull();
+  back.mockReset();
+});
+
+test("A: within 10 seconds of an answer a 502 is its address's own, later the server's", async () => {
+  await api.GET("/api/v1/me");
+  server = gateway();
+  await vi.advanceTimersByTimeAsync(9999);
+  expect((await api.GET(DAYS).catch((error: ApiError) => error.status)) as unknown).toBe(502);
+  expect(offline.now().down).toBeNull();
+  await vi.advanceTimersByTimeAsync(1);
+  void read().catch(() => {});
+  await settle();
+  expect(offline.now().down).toBe("waiting");
+});
+
+/** As the browser fails a request, `after` so long. */
+const fails = (after: number) => () => new Promise<Response>((_, reject) => setTimeout(reject, after, new TypeError("Failed to fetch")));
+
+test.each([3000, 9000])("B: a question that fails after %i ms says nothing of the network", async (after) => {
+  await started();
+  server = gateway();
+  await read();
+  server = fails(after);
+  await ticks(1);
+  await vi.advanceTimersByTimeAsync(after);
+  expect(offline.now().down).toBe("waiting");
+});
+
+test.each([
+  ["at once", 10, true],
+  ["without a network, though late", 3000, false],
+])("B: a question that fails %s: offline", async (_, after, onLine) => {
+  await started();
+  server = gateway();
+  await read();
+  vi.spyOn(navigator, "onLine", "get").mockReturnValue(onLine);
+  server = fails(after);
+  await ticks(1);
+  await vi.advanceTimersByTimeAsync(after);
+  expect(offline.now().down).toBe("offline");
+});
+
+test("B: a screen's request that fails after 3 seconds counts as a 502", async () => {
+  await started();
+  server = fails(3000);
+  const through = read();
+  await vi.advanceTimersByTimeAsync(3000);
+  expect(await through).toEqual(["live"]);
+  expect(offline.now().down).toBe("waiting");
+});
+
+test("C: nothing stored, silent, a 502 after 8 seconds: connecting from 5 on, then the page by itself", async () => {
+  server = () => new Promise((resolve) => setTimeout(() => resolve(new Response("", { status: 502 })), 8000));
+  const through = vi.fn<(data: unknown) => void>();
+  const failed = vi.fn<(error: unknown) => void>();
+  void read().then(through, failed);
   await vi.advanceTimersByTimeAsync(WAIT_MS);
-  expect(await result).toMatchObject({ status: 0, code: "server" });
+  expect(offline.now().down).toBe("waiting");
+  await vi.advanceTimersByTimeAsync(3000);
+  expect([through.mock.calls, failed.mock.calls]).toEqual([[], []]);
+  server = online(1, "fresh");
+  await ticks(1);
+  await settle();
+  expect(through).toHaveBeenCalledExactlyOnceWith(["fresh"]);
+  expect(failed).not.toHaveBeenCalled();
+});
+
+test("C: nothing stored and 502s after 6 seconds each: the page by itself once the server is up", async () => {
+  let up = false;
+  const quick = online(1, "fresh");
+  server = (request) => (up ? quick(request) : new Promise((resolve) => setTimeout(() => resolve(new Response("", { status: 502 })), 6000)));
+  const through = vi.fn<(data: unknown) => void>();
+  const failed = vi.fn<(error: unknown) => void>();
+  void read().then(through, failed);
+  await vi.advanceTimersByTimeAsync(30_000);
+  up = true;
+  await vi.advanceTimersByTimeAsync(15_000);
+  expect(through).toHaveBeenCalledExactlyOnceWith(["fresh"]);
+  expect(failed).not.toHaveBeenCalled();
+});
+
+test("C: silent for good: unreachable after the 60 seconds", async () => {
+  server = silent;
+  const result = vi.fn<(error: unknown) => void>();
+  void read().catch(result);
+  await vi.advanceTimersByTimeAsync(WAIT_MS + TICK * 11);
+  expect(result).not.toHaveBeenCalled();
+  await ticks(1);
+  expect(result.mock.calls[0]![0]).toMatchObject({ status: 0, code: "server" });
+});
+
+/** `/days` is never answered the first `lost` times; the rest is answered. */
+function losing(lost: number) {
+  const quick = online(1, "live");
+  let left = lost;
+  server = (request) => (request.url.endsWith("/days") && left-- > 0 ? silent() : quick(request));
+}
+
+test("D: a lost request is sent again 5 seconds after the server answered, and the page shows", async () => {
+  losing(1);
+  const through = vi.fn<(data: unknown) => void>();
+  void read().then(through);
+  // The wait begins at 5 seconds, `/me` answers at 10
+  await vi.advanceTimersByTimeAsync(WAIT_MS * 3 - 1);
+  expect(asked).toEqual([DAYS, "/api/v1/me"]);
+  await vi.advanceTimersByTimeAsync(1);
+  expect(asked).toEqual([DAYS, "/api/v1/me", DAYS]);
+  expect(through).toHaveBeenCalledExactlyOnceWith(["live"]);
+});
+
+test("D: not sent again when the first one answers before", async () => {
+  let release: ((response: Response) => void) | undefined;
+  const quick = online(1, "live");
+  server = (request) => (request.url.endsWith("/days") ? new Promise((resolve) => (release = resolve)) : quick(request));
+  const through = vi.fn<(data: unknown) => void>();
+  void read().then(through);
+  await vi.advanceTimersByTimeAsync(WAIT_MS * 2 + 1000);
+  release!(answerOf(1, ["slow"]));
+  await vi.advanceTimersByTimeAsync(ASK_MS);
+  expect(through).toHaveBeenCalledExactlyOnceWith(["slow"]);
+  expect(asked.filter((path) => path === DAYS)).toHaveLength(1);
+});
+
+test("D: both silent: no third, also after more answers", async () => {
+  losing(Infinity);
+  void read().catch(() => {});
+  await vi.advanceTimersByTimeAsync(WAIT_MS * 3);
+  await api.GET("/api/v1/me");
+  await vi.advanceTimersByTimeAsync(ASK_MS);
+  expect(asked.filter((path) => path === DAYS)).toHaveLength(2);
+});
+
+test("D: also where another address had answered meanwhile", async () => {
+  losing(1);
+  const through = vi.fn<(data: unknown) => void>();
+  void read().then(through);
+  await read("/api/v1/areas");
+  await vi.advanceTimersByTimeAsync(WAIT_MS * 2);
+  expect(through).toHaveBeenCalledExactlyOnceWith(["live"]);
+  expect(offline.now().down).toBeNull();
+});
+
+/** The app's own queries, with their retries and what `back` asks for again. */
+function asApp() {
+  const client = createQueryClient();
+  const real = offline.back;
+  offline.back = () => {
+    back();
+    real();
+  };
+  const watch = (path: typeof DAYS) => {
+    const observer = new QueryObserver(client, { queryKey: [path], queryFn: async () => (await api.GET(path)).data ?? null });
+    observer.subscribe(() => {});
+    return observer;
+  };
+  return { client, watch };
+}
+
+test.each([6000, 12_000, 14_900])("one address alone refuses after %i ms: its error, and no wait after wait", async (after) => {
+  const quick = online(1, "live");
+  server = (request) =>
+    request.url.endsWith("/days") ? new Promise((resolve) => setTimeout(() => resolve(new Response("", { status: 502 })), after)) : quick(request);
+  const { client, watch } = asApp();
+  watch("/api/v1/me" as typeof DAYS);
+  watch("/api/v1/areas" as typeof DAYS);
+  const days = watch(DAYS);
+  await vi.advanceTimersByTimeAsync(600_000);
+  expect(asked.filter((path) => path === DAYS).length).toBeLessThanOrEqual(10);
+  expect(days.getCurrentResult().error).toMatchObject({ status: 502 });
+  expect(offline.now().down).toBeNull();
+  expect(back.mock.calls.length).toBeLessThanOrEqual(3);
+  client.clear();
+});
+
+test("a starting server, 502 to everything for 40 seconds: the page by itself", async () => {
+  server = gateway();
+  const { client, watch } = asApp();
+  watch("/api/v1/me" as typeof DAYS);
+  const days = watch(DAYS);
+  await vi.advanceTimersByTimeAsync(40_000);
+  expect(days.getCurrentResult().status).toBe("pending");
+  server = online(1, "fresh");
+  await vi.advanceTimersByTimeAsync(TICK);
+  expect(days.getCurrentResult().data).toEqual(["fresh"]);
+  client.clear();
+});
+
+test("never two questions open; one without an answer is replaced after 20 seconds", async () => {
+  await started();
+  server = silent;
+  const shown = read();
+  await vi.advanceTimersByTimeAsync(WAIT_MS);
+  await shown;
+  asked.length = 0;
+  const signals: AbortSignal[] = [];
+  server = (request) => {
+    signals.push(request.signal);
+    return new Promise(() => {});
+  };
+  window.dispatchEvent(new Event("online"));
+  window.dispatchEvent(new Event("online"));
+  await ticks(3);
+  expect(asked).toEqual(["/api/v1/me"]);
+  expect(signals[0]!.aborted).toBe(false);
+  await ticks(2);
+  expect(asked).toHaveLength(2);
+  expect(signals[0]!.aborted).toBe(true);
+  expect(offline.now().down).toBe("waiting");
+});
+
+test("offline: at once, asked every 30 seconds; then a 502: connecting", async () => {
+  await started();
+  server = noNetwork;
+  await read();
+  expect(offline.now().down).toBe("offline");
+  asked.length = 0;
+  await ticks(5);
+  expect(asked).toEqual([]);
+  server = gateway();
+  await ticks(1);
+  expect(asked).toEqual(["/api/v1/me"]);
+  expect(offline.now().down).toBe("waiting");
+  await ticks(11);
+  expect(offline.now().down).toBe("waiting");
+  await ticks(1);
+  expect(offline.now().down).toBe("server");
+});
+
+test("unreachable stays through more 502s; the first real answer ends it, once", async () => {
+  await started();
+  server = gateway();
+  await read();
+  await ticks(12);
+  asked.length = 0;
+  await ticks(12);
+  await read();
+  expect(offline.now().down).toBe("server");
+  expect(asked.filter((path) => path.endsWith("/me"))).toHaveLength(2);
+  expect(back).not.toHaveBeenCalled();
+  server = online(1, "fresh");
+  await ticks(6);
+  expect(offline.now().down).toBeNull();
+  expect(back).toHaveBeenCalledOnce();
+  asked.length = 0;
+  await ticks(12);
+  expect(asked).toEqual([]);
 });
 
 test("back: asked every 30 seconds while the page is seen, and when the network returns", async () => {
@@ -489,6 +883,20 @@ test("back: asked every 30 seconds while the page is seen, and when the network 
   expect(offline.now()).toEqual({ down: null, oldest: {} });
   await vi.advanceTimersByTimeAsync(ASK_MS * 3);
   expect(asked).toHaveLength(2);
+});
+
+test("a question that is refused is an answer too", async () => {
+  await api.GET("/api/v1/me");
+  await settle();
+  vi.spyOn(session, "ended").mockImplementation(() => {});
+  const { navigation } = await import("../api/client");
+  vi.spyOn(navigation, "assign").mockImplementation(() => {});
+  server = noNetwork;
+  await read().catch(() => {});
+  server = async () => answerOf(null, {}, 401);
+  window.dispatchEvent(new Event("online"));
+  await settle();
+  expect(offline.now().down).toBeNull();
 });
 
 test("a 401 in the background ends the state too, so that it is asked for and answered", async () => {

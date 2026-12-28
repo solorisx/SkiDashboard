@@ -7,6 +7,7 @@ import { ApiError, navigation, session } from "../api/client";
 import { meQuery } from "../api/me";
 import { t } from "../messages";
 import { t as settingsText } from "../messages/settings";
+import { offline } from "../offline/state";
 import { fakeDevice } from "./fakeDevice";
 import { createQueryClient } from "./queryClient";
 import { routes } from "./routes";
@@ -360,6 +361,21 @@ test.each([
   );
   expect(await screen.findByRole("heading", { level: 1, name: t(text) })).toBeDefined();
   expect(screen.getByRole("button", { name: t("app.retry") })).toBeDefined();
+});
+
+test("while the server is waited for, the line is above Loading", async () => {
+  vi.stubGlobal("fetch", () => new Promise<Response>(() => {}));
+  client = createQueryClient();
+  render(
+    <QueryClientProvider client={client}>
+      <RouterProvider router={createMemoryRouter(routes)} />
+    </QueryClientProvider>,
+  );
+  expect(screen.queryByText("Connecting to Slopelog…")).toBeNull();
+  act(() => offline.set({ down: "waiting", oldest: {} }));
+  const line = await screen.findByText("Connecting to Slopelog…");
+  expect(line.compareDocumentPosition(screen.getByText(t("app.loading"))) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  act(() => offline.set({ down: null, oldest: {} }));
 });
 
 const settings = {

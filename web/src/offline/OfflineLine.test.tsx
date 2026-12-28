@@ -49,6 +49,10 @@ test("says since when, in the device's time zone, and only once that there is no
   act(() => offline.set({ down: "server", oldest }));
   await act(() => router.navigate("/"));
   expect(container.textContent).toBe("Can't reach Slopelog · data from 01:05");
+  act(() => offline.set({ down: "waiting", oldest }));
+  expect(container.textContent).toBe("Connecting to Slopelog… · data from 01:05");
+  expect(container.querySelector("svg")).toBeNull();
+  expect(screen.getByRole("status").textContent).toBe("Connecting to Slopelog…");
   act(() => offline.set({ down: null, oldest }));
   expect(container.textContent).toBe("Showing data from 01:05");
   expect(container.querySelector("svg")).toBeNull();
@@ -61,4 +65,21 @@ test.each([
   const error = new ApiError(0, { code, message: code, fields: [] });
   render(<Failed error={error} retry={() => {}} />);
   expect(screen.getByRole("alert").textContent).toBe(text + t("app.retry"));
+});
+
+test("a page that is never stored shows as loading while the server is waited for, then says what is wrong", () => {
+  const error = new ApiError(502);
+  const { container } = render(<Failed error={error} retry={() => {}} />);
+  expect(screen.getByRole("alert")).toBeDefined();
+  act(() => offline.set({ down: "waiting", oldest: {} }));
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(container.textContent).toBe(t("app.loading"));
+  act(() => offline.set({ down: "server", oldest: {} }));
+  expect(screen.getByRole("alert").textContent).toBe(t("app.error") + t("app.retry"));
+});
+
+test.each([500, 0])("while waiting another failure still shows: %i", (status) => {
+  offline.set({ down: "waiting", oldest: {} });
+  render(<Failed error={new ApiError(status)} retry={() => {}} />);
+  expect(screen.getByRole("alert")).toBeDefined();
 });
