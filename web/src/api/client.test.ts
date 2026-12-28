@@ -1,6 +1,6 @@
 import { expect, test, vi } from "vitest";
 
-import { api, ApiError, navigation, signInUrl } from "./client";
+import { api, ApiError, live, navigation, signInUrl } from "./client";
 import { cacheOf } from "../offline/wipe";
 
 function answer(status: number, body: string) {
@@ -54,7 +54,8 @@ async function wiped(path: "/api/v1/me" | "/api/v1/areas", status: number, body 
   const atSignIn: unknown[] = [];
   vi.spyOn(navigation, "assign").mockImplementation(() => void atSignIn.push(left()));
   answer(status, body);
-  await api.GET(path).catch(() => {});
+  // With nothing stored the app holds a request that the proxy refused (offline/store.ts): the client alone here
+  await api.GET(path, status >= 502 && status <= 504 ? { fetch: live } : {}).catch(() => {});
   return { left: left(), atSignIn };
 }
 
