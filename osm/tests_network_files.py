@@ -4,9 +4,11 @@ import json
 import sys
 import tempfile
 from datetime import date
+from importlib import import_module
 from pathlib import Path
 from unittest.mock import patch
 
+from django.apps import apps
 from django.contrib.auth.models import User
 from django.core.cache import cache
 from django.db import connection, transaction
@@ -104,6 +106,35 @@ class NewestMigration(TestCase):
             network_files.digest(),
             "A network file changed: add a migration that loads them (docs/dev-guide.md)",
         )
+
+
+class PassNetworks2026(TestCase):
+    """The migration that loads TopCard, Magic Pass and Tirol Snowcard."""
+
+    def migrate(self):
+        import_module("osm.migrations.0030_load_pass_networks").forward(apps, None)
+
+    def test_a_database_without_a_map_gets_no_networks(self):
+        self.migrate()
+        self.assertFalse(SkiAreaNetwork.objects.exists())
+
+    def test_it_ends_what_is_not_listed_and_a_second_run_changes_nothing(self):
+        network = SkiAreaNetwork.objects.create(name="Topcard")
+        listed_area, other = make_covered_area("Pischa"), make_covered_area("Pischa")
+        jump = make_covered_area("Jump")
+        SkiArea.objects.filter(pk=listed_area.pk).update(osm_id=601299503)
+        SkiArea.objects.filter(pk=jump.pk).update(osm_id=1018289508)
+        for area in (listed_area, other, jump):
+            add(network, area, date(2024, 11, 1))
+        self.migrate()
+        found = SkiAreaNetworkMember.objects.filter(ski_area_network=network).order_by("pk")
+        self.assertEqual(
+            list(found.values_list("member_id", "valid_from", "valid_to")),
+            [(listed_area.pk, date(2024, 11, 1), None), (other.pk, date(2024, 11, 1), EVE)],
+        )
+        before = stored()
+        self.migrate()
+        self.assertEqual(stored(), before)
 
 
 class Format(Files, TestCase):
