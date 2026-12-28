@@ -7,7 +7,7 @@ never_members = [1155757094, 391762114, 10495018]
 from = 2026-10-01
 source = "https://www.ikonpass.com/en/destinations"
 read = 2026-12-28
-note = "Days shared by several areas stand at each of them: 7 for Aspen Snowmass, Chamonix, Coronet Peak with The Remarkables and Mt Hutt, Dolomiti Superski, Grandvalira, Ischgl, Killington-Pico, Kitzbühel, Shiga Kogen, SkiBig3, St. Moritz, Valle d'Aosta, and Alta with Snowbird. Not stored: reservations (Deer Valley), that Big Sky is without its tram, and the days without access to the Bonus Mountains (26-30 Dec, 16-17 Jan, 13-14 Feb). The source gives the Dolomiti dates without a year. Left out as not named: Les Contamines, Languard, Müsella, Samedan, Antagnod, Brusson, Champorcher and Gressoney-Saint-Jean."
+note = "Days shared by several areas stand at each of them: 7 for Aspen Snowmass, Chamonix, Coronet Peak with The Remarkables and Mt Hutt, Dolomiti Superski, Grandvalira, Ischgl, Killington-Pico, Kitzbühel, Shiga Kogen, SkiBig3, St. Moritz, Valle d'Aosta, and Alta with Snowbird. Not stored: reservations (Deer Valley), that Big Sky is without its tram, and the days without access to the Bonus Mountains (26-30 Dec, 16-17 Jan, 13-14 Feb). The source gives the Dolomiti dates without a year. La Rosière is in, as the source names \"La Thuile - Espace San Bernardo\". Les Contamines lies inside the outline used for Megève, so it counts too. Left out as not named: Languard, Müsella, Samedan, Antagnod, Brusson, Champorcher and Gressoney-Saint-Jean."
 areas = [
   { osm = 461239598, area = "Arapahoe Basin", entry = "Arapahoe Basin" },
   { osm = 682224991, area = "Big Bear Mountain Resort", entry = "Big Bear Mountain Resort" },
@@ -66,6 +66,9 @@ areas = [
   { osm = 15532831, area = "Val Comelico - Padola", entry = "Dolomiti Superski", days = 7, from = 2026-11-15, to = 2027-04-15 },
   { osm = 179150279, area = "Prà delle Nasse DX", entry = "Dolomiti Superski", days = 7, from = 2026-11-15, to = 2027-04-15 },
   { osm = 6990942, area = "Cortina d'Ampezzo", entry = "Dolomiti Superski", days = 7, from = 2026-11-15, to = 2027-04-15 },
+  { osm = 23068860, area = "Cortina Tofane", entry = "Dolomiti Superski", days = 7, from = 2026-11-15, to = 2027-04-15 },
+  # The same place on a map from before 11 December 2026: one of the two is known
+  { osm = 475486813, area = "Cortina Tofane", entry = "Dolomiti Superski", days = 7, from = 2026-11-15, to = 2027-04-15 },
   { osm = 475486812, area = "Cristallo - Faloria", entry = "Dolomiti Superski", days = 7, from = 2026-11-15, to = 2027-04-15 },
   { osm = 13798380, area = "Lagazuoi - 5 Torri", entry = "Dolomiti Superski", days = 7, from = 2026-11-15, to = 2027-04-15 },
   { osm = 601129022, area = "San Vito di Cadore", entry = "Dolomiti Superski", days = 7, from = 2026-11-15, to = 2027-04-15 },
@@ -168,6 +171,7 @@ areas = [
   { osm = 540681046, area = "Zermatt - Breuil-Cervinia", entry = "Valle d'Aosta; Zermatt Matterhorn", days = 7, from = 2026-11-01, to = 2027-05-31 },
   { osm = 447819146, area = "Courmayeur", entry = "Valle d'Aosta", days = 7, from = 2026-11-01, to = 2027-05-31 },
   { osm = 542214331, area = "La Thuile", entry = "Valle d'Aosta", days = 7, from = 2026-11-01, to = 2027-05-31 },
+  { osm = 542214330, area = "La Rosière", entry = "Valle d'Aosta", days = 7, from = 2026-11-01, to = 2027-05-31 },
   { osm = 45409596, area = "Monterosa Ski", entry = "Valle d'Aosta", days = 7, from = 2026-11-01, to = 2027-05-31 },
   { osm = 45147901, area = "Pila", entry = "Valle d'Aosta", days = 7, from = 2026-11-01, to = 2027-05-31 },
   { osm = 533579023, area = "密苑云顶乐园", entry = "Yunding Snow Park", days = 7 },

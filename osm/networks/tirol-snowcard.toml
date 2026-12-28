@@ -1,5 +1,6 @@
 name = "Tirol Snowcard"
 first_day = 2026-10-01
+never_members = [9262158, 1353981911]  # Oberwangen in Switzerland, World Cup slope in Garmisch
 
 [[list]]
 from = 2026-10-01

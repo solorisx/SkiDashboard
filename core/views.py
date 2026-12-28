@@ -1,4 +1,4 @@
-from datetime import timedelta
+from datetime import date, timedelta
 from itertools import groupby
 import io
 import json
@@ -173,8 +173,11 @@ def _by_country(ski_areas):
     return [(name or _("Other"), list(areas)) for name, areas in groupby(ordered, key=name_of)]
 
 
-def _passes(season_start, season_end):
-    """The passes for several areas with their areas of that season, both by name. One query with a warm cache."""
+def _passes(season_start, season_end, today):
+    """The passes for several areas with their areas of that season, both by name. One query with a warm cache.
+
+    An area that has ended is left out, but a pass that has ended as a whole keeps the areas of its last day.
+    """
     covered = {area["id"]: area for area in _covered_areas()}
     # The periods of ``SkiAreaNetwork.list_members_array``, for all networks at once. A period that ends before it
     # starts holds no day
@@ -185,12 +188,16 @@ def _passes(season_start, season_end):
         )
         .exclude(valid_to__lt=F("valid_from"))
         .order_by("ski_area_network__name", F("valid_from").asc(nulls_first=True), "member__name", "member_id")
-        .values_list("ski_area_network__name", "member_id", "member__name", "member__country", "max_days")
+        .values_list("ski_area_network__name", "member_id", "member__name", "member__country", "max_days", "valid_to")
     )
+    ends = {}
+    for pass_name, *_rest, last in members:
+        ends[pass_name] = max(ends.get(pass_name, date.min), last or date.max)
+    members = [row for row in members if (row[-1] or date.max) >= min(today, ends[row[0]])]
     outlines = cached_polygon_of(member_id for _, member_id, *_ in members)
     passes = {}
     own = set()  # rows of a member of their own: their limit counts, as days are put on the outline
-    for pass_name, area_id, name, country, max_days in members:
+    for pass_name, area_id, name, country, max_days, _last in members:
         # A member whose outline is in the public list is shown as that
         area = covered.get(outlines.get(area_id)) or {
             "id": area_id,
@@ -218,8 +225,9 @@ def _passes(season_start, season_end):
 @require_http_methods(["GET", "HEAD"])
 def coverage_passes(request):
     """Public list of the season passes for several areas, with their areas in the season that holds today."""
-    start, end = get_season_dates_containing(user_today())
-    context = {"passes": _passes(start.date(), end.date()), "season": f"{start.year}/{end.year % 100:02d}"}
+    today = user_today()
+    start, end = get_season_dates_containing(today)
+    context = {"passes": _passes(start.date(), end.date(), today), "season": f"{start.year}/{end.year % 100:02d}"}
     return render(request, "base/coverage_passes.html", context)
 
 

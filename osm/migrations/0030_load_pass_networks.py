@@ -2,14 +2,17 @@
 
 from django.db import migrations
 
+from activities.celery import limit_web_publishes
 from osm.network_files import load
 
-NETWORK_FILES_DIGEST = "26b6f893d9282615f3d5fb437d4c17d255dce9f024ddcfb0d9adb6307ac0ddc8"
+NETWORK_FILES_DIGEST = "2f4727293e714bf737c3e6847a518967ba677436eac0761aca740899bff7ea51"
 
 
 def forward(apps, schema_editor):
     # A new database has no map yet: the networks would be created without any area
     if apps.get_model("osm", "SkiArea").objects.exists():
+        # Without limits, a broker that accepts the connection and stays silent would hold up the deploy for good
+        limit_web_publishes()
         load(apps)
 
 

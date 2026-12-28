@@ -4,6 +4,7 @@ import json
 import sys
 import tempfile
 import tomllib
+from collections import Counter
 from datetime import date
 from importlib import import_module
 from pathlib import Path
@@ -110,11 +111,22 @@ class NewestMigration(TestCase):
         )
 
 
-class PassNetworks2026(TestCase):
-    """The migration that loads TopCard, Magic Pass and Tirol Snowcard."""
+class LoadsPassNetworks(TestCase):
+    """The migration that loads the files of the repository."""
+
+    def setUp(self):
+        # It changes the settings of the whole process
+        self.migration = import_module("osm.migrations.0030_load_pass_networks")
+        patcher = patch.object(self.migration, "limit_web_publishes")
+        self.limit = patcher.start()
+        self.addCleanup(patcher.stop)
 
     def migrate(self):
-        import_module("osm.migrations.0030_load_pass_networks").forward(apps, None)
+        self.migration.forward(apps, None)
+
+
+class PassNetworks2026(LoadsPassNetworks):
+    """TopCard, Magic Pass and Tirol Snowcard."""
 
     def test_a_database_without_a_map_gets_no_networks(self):
         self.migrate()
@@ -134,9 +146,56 @@ class PassNetworks2026(TestCase):
             list(found.values_list("member_id", "valid_from", "valid_to")),
             [(listed_area.pk, date(2024, 11, 1), None), (other.pk, date(2024, 11, 1), EVE)],
         )
+        self.limit.assert_called_once_with()
         before = stored()
         self.migrate()
         self.assertEqual(stored(), before)
+
+    def test_an_area_that_was_never_on_the_pass_goes_also_without_an_outline(self):
+        network = SkiAreaNetwork.objects.create(name="Tirol Snowcard")
+        ended = make_covered_area("Embergeralm")
+        add(network, ended, date(2024, 11, 1))
+        for osm in (9262158, 1353981911):
+            area = SkiArea.objects.create(osm_id=osm, name="Never")
+            add(network, area, date(2024, 11, 1), date(2025, 4, 30))
+            add(network, area, date(2025, 11, 1))
+        self.migrate()
+        self.assertEqual(rows(network), [("Embergeralm", date(2024, 11, 1), date(2026, 9, 30), 365)])
+
+
+OCTOBER, NOVEMBER = date(2026, 10, 1), date(2026, 11, 1)
+# {file: {(days, first day, last day): areas}}
+COUNTS = {
+    "epic-pass": {
+        (365, OCTOBER, None): 45,
+        (7, OCTOBER, None): 17,
+        (5, OCTOBER, None): 13,
+        (5, OCTOBER, date(2027, 5, 15)): 6,
+        (5, OCTOBER, date(2027, 5, 2)): 1,
+        (5, date(2026, 10, 10), date(2027, 5, 2)): 3,
+    },
+    "ikon-pass": {
+        (365, OCTOBER, None): 22,
+        (7, OCTOBER, None): 99,
+        (7, NOVEMBER, date(2027, 5, 31)): 6,
+        (7, date(2026, 11, 15), date(2027, 4, 15)): 41,  # one place under its old and its new id
+        (2, OCTOBER, None): 13,
+    },
+    "magic-pass": {(365, date(2026, 5, 1), None): 97, (365, NOVEMBER, date(2027, 4, 30)): 2},
+    "tirol-snowcard": {(365, OCTOBER, date(2027, 5, 15)): 80},
+    "topcard": {(365, NOVEMBER, None): 7, (3, NOVEMBER, date(2027, 4, 30)): 11},
+}
+
+
+class TermsOfTheFiles(TestCase):
+    """How many areas each file has with which days and dates: a slip in one row shows here."""
+
+    def test_the_areas_by_days_and_dates(self):
+        for slug, expected in COUNTS.items():
+            with self.subTest(slug):
+                file = network_files.parse(network_files.DIRECTORY / f"{slug}.toml")
+                self.assertEqual(Counter((area.days, area.first, area.last) for area in file.areas), expected)
+        self.assertEqual({path.stem for path in network_files.paths()}, set(COUNTS))
 
 
 class Format(Files, TestCase):
@@ -365,7 +424,7 @@ class Loading(Files, TestCase):
 
 
 class AfterTheCommit(Files, TransactionTestCase):
-    def test_without_a_queue_the_commit_succeeds_and_every_holder_is_tried(self):
+    def test_without_a_queue_the_commit_succeeds_and_the_first_failure_ends_the_queueing(self):
         area = make_covered_area("A")
         network = SkiAreaNetwork.objects.create(name="Example Pass")
         holders = [User.objects.create_user(name) for name in ("first", "second")]
@@ -374,12 +433,13 @@ class AfterTheCommit(Files, TransactionTestCase):
         self.write(text(listed(FIRST, area)))
 
         with patch("cost.tasks.recompute_activity_costs.delay", side_effect=OSError("no broker")) as queued:
-            with self.assertLogs("django.db.backends.base", "ERROR"):
+            with self.assertLogs("django.db.backends.base", "ERROR") as logs:
                 # As in a migration: the commit is outside ``load`` and what it catches
                 with transaction.atomic():
                     network_files.load()
 
-        self.assertEqual([call.args for call in queued.call_args_list], [(user.pk,) for user in holders])
+        self.assertEqual([call.args for call in queued.call_args_list], [(holders[0].pk,)])
+        self.assertEqual(len(logs.records), 1)
         self.assertEqual(rows(network), [("A", FIRST, None, 365)])
 
 
@@ -505,7 +565,7 @@ class WhoChanges(Files, TestCase):
         self.assertTrue(SkiAreaNetwork.objects.filter(name="Topcard").exists())
 
 
-class EpicAndIkon(TestCase):
+class EpicAndIkon(LoadsPassNetworks):
     """The two files of the repository, on invented areas with their ids."""
 
     def files(self):
@@ -549,9 +609,7 @@ class EpicAndIkon(TestCase):
         add(network, gone)
         add(network, SkiArea.objects.get(osm_id=391762114))  # never on the pass
 
-        migrate = import_module("osm.migrations.0030_load_pass_networks").forward
-
-        migrate(apps, None)
+        self.migrate()
 
         self.assertEqual(rows(network, gone), [("Gone", None, date(2026, 9, 30), 365)])
         self.assertFalse(SkiAreaNetworkMember.objects.filter(member__osm_id=391762114).exists())
@@ -561,5 +619,5 @@ class EpicAndIkon(TestCase):
             )
             self.assertEqual(found.count(), len(file.areas))
         before = stored()
-        migrate(apps, None)
+        self.migrate()
         self.assertEqual(stored(), before)
