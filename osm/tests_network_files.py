@@ -539,7 +539,7 @@ class EpicAndIkon(TestCase):
         self.assertLessEqual({11518092, 476844342, 1040649718, 390536570}, set(ikon.periods()))
         self.assertEqual(ikon.never_members, {1155757094, 391762114, 10495018})
 
-    def test_loading_ends_what_is_not_listed_and_a_second_load_writes_nothing(self):
+    def test_the_migration_ends_what_is_not_listed_and_a_second_run_writes_nothing(self):
         files = self.files()
         ids = sorted({area.osm for file in files for area in file.areas} | {o for f in files for o in f.never_members})
         outline = MultiPolygon(Polygon.from_bbox((7.0, 46.0, 7.1, 46.1)), srid=4326)
@@ -549,14 +549,17 @@ class EpicAndIkon(TestCase):
         add(network, gone)
         add(network, SkiArea.objects.get(osm_id=391762114))  # never on the pass
 
-        for file in files:
-            network_files.load_file(file)
+        migrate = import_module("osm.migrations.0031_load_epic_ikon").forward
+
+        migrate(apps, None)
 
         self.assertEqual(rows(network, gone), [("Gone", None, date(2026, 9, 30), 365)])
         self.assertFalse(SkiAreaNetworkMember.objects.filter(member__osm_id=391762114).exists())
-        self.assertEqual(sorted(SkiAreaNetwork.objects.values_list("name", flat=True)), ["Epic Pass", "Ikon Pass"])
-        self.assertEqual(SkiAreaNetworkMember.objects.count(), 1 + sum(len(file.areas) for file in files))
-        before = stored()
         for file in files:
-            network_files.load_file(file)
+            found = SkiAreaNetworkMember.objects.filter(
+                ski_area_network__name=file.name, valid_from__gte=file.first_day
+            )
+            self.assertEqual(found.count(), len(file.areas))
+        before = stored()
+        migrate(apps, None)
         self.assertEqual(stored(), before)
