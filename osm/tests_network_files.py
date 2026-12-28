@@ -12,7 +12,7 @@ from unittest.mock import patch
 
 from django.apps import apps
 from django.contrib.auth.models import User
-from django.contrib.gis.geos import MultiPolygon, Polygon
+from django.contrib.gis.geos import MultiPolygon, Point, Polygon
 from django.core.cache import cache
 from django.db import connection, transaction
 from django.db.migrations.executor import MigrationExecutor
@@ -22,11 +22,14 @@ from django.test import RequestFactory, TestCase, TransactionTestCase
 from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 
+from activities.activity_parser import ActivityParser
+from activities.tests.regression.resort import lonlat
 from api.tests.test_areas import at, make_covered_area, make_pass, ride
 from core.core.skiarea_manager import init_networks
 from core.models import UserProfile
-from osm import network_files
+from osm import network_files, topology
 from osm.models import SkiArea, SkiAreaNetwork, SkiAreaNetworkMember, Way
+from osm.tests_same_areas import around, make_relation
 
 FIRST = date(2026, 11, 1)
 SECOND = date(2027, 11, 1)
@@ -361,7 +364,7 @@ class Loading(Files, TestCase):
         self.assertEqual(SkiAreaNetworkMember.objects.get().valid_during, "all")
         self.assertIn("deleted", "".join(logs.output))
 
-    def test_an_unknown_area_one_without_outline_and_two_networks_of_a_name(self):
+    def test_an_unknown_area_a_relation_and_two_networks_of_a_name(self):
         flat = SkiArea.objects.create(osm_id=999001, name="Flat")
         add(self.network, flat)
         ghost = SkiArea(osm_id=999002, name="Ghost")
@@ -375,9 +378,11 @@ class Loading(Files, TestCase):
             self.load()
 
         output = "".join(logs.output)
-        for expected in ("no ski area 999002", "999001 (Flat) has no outline", "two networks"):
+        for expected in ("no ski area 999002", "two networks"):
             self.assertIn(expected, output)
-        self.assertEqual(rows(self.network), [("A", FIRST, None, 365), ("Flat", None, None, 365)])
+        self.assertEqual(
+            rows(self.network), [("A", FIRST, None, 365), ("Flat", None, EVE, 365), ("Flat", FIRST, None, 3)]
+        )
         self.assertEqual(rows(SkiAreaNetwork.objects.get(name="New Pass")), [("C", FIRST, None, 365)])
         self.assertFalse(SkiAreaNetworkMember.objects.filter(member=self.b).exists())
 
@@ -421,6 +426,80 @@ class Loading(Files, TestCase):
         apps = MigrationExecutor(connection).loader.project_state().apps
         network_files.load(apps)
         self.assertEqual(rows(self.network), [("A", FIRST, None, 365)])
+
+
+class Relations(Files, TestCase):
+    """Areas that are on the map without a boundary. Invented lifts, 100 m apart."""
+
+    def setUp(self):
+        super().setUp()
+        self.network = SkiAreaNetwork.objects.create(name="Example Pass")
+        topology.bump()
+
+    def load(self):
+        topology.bump_map()
+        with patch("cost.tasks.recompute_activity_costs.delay"), self.captureOnCommitCallbacks(execute=True):
+            network_files.load()
+
+    def left_out(self, *areas):
+        """Load a file with the areas, which writes nothing; the log."""
+        before = stored()
+        self.write(text(listed(FIRST, *areas)))
+        with self.assertLogs("core", "WARNING") as logs:
+            self.load()
+        self.assertEqual(stored(), before)
+        return "".join(logs.output)
+
+    def covered(self):
+        """The area the parser gives a day at the first lift, and whether the pass covers that day."""
+        found = ActivityParser()._find_ski_area(Point(*lonlat(0, -100), srid=4326), "test")
+        season_pass = make_pass(User.objects.create_user("skier"), skiarea_network=self.network)
+        return found, season_pass.covers_day(found.pk, FIRST)
+
+    def test_one_without_an_outline_covers_the_days_there(self):
+        area, _ = make_relation(3)
+        self.write(text(listed(FIRST, (area, ", days = 3"))))
+        self.load()
+        self.assertEqual(rows(self.network), [("Fictive Peak", FIRST, None, 3)])
+        self.assertEqual(self.covered(), (area, True))
+        before = stored()
+        with CaptureQueriesContext(connection) as queries:
+            self.load()
+        self.assertEqual(stored(), before)
+        written = [q["sql"] for q in queries if q["sql"].startswith(("INSERT", "UPDATE", "DELETE"))]
+        self.assertEqual([sql for sql in written if "network" in sql], [])
+
+    def test_one_with_an_outline_in_its_place_stays_as_stored(self):
+        area, _ = make_relation(3)
+        around(3, osm_id=77)
+        add(self.network, area, days=5)
+        self.assertIn("1 (Fictive Peak) left out, its place has the outline 77", self.left_out(area))
+
+    def test_one_lift_in_an_outline_of_the_same_name(self):
+        area, _ = make_relation(1)
+        around(1, osm_id=77)
+        add(self.network, area, days=5)
+        self.assertIn("outline 77", self.left_out(area))
+
+    def test_an_outline_that_comes_later_leaves_the_stored_row(self):
+        area, _ = make_relation(3)
+        self.write(text(listed(FIRST, area)))
+        self.load()
+        self.assertEqual(rows(self.network), [("Fictive Peak", FIRST, None, 365)])
+        around(3, osm_id=77)
+        self.assertIn("outline 77", self.left_out((area, ", days = 3")))
+
+    def test_several_over_the_same_lifts(self):
+        area, lifts = make_relation(3)
+        others = [SkiArea.objects.create(osm_id=osm, name=f"Part {osm}") for osm in (2, 3)]
+        for other in others:
+            other.ways.add(*[lift.way for lift in lifts])
+        self.write(text(listed(FIRST, area, *others)))
+        self.load()
+        found, covered = self.covered()
+        self.assertIn(found, [area, *others])
+        self.assertTrue(covered)
+        self.assertEqual(SkiAreaNetworkMember.objects.count(), 3)
 
 
 class AfterTheCommit(Files, TransactionTestCase):

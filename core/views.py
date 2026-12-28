@@ -14,7 +14,7 @@ from django.http import FileResponse, Http404, HttpResponse, HttpResponseNotAllo
 from osm import history, topology
 from osm.area_map import covered_with_lines
 from osm.models import LiftFilterConfig, SkiAreaNetworkMember
-from osm.same_areas import cached_polygon_of
+from osm.same_areas import cached_polygon_of, without_parts
 
 
 from .core.skiarea_manager import init_networks
@@ -216,6 +216,9 @@ def _passes(season_start, season_end, today):
                 # None at all, or a year of them, is no limit
                 "days": max_days if 0 < max_days < 365 else None,
             }
+    for areas, shown in zip(passes.values(), without_parts(passes.values())):
+        for area_id in areas.keys() - shown:
+            del areas[area_id]
     return [
         {"name": name, "area_count": len(areas), "countries": _by_country(areas.values())}
         for name, areas in sorted(passes.items(), key=lambda item: by_name(item[0]))

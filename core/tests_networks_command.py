@@ -12,9 +12,10 @@ from activities.models import Activity, ActivityBadge
 from activities.tests.test_area_badges import NetworkTestCase
 from api.tests.test_areas import at, make_covered_area, make_pass
 from cost.models import TicketPrice
-from osm import network_files
+from osm import network_files, topology
 from osm.models import SkiArea, SkiAreaNetwork, SkiAreaNetworkMember
 from osm.tests_network_files import FIRST, listed, text
+from osm.tests_same_areas import around, make_relation
 
 
 class NetworksCommand(NetworkTestCase):
@@ -96,15 +97,20 @@ class NetworksCommand(NetworkTestCase):
 
     def test_check(self):
         flat = SkiArea.objects.create(osm_id=999001, name="Flat")
+        inside, _ = make_relation(3)
+        around(3, osm_id=77)
+        topology.bump_map()
         twin = make_covered_area("Renamed")
         ghost = SkiArea(osm_id=999002, name="Ghost")
-        content = text(listed(FIRST, self.areas[0], (flat, ", days = 3, to = 2027-04-30"), ghost, twin))
+        content = text(listed(FIRST, self.areas[0], flat, (inside, ", days = 3, to = 2027-04-30"), ghost, twin))
         self.write(content.replace('area = "Renamed"', 'area = "Old title"'))
         before = self.stored()
         out = self.run_command("check")[0]
         for line in (
             "unknown: 999002 Ghost",
-            "no outline: 999001 Flat",
+            "counts as a relation: 999001 Flat",
+            "add: Flat, 2026-11-01 to open",
+            "left out: 1 Fictive Peak, its place has the outline 77",
             "ignored: 2026-11-01 to 2027-04-30, 3 days",
             f"name differs: {twin.osm_id} is 'Renamed' here, 'Old title' in the file",
             "add: Renamed, 2026-11-01 to open",
