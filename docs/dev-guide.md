@@ -1008,7 +1008,7 @@ Lint & format, Dependency audit, Tests, Secret scan and Client are required on `
 - **OSM:** osmium 3.7.0, overpass 0.7.2, overpy 0.7, osm2geojson 0.2.5
 - **Data:** NumPy 2.2.3, Pandas 2.2.3, SciPy 1.15.2
 - **Visualization:** Matplotlib 3.9.4, Pillow 11.0.0
-- **Auth/HTTP:** stravalib 2.2, django-allauth 65.4.1, requests-oauthlib 2.0.0
+- **Auth/HTTP:** stravalib 2.2, django-allauth 65.23.4, requests-oauthlib 2.0.0
 - **Misc:** django-money 3.5.3, django-countries 7.6.1, humanize 4.12.2, babel 2.17.0
 
 ---
