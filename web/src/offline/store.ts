@@ -5,7 +5,7 @@
  * Which user: every answer about somebody says whose it is (`X-Slopelog-User`). It is kept only for the user who holds
  * the device, and that is looked at again after writing, as a sign-out or another sign-in can come in between.
  */
-import { api, ApiError, sentAt } from "../api/client";
+import { api, ApiError, live as send, sentAt } from "../api/client";
 // Nothing is stored that couldn't be deleted: this file only loads together with signing out without a signal
 import "./SignedOut";
 import { offline, type State } from "./state";
@@ -13,7 +13,13 @@ import { ASSETS, cacheOf, cachesOf, dropAnswers, holder } from "./wipe";
 
 /** An answer that takes longer is replaced by the stored one. */
 export const WAIT_MS = 5000;
+/** How often the server is asked while it doesn't answer; `TICK_MS` while it may be starting. */
 export const ASK_MS = 30_000;
+const TICK_MS = 5000;
+/** A starting server isn't called unreachable before so many ticks with the page seen: a minute. */
+const TRIES = 12;
+/** A question that gets no answer is given up, so that the next one can be asked. */
+const GIVE_UP_MS = 20_000;
 export const LIMIT = 20 * 1024 * 1024;
 /** Since it was last loaded. Later it is neither shown nor kept; while the app stays closed nothing can delete it. */
 export const MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
@@ -294,15 +300,75 @@ let answers = 0;
 const shown = new Set<string>();
 
 let timer = 0;
-/** Asks whether the server answers again: the answer itself, not the stored one, ends the state (`answer`). */
-const ask = () => void api.GET("/api/v1/me").catch(() => {});
-const askIfSeen = () => document.visibilityState === "visible" && ask();
+/** Ticks with the page seen, since the timer started. */
+let ticks = 0;
+/** The open question: the timer that gives it up. */
+let asking = 0;
 
-function lose(down: State["down"]) {
-  if (offline.now().down === down) return;
+/** Asks whether the server answers again: the server itself, not what is stored. One question at a time. */
+function ask() {
+  if (asking) return;
+  const given = new AbortController();
+  const late = window.setTimeout(() => {
+    asking = 0;
+    given.abort();
+  }, GIVE_UP_MS);
+  asking = late;
+  let response: Response | undefined;
+  const fetch = async (request: Request) => (response = await send(request));
+  void api
+    .GET("/api/v1/me", { fetch, signal: given.signal })
+    // A refusal too is an answer
+    .catch(() => {})
+    .then(() => {
+      clearTimeout(late);
+      if (asking === late) asking = 0;
+      if (!response) return given.signal.aborted ? undefined : lose("offline");
+      if (isGateway(response)) return lose("waiting");
+      answers++;
+      regain();
+    });
+}
+
+function tick() {
+  if (document.visibilityState !== "visible") return;
+  ticks++;
+  const waiting = offline.now().down === "waiting";
+  if (waiting && ticks === TRIES) lose("server");
+  if (waiting || ticks % (ASK_MS / TICK_MS) === 0) ask();
+}
+
+/** Requests held until the wait is over; told what it ended in. */
+const held = new Set<(down: State["down"]) => void>();
+const release = (down: State["down"]) => held.forEach((go) => go(down));
+
+/** Resolves once the server answers (`null`), or isn't waited for any more, or the screen gives the request up. */
+const waitOver = (signal: AbortSignal) =>
+  new Promise<State["down"]>((resolve) => {
+    const go = (down: State["down"]) => {
+      held.delete(go);
+      signal.removeEventListener("abort", abort);
+      resolve(down);
+    };
+    const abort = () => go(null);
+    held.add(go);
+    signal.addEventListener("abort", abort);
+  });
+
+function lose(down: NonNullable<State["down"]>) {
+  const before = offline.now().down;
+  // Once it is called unreachable, only an answer changes that
+  if (before === down || (down === "waiting" && before === "server")) return;
   offline.set({ ...offline.now(), down });
+  if (down !== "waiting") release(down);
+  else {
+    // Each wait counts from its start
+    clearInterval(timer);
+    timer = 0;
+  }
   if (timer) return;
-  timer = window.setInterval(askIfSeen, ASK_MS);
+  ticks = 0;
+  timer = window.setInterval(tick, TICK_MS);
   window.addEventListener("online", ask);
 }
 
@@ -314,6 +380,8 @@ function regain() {
   shown.clear();
   offline.set({ down: null, oldest: {} });
   offline.back();
+  // After `back`: a query that is still waiting for this answer isn't asked a second time
+  release(null);
 }
 
 /** The stored answer, and on the page that asked how old it is. */
@@ -339,8 +407,10 @@ function showLive(url: string, page: string) {
  * or after five seconds it is the stored answer. Once that has happened the stored one comes at once, and `live` only
  * tells whether the server is back. Any other answer, also a refusal, is a real one.
  * If only this address is slow, its stored answer is shown with its age, but the server isn't called down.
+ * Where nothing is stored and the server may be starting, the request is held, and sent again once it answers.
+ * `resent` counts that: an address that alone goes on failing ends as unreachable, not in a round without end.
  */
-export async function answer(request: Request, live: Promise<Response>, page: string): Promise<Response> {
+export async function answer(request: Request, live: Promise<Response>, page: string, resent = 0): Promise<Response> {
   const { url, signal } = request;
   noteArea(url);
   const wasDown = offline.now().down;
@@ -363,7 +433,7 @@ export async function answer(request: Request, live: Promise<Response>, page: st
   // Given up by the screen itself
   if (signal.aborted) return live;
 
-  const down = first === "silent" || first instanceof Response ? "server" : "offline";
+  const down = first === "silent" || first instanceof Response ? "waiting" : "offline";
   const kept = wasDown ? undefined : await stored(url);
   if (kept) {
     if (first !== "silent" || answers === before) lose(down);
@@ -371,10 +441,25 @@ export async function answer(request: Request, live: Promise<Response>, page: st
     if (first === "silent") live.then((response) => keep(url, response, sentAt.get(request))).catch(() => {});
     return show(kept, url, page);
   }
-  // Slow, and there is nothing else
-  if (first === "silent" && !wasDown) return live;
+  const now = offline.now().down;
+  // Slow, and there is nothing else: it may just be slow, so it isn't sent a second time
+  if (first === "silent" && (!wasDown || !now || now === "waiting")) {
+    live.then((response) => isGateway(response) || regain()).catch(() => {});
+    return live;
+  }
+  const gateway = first instanceof Response;
+  if (gateway && resent >= TRIES) throw unreachable("server");
   lose(down);
+  if (gateway && offline.now().down === "waiting") {
+    const over = await waitOver(signal);
+    signal.throwIfAborted();
+    if (over) throw unreachable(over);
+    sentAt.set(request, Date.now());
+    return answer(request, send(request), page, resent + 1);
+  }
   // The first time as ever, so that it is tried again
   if (!wasDown) return live;
-  throw new ApiError(0, { code: down, message: down, fields: [] });
+  throw unreachable(down === "offline" ? "offline" : "server");
 }
+
+const unreachable = (code: string) => new ApiError(0, { code, message: code, fields: [] });

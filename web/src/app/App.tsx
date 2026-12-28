@@ -59,6 +59,7 @@ export function App() {
   }, [polar]);
   const location = useLocation();
   const { pathname } = location;
+  const { down } = useOffline();
   // For the link one level up: what the history holds. Each entry, also one with the same path
   useLayoutEffect(() => remember(location.pathname), [location]);
 
@@ -111,6 +112,7 @@ export function App() {
   if (me.isPending || status === 401) {
     return (
       <div className="min-[992px]:pl-24">
+        <Suspense>{down === "waiting" && <OfflineLine />}</Suspense>
         <Loading />
       </div>
     );
