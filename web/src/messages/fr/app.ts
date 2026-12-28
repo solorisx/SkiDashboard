@@ -126,6 +126,7 @@ export const app: Texts<typeof english> = {
   "more.import": "Importer des journées de ski",
   "more.settings": "Réglages",
   "deleted.title": "Journées supprimées",
+  "more.admin": "Administration",
   "more.signOut": "Se déconnecter",
   "more.coverage": "Domaines couverts",
   "more.passes": "Abonnements de saison",

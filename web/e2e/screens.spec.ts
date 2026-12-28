@@ -999,6 +999,20 @@ async function confirmByPassword(page: Page) {
   await page.getByRole("button", { name: "Confirm" }).click();
 }
 
+for (const width of [320, 360]) {
+  test(`more as staff: at ${width} px and twice the text size the admin's row fits`, async ({ page }, info) => {
+    test.skip(info.project.name !== "phone", "sets its own window size");
+    await page.setViewportSize({ width, height: 640 });
+    await changeMe(page, { flags: { beta_tester: false, staff: true } });
+    await page.goto("/app/more");
+    await page.addStyleTag({ content: "html { font-size: 200% }" });
+    const admin = page.getByRole("link", { name: "Admin", exact: true });
+    await expect(admin).toHaveAttribute("href", "/admin/");
+    expect((await admin.boundingBox())!.height).toBeGreaterThanOrEqual(43.5);
+    expect(await overflow(page)).toBeLessThanOrEqual(0);
+  });
+}
+
 test.describe("the account pages", () => {
   test.use({ storageState: { cookies: [], origins: [] } });
 

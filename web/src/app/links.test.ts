@@ -36,6 +36,7 @@ test("leads only to pages that stay", () => {
     "/accounts/strava/login/",
     "/activities/${id}/share-image/", // a download
     "/activities/insights/${label}/share-image/", // the picture of a season
+    "/admin/", // the admin, for staff
     "/api/profile-timezone/", // not a page: the time zone is sent there
     "/coverage/",
     "/coverage/passes/",
