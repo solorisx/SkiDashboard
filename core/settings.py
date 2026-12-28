@@ -68,6 +68,7 @@ INSTALLED_APPS = [
     "django.contrib.gis",
     "allauth",
     "allauth.account",
+    "allauth.mfa",
     "allauth.socialaccount",
     "allauth.socialaccount.providers.strava",
     "dal",
@@ -93,6 +94,7 @@ MIDDLEWARE = [
     "django.middleware.clickjacking.XFrameOptionsMiddleware",
     "whitenoise.middleware.WhiteNoiseMiddleware",
     "core.middleware.ProfileConfirmationMiddleware",  # Redirect to profile if not confirmed
+    "core.middleware.StaffSecondFactorMiddleware",
 ]
 
 # Request body limits (declared Content-Length), enforced by core.middleware.RequestBodyLimitMiddleware
@@ -175,6 +177,13 @@ UNVERIFIED_USER_RETENTION_DAYS = int(os.getenv("UNVERIFIED_USER_RETENTION_DAYS",
 ACCOUNT_AUTHENTICATION_METHOD = "email"  # Use email to login instead of username
 ACCOUNT_USERNAME_REQUIRED = False  # Don't require a username field in forms
 # Note: username field still exists in DB but is auto-generated from email
+
+# Staff pages ask for a second factor (core.middleware.StaffSecondFactorMiddleware). A misspelt value keeps the default
+STAFF_SECOND_FACTOR = {"true": True, "false": False}.get(os.getenv("STAFF_SECOND_FACTOR", "").strip().lower(), ON_CLOUD)
+MFA_TOTP_ISSUER = "Slopelog"
+MFA_TOTP_TOLERANCE = 1  # also the code just before and after: typing takes time and clocks differ
+# An address still to be confirmed keeps nobody from setting up, and setting up keeps nobody from changing the address
+MFA_ALLOW_UNVERIFIED_EMAIL = True
 
 # Strava provider configuration
 # Custom provider registered via provider_classes in strava_adapter.py

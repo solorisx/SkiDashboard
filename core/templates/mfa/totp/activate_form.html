@@ -1,0 +1,15 @@
+{% extends "base/account.html" %}
+
+{% block title %}Set up the second factor - Slopelog{% endblock %}
+{% block heading %}Set up the second factor{% endblock %}
+
+{% block card %}
+  <p>Staff pages ask for a code from an authenticator app, such as the one your phone's password manager has.</p>
+  <p><a class="button secondary" href="{{ totp_url }}">Open the app on this phone</a></p>
+  <p>Or scan this with the phone:</p>
+  <p><img class="qr" src="{{ totp_svg_data_uri }}" alt="QR code with the key below"></p>
+  <p>Or type the key: <br><code class="key">{{ form.secret }}</code></p>
+  <p>Then enter the code that the app shows.</p>
+  {{ block.super }}
+{% endblock %}
+{% block button %}Switch on{% endblock %}

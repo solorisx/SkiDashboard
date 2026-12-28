@@ -46,7 +46,6 @@ NOT_PUBLIC = {
     "account_email_verification_sent": "signing in: in the language of the browser",
     "account_confirm_email": "signing in: in the language of the browser",
     "socialaccount_login_cancelled": "signing in: in the language of the browser",
-    "admin:login": "Django's own, for staff",
 }
 ADDRESSES = re.compile(r'\s*<link rel="(?:canonical|alternate)"[^>]*>')
 SWITCH = re.compile(r'<nav class="languages".*?</nav>', re.S)
