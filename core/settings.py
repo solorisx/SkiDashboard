@@ -25,11 +25,16 @@ load_dotenv()
 # SECURITY WARNING: keep the secret key used in production secret!
 SECRET_KEY = os.getenv("DJANGO_SECRET_KEY")
 
+# Railway or Render
+ON_CLOUD = os.getenv("RENDER", "false").lower() == "true" or os.getenv("RAILWAY_PROJECT_ID") is not None
+
 # SECURITY WARNING: don't run with debug turned on in production!
-if os.getenv("DJANGO_DEBUG") == "True":
-    DEBUG = True
-else:
-    DEBUG = False
+# Debug switches apply on this computer only. A switch that is set on the cloud is named at start (core/apps.py).
+_debug = os.getenv("DJANGO_DEBUG") == "True"
+_silk = os.getenv("ENABLE_SILK", "false").lower() == "true"
+DEBUG = _debug and not ON_CLOUD
+ENABLE_SILK = _silk and not ON_CLOUD
+IGNORED_SWITCHES = [name for name, on in (("DJANGO_DEBUG", _debug), ("ENABLE_SILK", _silk)) if on and ON_CLOUD]
 
 LOG_LEVEL = os.getenv("LOG_LEVEL", "INFO").upper()
 
@@ -70,7 +75,7 @@ INSTALLED_APPS = [
     "whitenoise.runserver_nostatic",
 ]
 
-if os.getenv("ENABLE_SILK", "false").lower() == "true":
+if ENABLE_SILK:
     INSTALLED_APPS += [
         "silk",
     ]
@@ -98,7 +103,7 @@ REQUEST_BODY_PATH_MAX_BYTES = {
     "/osm/admin/upload_skiarea_networks/": 27_262_976,  # 26 MiB
 }
 
-if os.getenv("ENABLE_SILK", "false").lower() == "true":
+if ENABLE_SILK:
     MIDDLEWARE.append("silk.middleware.SilkyMiddleware")
 
     # Silk configuration (only set when Silk is enabled)
@@ -234,8 +239,6 @@ WSGI_APPLICATION = "core.wsgi.application"
 # https://docs.djangoproject.com/en/5.0/ref/settings/#databases
 
 # Prefer Render's DATABASE_URL; otherwise assemble from local env vars (or defaults)
-ON_CLOUD = os.getenv("RENDER", "false").lower() == "true" or os.getenv("RAILWAY_PROJECT_ID") is not None
-
 if ON_CLOUD:
     db_url = os.getenv("DATABASE_URL")
     if not db_url:

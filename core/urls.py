@@ -16,6 +16,7 @@ Including another URLconf
 """
 
 from allauth.account.views import PasswordResetView, email, password_set
+from django.conf import settings
 from django.contrib import admin
 from django.urls import include, path, re_path
 from . import views
@@ -27,7 +28,6 @@ from .password_reset import ConfirmedFirstResetPasswordForm
 from activities.views.api import lift_ride_api, piste_ride_api
 from activities.views.polar import polar_callback
 from cost.views import SeasonPassAPI, season_pass_calculator
-import os
 
 handler400 = "core.error_pages.bad_request"
 handler404 = "core.error_pages.page_not_found"
@@ -120,5 +120,5 @@ urlpatterns = [
     re_path(r"^api/v1(?:/|\Z)", include("api.v1")),  # without the slash too: no HTML redirect
 ]
 
-if os.getenv("ENABLE_SILK", "false").lower() == "true":
+if settings.ENABLE_SILK:
     urlpatterns += [path("silk/", include("silk.urls", namespace="silk"))]
