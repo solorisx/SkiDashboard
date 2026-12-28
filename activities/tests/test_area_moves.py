@@ -22,6 +22,8 @@ from api.tests.test_areas import make_covered_area, make_lift as make_covered_li
 from cost.models import SeasonPass, TicketPrice
 from osm import topology
 from osm.models import SkiArea, SkiAreaNetwork, SkiAreaNetworkMember
+from osm.same_areas import cached_polygon_of
+from osm.tests_area_map import make_lift
 from osm.tests_same_areas import IMPORT, LONG_AGO, around, make_polygon, make_relation, seen
 
 FIRST = datetime(2026, 1, 15, 9, tzinfo=timezone.utc)
@@ -109,6 +111,19 @@ class AreaMoveTests(MovesMixin, TestCase):
 
                 self.assertEqual(self.area_of(activity), self.old.pk)
                 self.assertEqual(self.new_day_at(1500, -100), self.old.pk)
+
+    def test_a_day_stays_on_a_small_area_that_only_the_lists_pair(self):
+        small = SkiArea.objects.create(osm_id=2, name="Little Peak")
+        lift = make_lift("Little", [(5000, 0), (5000, 1000)], verified_on=IMPORT)
+        small.ways.add(lift.way)
+        polygon = make_polygon(101, 4950, 5050, name="Little Peak")
+        topology.bump()
+        activity = self.skied(0, lifts=(), area=small)
+
+        self.move()
+
+        self.assertEqual(self.area_of(activity), small.pk)
+        self.assertEqual(cached_polygon_of([small.pk]), {small.pk: polygon.pk})
 
     def test_a_day_with_a_pass_only_for_the_old_area_stays(self):
         self.season_pass(skiarea=self.old, valid_until=day(0).date())

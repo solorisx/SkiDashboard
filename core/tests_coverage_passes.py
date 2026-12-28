@@ -167,6 +167,21 @@ class SamePlaceTests(PassesTestCase):
         links = [link for link in Page(response).links() if "#area-" in link]
         self.assertEqual(links, [f"{reverse('coverage')}#area-{outline.pk}"])
 
+    def test_a_small_area_and_its_outline_are_one_row(self):
+        lift = make_lift(600, 30.0, 46.0)
+        lift.way = Way.objects.create(osm_id=900)
+        lift.save()
+        self.ways = [lift.way]
+        outline = make_area(30, "Gentian Outline", "AT", square(30.0, 46.0))
+        make_pass("Larch Pass", self.relation(), outline)
+        self.assertEqual(self.rows(), [("Gentian Outline", 1, None)])
+        response = self.get()
+        content = response.content.decode()
+        self.assertIn('<span class="aside-count">1 area</span>', content)
+        self.assertIn("1 lift", content)
+        links = [link for link in Page(response).links() if "#area-" in link]
+        self.assertEqual(links, [f"{reverse('coverage')}#area-{outline.pk}"])
+
     def test_the_relation_alone_shows_the_outline_with_its_own_limit(self):
         self.outline()
         add(make_pass("Larch Pass"), self.relation(), max_days=4)
