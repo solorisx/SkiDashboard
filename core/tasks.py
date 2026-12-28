@@ -237,6 +237,14 @@ def clean_up_deleted_user(user_id):
 
 
 @shared_task(ignore_result=True)
+def clear_expired_sessions():
+    """Daily task: delete expired sessions, which Django leaves in the database."""
+    from django.core.management import call_command
+
+    call_command("clearsessions")
+
+
+@shared_task(ignore_result=True)
 def check_database():
     """Daily task: report a database that needs a repair by hand (core/database_check.py)."""
     from core import database_check

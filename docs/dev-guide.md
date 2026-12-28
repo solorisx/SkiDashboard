@@ -774,6 +774,7 @@ python3 manage.py shell
   - `scheduled_strava_sync` ticks every 5 minutes (`STRAVA_SYNC_TICK_SECONDS`, `ignore_result=True`); it only sweeps when `StravaSyncSettings.enable_scheduled_sync` is on and `schedule_every_minutes` has elapsed since `last_run_at` (minimum 5, rounded up to the tick; admin changes apply without restarting beat). A cache lock prevents overlapping sweeps, per-user syncs are staggered 10 s apart, and each user's scan re-checks 3 days before `last_strava_sync` so failed imports are retried. Dispatch status (last run/success, users queued, consecutive failures, last error) shows in the Strava Sync Settings admin; it tracks queueing only, per-user sync errors are in the worker logs
   - `purge_unverified_users` daily at 03:17 UTC, `send_premium_expiry_reminders` daily at 08:00 UTC (a no-op while `PREMIUM_ENABLED` is off)
   - `check_database` daily at 06:20 UTC (see [Database check](#database-check))
+  - `clear_expired_sessions` daily at 03:37 UTC deletes expired sessions (Django's `clearsessions`)
   - `clean_up_data_downloads` hourly at minute 50 (see [Data download](#data-download))
   - `weekly_osm_import_task` Wednesdays at 02:40 UTC queues a full OSM import, which is skipped if the file is unchanged. `OSM_WEEKLY_IMPORT_ENABLED` (default `true`; anything else switches it off) is read by each service on its own, so set it for all of them
   - Webhooks remain the primary real-time sync; the scheduled sweep is a reconciliation fallback
@@ -872,6 +873,17 @@ If a step fails, the run stops with an error and nothing is repaired by itself. 
 - **Switch:** `STAFF_SECOND_FACTOR=false` opens the staff pages without a code. Who has set one up is still asked at signing in, so it doesn't replace the steps above.
 - **No longer staff:** delete the person's rows too, or signing in keeps asking for a code.
 - **Local copies:** off. After `createsuperuser`, sign in with the email address; the link that confirms it is in a file in `tmp/emails/` (the worker writes it).
+
+### Sign everybody out
+
+Sessions are in the database (`django_session`) and are valid for 14 days after their last change (`SESSION_COOKIE_AGE`). Both ways also sign staff out.
+
+- **A:** run this on the production database. It works at once on all instances, and nothing else changes:
+  ```sql
+  DELETE FROM django_session;
+  ```
+- **B:** if `DJANGO_SECRET_KEY` itself may be known, set a new one on all services (web, worker, beat) and restart them. This also ends open password-reset and email-confirmation links and the unsubscribe links in mails already sent.
+- **After restoring a backup into production:** always do A, as old sessions come back with it.
 
 ### A user without access to their mailbox
 
