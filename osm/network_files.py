@@ -362,8 +362,13 @@ def _recompute(user_ids):
     """Queue them; the first failure ends it, as each could wait for a silent broker and so hold up a deployment."""
     from cost.tasks import recompute_activity_costs
 
-    for user_id in user_ids:
-        recompute_activity_costs.delay(user_id)
+    for done, user_id in enumerate(user_ids):
+        try:
+            recompute_activity_costs.delay(user_id)
+        except Exception:
+            # Nothing computes them on a schedule; a season pass that is saved does, for its user
+            logger.exception("Stored costs not recalculated for %s of %s users", len(user_ids) - done, len(user_ids))
+            return
 
 
 def load_file(file, apps=installed_apps):

@@ -433,13 +433,13 @@ class AfterTheCommit(Files, TransactionTestCase):
         self.write(text(listed(FIRST, area)))
 
         with patch("cost.tasks.recompute_activity_costs.delay", side_effect=OSError("no broker")) as queued:
-            with self.assertLogs("django.db.backends.base", "ERROR") as logs:
+            with self.assertLogs("core", "ERROR") as logs:
                 # As in a migration: the commit is outside ``load`` and what it catches
                 with transaction.atomic():
                     network_files.load()
 
         self.assertEqual([call.args for call in queued.call_args_list], [(holders[0].pk,)])
-        self.assertEqual(len(logs.records), 1)
+        self.assertEqual([r.getMessage() for r in logs.records], ["Stored costs not recalculated for 2 of 2 users"])
         self.assertEqual(rows(network), [("A", FIRST, None, 365)])
 
 
