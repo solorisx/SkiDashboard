@@ -1,11 +1,12 @@
 """Clean a local copy of the production database before it is used (docs/dev-guide.md, "Compare Parser Results").
 
-Every table and every text, JSON or binary column has to be listed here. An unknown one stops the command, so that
-nobody forgets a new one; ``core/tests_clean_copy.py`` says so before that.
+Every table and every text, JSON or binary column has to be listed here, and so has any column the models don't have. An
+unknown one stops the command, so that nobody forgets a new one; ``core/tests_clean_copy.py`` says so before that.
 """
 
 from ipaddress import ip_address
 
+from django.apps import apps
 from django.conf import settings
 from django.core.management.base import BaseCommand, CommandError
 from django.db import connection, transaction
@@ -19,6 +20,8 @@ EMPTY = """account_emailaddress account_emailconfirmation activities_ignoredsour
     django_session mfa_authenticator socialaccount_socialaccount socialaccount_socialapp
     socialaccount_socialtoken""".split()
 
+LONG_AGO = "timestamptz '2000-01-01 00:00+00'"  # for a date that can't be empty
+
 # table: {column: its new value, in SQL}
 CLEAN = {
     "auth_user": {
@@ -27,15 +30,24 @@ CLEAN = {
         "first_name": "''",
         "last_name": "''",
         "email": "'user' || id || '@slopelog.invalid'",
+        "last_login": "NULL",
+        "date_joined": LONG_AGO,
     },
     "core_userprofile": {
         "premium_payment_source": "NULL",
         "premium_granted_by_id": "NULL",
+        # Without its dates a membership has no end: one that is over is switched off
+        "is_premium": "is_premium AND (premium_expires_at IS NULL OR premium_expires_at > now())",
+        "premium_expires_at": "NULL",
+        "premium_granted_at": "NULL",
+        "last_strava_sync": "NULL",
+        "created_on": LONG_AGO,
+        "modified_on": LONG_AGO,
         "opt_in_summary_email": "false",
         "opt_in_newsletter": "false",
         "opt_in_strava_write": "false",
     },
-    "activities_activity": {"name": "'Day ' || id", "device_name": "NULL"},
+    "activities_activity": {"name": "'Day ' || id", "device_name": "NULL", "sport_profile_name": "''"},
     "activities_storedtrack": {"device_name": "NULL"},
     "activities_trip": {"name": "auto_name", "name_modified": "false"},
     "activities_uploadedfile": {"original_name": "'file-' || id", "title": "''", "error": "''"},
@@ -44,7 +56,7 @@ CLEAN = {
 
 # table: its other text, JSON and binary columns, which stay. The parser comparisons need the tracks and their ids
 KEEP = {
-    "activities_activity": "summary_polyline polyline type sport_profile_name cost_currency value_currency timezone",
+    "activities_activity": "summary_polyline polyline type cost_currency value_currency timezone",
     "activities_activitybadge": "",
     "activities_activityparserprofile": "operation",
     "activities_activitypistesegment": "",
@@ -71,7 +83,7 @@ KEEP = {
     "cost_seasonpass": "price_currency",
     "cost_ticketprice": "price_currency",
     "django_content_type": "app_label model",
-    "django_migrations": "app name",
+    "django_migrations": "id app name applied",
     "osm_aerialway": "aerialway name",
     "osm_aerialway_station_nodes": "",
     "osm_node": "tags",
@@ -90,7 +102,7 @@ KEEP = {
     "osm_waynode": "",
 }
 
-# Columns of any other type have to be listed
+# Columns of any other type have to be listed, also if a model has them
 PLAIN = ["bigint", "boolean", "date", "double precision", "geometry", "integer", "interval", "numeric", "smallint"]
 PLAIN += ["timestamp with time zone"]
 
@@ -113,7 +125,12 @@ def all_columns(cursor):
     return tables
 
 
+def kept_models():
+    return [m for m in apps.get_models(include_auto_created=True) if m._meta.db_table in KEEP]
+
+
 def unlisted(tables):
+    in_models = {m._meta.db_table: {field.column for field in m._meta.local_concrete_fields} for m in kept_models()}
     found = []
     for table, columns in tables.items():
         if table in EMPTY:
@@ -122,7 +139,9 @@ def unlisted(tables):
             found.append(table)
             continue
         known = {*KEEP[table].split(), *CLEAN.get(table, ())}
-        found += [f"{table}.{column}" for column, to_list in columns.items() if to_list and column not in known]
+        for column, to_list in columns.items():
+            if column not in known and (to_list or column not in in_models.get(table, ())):
+                found.append(f"{table}.{column}")
     return found
 
 
@@ -142,6 +161,22 @@ def delete(cursor, table, where):
         else:
             cursor.execute(f"UPDATE {child} SET {column} = NULL WHERE {referring}")
     cursor.execute(f"DELETE FROM {table} WHERE {where}")
+
+
+def left_over(cursor, tables):
+    """Columns that refer to a deleted row. ``delete`` follows the database's foreign keys; a restore can lose one."""
+    found = []
+    for model in kept_models():
+        table = model._meta.db_table
+        for field in model._meta.local_concrete_fields:
+            if table.startswith("osm_") or not field.is_relation or field.column not in tables.get(table, {}):
+                continue
+            parent = field.related_model._meta.db_table
+            cursor.execute(f"""SELECT EXISTS (SELECT 1 FROM {table} t WHERE t.{field.column} IS NOT NULL
+                AND NOT EXISTS (SELECT 1 FROM {parent} p WHERE p.{field.target_field.column} = t.{field.column}))""")
+            if cursor.fetchone()[0]:
+                found.append(f"{table}.{field.column}")
+    return found
 
 
 def check_database(name):
@@ -174,14 +209,23 @@ class Command(BaseCommand):
         parser.add_argument("database", help="name of the database to clean, as in the settings; ends in _copy")
         days = parser.add_mutually_exclusive_group(required=True)
         days.add_argument("--keep-user", type=int, metavar="ID", help="delete every other user with their days")
-        days.add_argument("--keep-all-days", action="store_true", help="keep all users' days, without names")
+        days.add_argument(
+            "--keep-all-days",
+            action="store_true",
+            help="keep all users' days: names and e-mail addresses are removed from the tables, but tracks, dates of "
+            "days, prices and uploaded files stay as they are. A file can hold its author's name and e-mail address",
+        )
 
     def handle(self, *args, database, keep_user, **options):
         check_database(database)
         with transaction.atomic(), connection.cursor() as cursor:
             tables = all_columns(cursor)
             if found := unlisted(tables):
-                raise CommandError(f"Refused: not listed in clean_copy.py: {', '.join(found)}")
+                raise CommandError(
+                    f"Refused: not known in clean_copy.py: {', '.join(found)}. If it is left over from an experiment, "
+                    "drop it from this copy; if not, list it in clean_copy.py: in CLEAN with a new value, or in KEEP "
+                    "if it says nothing about a person"
+                )
             if keep_user is not None:
                 cursor.execute("SELECT 1 FROM auth_user WHERE id = %s", [keep_user])
                 if not cursor.fetchone():
@@ -196,6 +240,13 @@ class Command(BaseCommand):
                     cursor.execute(f"UPDATE {table} SET {', '.join(new)}")
             if keep_user is not None:
                 delete(cursor, "auth_user", f"id <> {keep_user}")
+                if found := left_over(cursor, tables):
+                    raise CommandError(
+                        f"Refused: rows of deleted users would be left: {', '.join(found)}. A foreign key is missing: "
+                        "did the restore report errors?"
+                    )
+            # The planner's statistics hold samples of the old values
+            cursor.execute(f"ANALYZE {', '.join(table for table in KEEP if table in tables)}")
             cursor.execute("SELECT (SELECT count(*) FROM auth_user), (SELECT count(*) FROM activities_activity)")
             users, days = cursor.fetchone()
         self.stdout.write(f"Cleaned: {users} users and {days} days are left")

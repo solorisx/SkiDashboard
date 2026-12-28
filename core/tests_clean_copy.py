@@ -2,7 +2,7 @@
 
 import io
 import re
-from datetime import date
+from datetime import date, timedelta
 from fnmatch import fnmatch
 from pathlib import Path
 from types import SimpleNamespace
@@ -90,13 +90,17 @@ class CopyTestCase(CompareParseTestCase):
         UserProfile.objects.filter(user=self.user).update(
             is_premium=True, premium_granted_by=self.other, opt_in_newsletter=True, opt_in_strava_write=True
         )
+        now = timezone.now()
+        self.user.__class__.objects.update(last_login=now)
+        UserProfile.objects.update(
+            premium_granted_at=now, premium_expires_at=now + timedelta(days=9), last_strava_sync=now
+        )
         self.day = self.import_day()
         self.other_day = self.import_day("tbar_laps", days=1, user=self.other)
         area = SkiArea.objects.first()
         dates = {"valid_from": date(2025, 1, 1), "valid_until": date(2025, 12, 31)}
         TicketPrice.objects.create(skiarea=area, price=70, name="Adult", **dates)
         app = SocialApp.objects.create(provider="strava")
-        now = timezone.now()
         for user, activity in ((self.user, self.day), (self.other, self.other_day)):
             Activity.objects.filter(pk=activity.pk).update(
                 trip=Trip.objects.create(
@@ -206,20 +210,33 @@ class RefusalTests(CopyTestCase):
 
     def test_a_new_table(self):
         sql("CREATE TABLE core_letter (id int)")
-        self.assert_refused(r"not listed in clean_copy.py: core_letter$")
+        self.assert_refused(r"not known in clean_copy.py: core_letter\. .* drop it .* list it")
 
     def test_a_table_of_another_schema(self):
         sql("CREATE SCHEMA extra")
         sql("CREATE TABLE extra.auth_user (id int)")
-        self.assert_refused(r": extra.auth_user$")
+        self.assert_refused(r": extra.auth_user\.")
 
     def test_a_new_column(self):
-        for kind in ("text", "jsonb", "bytea", "varchar(5)", "text[]", "inet"):
+        for kind in ("text", "jsonb", "bytea", "varchar(5)", "text[]", "inet", "bigint", "date", "geometry"):
             with self.subTest(kind):
                 sql("SET CONSTRAINTS ALL IMMEDIATE")
                 sql(f"ALTER TABLE auth_user ADD phone {kind}")
-                self.assert_refused(r": auth_user.phone$")
+                self.assert_refused(r": auth_user.phone\. .* drop it .* list it")
                 sql("ALTER TABLE auth_user DROP phone")
+
+    def test_rows_of_a_deleted_user_that_would_be_left(self):
+        for table, column in (("cost_seasonpass", "user_id"), ("activities_lap", "activity_id")):
+            with self.subTest(table):
+                sql("SET CONSTRAINTS ALL IMMEDIATE")
+                key = sql(
+                    """SELECT conname FROM pg_constraint
+                    JOIN pg_attribute a ON attrelid = conrelid AND attnum = conkey[1]
+                    WHERE contype = 'f' AND conrelid = %s::regclass AND attname = %s""",
+                    [table, column],
+                )[0][0]
+                sql(f"ALTER TABLE {table} DROP CONSTRAINT {key}")
+                self.assert_refused(f"would be left: .*{table}.{column}")
 
 
 class CleaningTests(CopyTestCase):
@@ -232,6 +249,10 @@ class CleaningTests(CopyTestCase):
         for profile in UserProfile.objects.all():
             switches = (profile.opt_in_summary_email, profile.opt_in_newsletter, profile.opt_in_strava_write)
             self.assertEqual(switches, (False, False, False))
+            dates = (profile.premium_granted_at, profile.premium_expires_at, profile.last_strava_sync)
+            self.assertEqual(dates, (None, None, None))
+            self.assertEqual({profile.created_on.year, profile.modified_on.year, profile.user.date_joined.year}, {2000})
+            self.assertIsNone(profile.user.last_login)
         self.assertEqual(TicketPrice.objects.get(user=None).name, "Adult")
 
     def test_one_user_is_kept(self):
@@ -260,16 +281,26 @@ class CleaningTests(CopyTestCase):
     def test_all_days_are_kept(self):
         self.plant()
         before = {table: len(found) for table, found in rows().items() if table not in EMPTY}
+        sampled = """SELECT DISTINCT tablename FROM pg_stats
+            WHERE concat(most_common_vals, histogram_bounds) LIKE %s AND tablename <> ALL(%s)"""
+        sql(f"ANALYZE {', '.join(KEEP)}")
+        self.assertIn(("auth_user",), sql(sampled, [f"%{MARK}%", EMPTY]))
 
         self.assertIn("3 users and 2 days", clean(self.name, "--keep-all-days"))
 
         self.assert_clean()
         self.assertEqual({table: len(found) for table, found in rows().items() if table not in EMPTY}, before)
+        self.assertEqual(sql(sampled, [f"%{MARK}%", EMPTY]), [])
 
     def test_a_membership_granted_by_a_deleted_user_stays(self):
         clean(self.name, "--keep-user", str(self.user.pk))
         profile = UserProfile.objects.get()
         self.assertEqual((profile.user, profile.is_premium, profile.premium_granted_by), (self.user, True, None))
+
+    def test_a_membership_that_is_over_does_not_come_back(self):
+        UserProfile.objects.filter(user=self.user).update(premium_expires_at=timezone.now() - timedelta(days=1))
+        clean(self.name, "--keep-all-days")
+        self.assertFalse(UserProfile.objects.get(user=self.user).is_premium_active())
 
     def test_a_dump_without_the_excluded_tables(self):
         clean(self.name, "--keep-all-days")
@@ -286,10 +317,10 @@ class CleaningTests(CopyTestCase):
     def test_compare_parse_gives_the_same_result(self):
         StoredTrack.objects.all().delete()  # invented; the imported file is parsed
         self.run_compare("before", user=self.user.pk)
-        clean(self.name, "--keep-user", str(self.user.pk))
-        rows, summary = self.run_compare("after", user=self.user.pk)
-
-        self.assertEqual((list(rows), summary["status"]), ([self.day.pk], {"ok": 1}))
-        self.assertGreater(int(rows[self.day.pk]["new_lift_rides"]), 0)
-        before, after = ((self.directory / f"{name}.csv").read_bytes() for name in ("before", "after"))
-        self.assertEqual(before, after)
+        before = (self.directory / "before.csv").read_bytes()
+        for mode in (["--keep-all-days"], ["--keep-user", str(self.user.pk)]):
+            clean(self.name, *mode)
+            rows, summary = self.run_compare("after", user=self.user.pk)
+            self.assertEqual((list(rows), summary["status"]), ([self.day.pk], {"ok": 1}))
+            self.assertGreater(int(rows[self.day.pk]["new_lift_rides"]), 0)
+            self.assertEqual((self.directory / "after.csv").read_bytes(), before)
