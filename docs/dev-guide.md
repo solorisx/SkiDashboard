@@ -653,7 +653,7 @@ python3 manage.py shell
 
 **Django:**
 - `DJANGO_SECRET_KEY` — Django secret key
-- `DJANGO_DEBUG` — `True` or `False`. Debug switches apply on this computer only: on the cloud (see "HTTPS" below) `DEBUG` and Silk are always off, and one line at start names an ignored variable
+- `DJANGO_DEBUG` — `True` or `False`. Debug switches apply on this computer only: on the cloud (see "HTTPS" below) `DEBUG` and Silk are always off, and each process names an ignored variable at start. `LOG_LEVEL=DEBUG` works everywhere
 - `ALLOWED_HOSTS` — Comma-separated allowed hosts
 - `CSRF_TRUSTED_ORIGINS` — Comma-separated trusted origins
 

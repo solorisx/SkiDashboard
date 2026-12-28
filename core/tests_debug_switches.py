@@ -49,14 +49,14 @@ class DebugSwitchTests(SimpleTestCase):
                 values, lines = self.load(cloud | BOTH)
                 self.assert_switches(values, False, False)
                 self.assertEqual(len(lines), 1, lines)
-                self.assertIn("Ignored: DJANGO_DEBUG, ENABLE_SILK.", lines[0])
+                self.assertIn("Ignored on the cloud: DJANGO_DEBUG, ENABLE_SILK", lines[0])
 
     def test_the_line_names_only_what_was_ignored_and_no_value(self):
         for env, name in (({"DJANGO_DEBUG": "True"}, "DJANGO_DEBUG"), ({"ENABLE_SILK": "TrUe"}, "ENABLE_SILK")):
             with self.subTest(name):
                 _, lines = self.load(CLOUD | env)
                 self.assertEqual(len(lines), 1, lines)
-                self.assertIn(f"Ignored: {name}.", lines[0])
+                self.assertIn(f"Ignored on the cloud: {name}", lines[0])
                 self.assertNotIn("true", lines[0].lower())
 
     def test_no_line_on_the_cloud_without_a_switch(self):

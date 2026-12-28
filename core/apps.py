@@ -13,4 +13,4 @@ class core(AppConfig):
 
         if settings.IGNORED_SWITCHES:
             names = ", ".join(settings.IGNORED_SWITCHES)
-            logging.getLogger(__name__).warning("Ignored: %s. Debug switches apply on this computer only.", names)
+            logging.getLogger(__name__).warning("Ignored on the cloud: %s", names)
