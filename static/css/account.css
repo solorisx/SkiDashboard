@@ -191,6 +191,17 @@ footer a { display: inline-flex; align-items: center; min-height: 2.75rem; color
 .key { font-size: 1.125rem; letter-spacing: 0.05em; user-select: all; }
 .qr { display: block; width: 100%; max-width: 14rem; margin: 0 auto; background: var(--sl-on-primary); }
 .second-factor .button { margin-top: 0.5rem; }
-.second-factor button { min-height: 2.75rem; padding: 0.5rem 1rem; font: inherit; font-weight: 700; }
+.second-factor button {
+    width: 100%;
+    min-height: 2.75rem;
+    padding: 0.5rem 1rem;
+    font: inherit;
+    font-weight: 700;
+    color: var(--sl-on-primary);
+    background: var(--sl-btn-primary-bg);
+    border: 0;
+    border-radius: 0.5rem;
+    cursor: pointer;
+}
 .second-factor section ul { padding: 0; list-style: none; }
 .second-factor section a { display: inline-flex; align-items: center; min-height: 2.75rem; }

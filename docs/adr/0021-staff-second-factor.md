@@ -37,7 +37,7 @@ No work, no new packages; doesn't meet the goal.
 
 - **Schema:** allauth's migrations add the table `mfa_authenticator`. No existing table changes, no data moves, no downtime.
 - **Rollback** to a release without it: the table stays unused and sign-in is as before.
-- Losing the phone and all recovery codes needs access to the hosting account to reset; that account must have a second factor of its own.
+- After losing the phone and all recovery codes, another superuser can reset it in the admin. Without one it takes access to the hosting account, which must have a second factor of its own.
 - Staff enter a code at each new sign-in.
 - How the authenticator key is stored: solorisx/slopelog-planning#690.
 

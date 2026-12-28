@@ -835,8 +835,9 @@ If a step fails, the run stops with an error and nothing is repaired by itself. 
 
 [ADR-0021](adr/0021-staff-second-factor.md). Staff (`is_staff`) need a session confirmed with a code from an authenticator app, or with a recovery code, for every page but `/accounts/`, `/app/`, `/api/v1/` and the few addresses the client also uses. `StaffSecondFactorMiddleware` (`core/middleware.py`) leads them there; the rest is `allauth.mfa`. A new page is covered by itself. The admin has no form of its own: `/admin/` leads to `/accounts/login/`, where the email address must be a confirmed one.
 
-- **Setting up:** open `/admin/`, confirm with the password or a code by email, open the app from the page (or scan, or type the key), enter its code. Download the 10 recovery codes and keep them somewhere else than on the phone. Reloading the page makes a new key: use the one it shows. Later: `/accounts/2fa/`.
-- **Another phone:** `/accounts/2fa/` → Deactivate, then set up again.
+- **Setting up:** open `/admin/`, confirm with the password or a code by email, open the app from the page (or scan, or type the key), enter its code. Download the 10 recovery codes and keep them somewhere else than on the phone. Without a password and a confirmed address, `/accounts/email/` opens instead: send the confirmation again, open its link, then `/admin/` once more. Reloading the page makes a new key: use the one it shows. Later: `/accounts/2fa/`.
+- **Another phone:** `/accounts/2fa/` → Deactivate, then set up again. That also ends the old recovery codes.
+- **New recovery codes:** `/accounts/2fa/` → Generate. The old ones end; open sessions stay.
 - **Lost phone:** sign in with a recovery code (each works once), then as for another phone.
 - **Lost phone and codes:** another superuser deletes the person's rows under "Authenticators" in the admin. Without one, run this on the database (Railway: Postgres → Data), sign in as usual and set up again. Open sessions no longer reach staff pages after either:
   ```sql

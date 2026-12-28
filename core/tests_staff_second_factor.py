@@ -13,7 +13,7 @@ from allauth.mfa.totp.internal.auth import TOTP, format_hotp_value, generate_tot
 from allauth.socialaccount.models import SocialAccount, SocialApp
 from django.contrib.auth.models import User
 from django.core.cache import cache
-from django.test import SimpleTestCase, TestCase, override_settings
+from django.test import Client, SimpleTestCase, TestCase, override_settings
 from django.urls import get_resolver, resolve, reverse
 
 from core.middleware import StaffSecondFactorMiddleware
@@ -265,6 +265,115 @@ class ChangingTests(SecondFactorTestCase):
         self.confirm()
         self.client.post(reverse("mfa_deactivate_totp"))
         self.assertEqual(Authenticator.objects.count(), 0)
+        self.assert_led_to(self.client.get(STAFF_PAGE), SET_UP)
+
+    def enter(self, client, code):
+        client.post(reverse("account_login"), {"login": self.staff.email, "password": PASSWORD})
+        client.post(SIGN_IN_CODE, {"code": code})
+        return client.get(STAFF_PAGE).status_code == 200
+
+    def new_codes(self, client):
+        """Make new codes, as a person does, and what the page then shows."""
+        page = reverse("mfa_generate_recovery_codes")
+        self.assert_led_to(client.post(page), reverse("account_reauthenticate"), page)
+        self.assert_led_to(client.post(reverse("account_reauthenticate"), {"password": PASSWORD, "next": page}), page)
+        response = client.post(page, follow=True)
+        self.assertEqual(response.redirect_chain, [(reverse("mfa_view_recovery_codes"), 302)])
+        return response.context["unused_codes"]
+
+    def test_new_codes_after_signing_in_with_an_old_one(self):
+        old = self.set_up(self.staff)
+        self.assertTrue(self.enter(self.client, old[0]))
+        new = self.new_codes(self.client)
+        self.assertEqual((len(new), set(new) & set(old)), (10, set()))
+        self.assert_open()
+        self.assertFalse(self.enter(Client(), old[1]))
+        self.assertTrue(self.enter(Client(), new[0]))
+        self.assertEqual(self.client.get(reverse("mfa_view_recovery_codes")).context["unused_codes"], new[1:])
+
+    def test_new_codes_with_two_sessions_open(self):
+        old, by_app, by_code = self.set_up(self.staff), Client(), Client()
+        self.assertTrue(self.enter(by_app, self.code()))
+        self.assertTrue(self.enter(by_code, old[0]))
+        first = self.new_codes(by_app)
+        self.assertEqual(by_code.get(STAFF_PAGE).status_code, 200)
+        second = self.new_codes(by_code)
+        self.assertEqual(by_app.get(STAFF_PAGE).status_code, 200)
+        self.assertEqual(by_app.get(reverse("mfa_view_recovery_codes")).context["unused_codes"], second)
+        self.assertFalse(self.enter(Client(), first[0]))
+        self.assertTrue(self.enter(Client(), second[0]))
+
+    def test_the_last_code(self):
+        codes = self.set_up(self.staff)
+        row = Authenticator.objects.get(type="recovery_codes")
+        row.data["used_mask"] = 0b0111111111
+        row.save()
+        self.assertTrue(self.enter(self.client, codes[9]))
+        self.confirm()
+        page = self.client.get(reverse("mfa_view_recovery_codes"))
+        self.assertContains(page, "0 of 10 are left")
+        self.assertNotContains(page, reverse("mfa_download_recovery_codes"))
+        self.client.post(reverse("mfa_generate_recovery_codes"))
+        new = self.client.get(reverse("mfa_view_recovery_codes")).context["unused_codes"]
+        self.assertTrue(self.enter(Client(), new[9]))
+
+    def test_another_phone(self):
+        """Removed and set up again in one session: the other one and the old codes end."""
+        old, other = self.set_up(self.staff), Client()
+        self.assertTrue(self.enter(self.client, old[0]))
+        self.assertTrue(self.enter(other, old[1]))
+        self.confirm()
+        self.client.post(reverse("mfa_deactivate_totp"))
+        self.assert_led_to(self.client.get(STAFF_PAGE), SET_UP)
+        self.assert_led_to(other.get(STAFF_PAGE), SET_UP)
+        self.secret = self.client.get(SET_UP).context["form"].secret
+        with mock.patch("django.db.transaction.on_commit", side_effect=lambda call: call()):
+            response = self.client.post(SET_UP, {"code": self.code()}, follow=True)
+        new = response.context["unused_codes"]
+        self.assert_open()
+        self.assert_led_to(other.get(STAFF_PAGE), ENTER, STAFF_PAGE)
+        self.assertFalse(self.enter(Client(), old[2]))
+        self.assertTrue(self.enter(Client(), new[0]))
+
+    def test_before_setting_up_only_that_page_is_open(self):
+        self.sign_in(self.staff)
+        self.confirm()
+        for name in ("index", "reauthenticate", "view_recovery_codes", "generate_recovery_codes", "deactivate_totp"):
+            for method in (self.client.get, self.client.post):
+                with self.subTest(name, method=method):
+                    self.assert_led_to(method(reverse(f"mfa_{name}")), SET_UP)
+        self.assertEqual(self.client.get(SET_UP).status_code, 200)
+
+    def test_no_step_is_kept_for_later(self):
+        """A POST that was asked to confirm first does nothing once the password is there, whatever came in between."""
+        for name in ("mfa_generate_recovery_codes", "mfa_deactivate_totp"):
+            for was_set_up in (False, True):
+                with self.subTest(name, was_set_up=was_set_up):
+                    cache.clear()
+                    Authenticator.objects.all().delete()
+                    client, page = Client(), reverse(name)
+                    if was_set_up:
+                        self.set_up(self.staff)
+                        self.assertTrue(self.enter(client, self.code()))
+                    else:
+                        client.post(reverse("account_login"), {"login": self.staff.email, "password": PASSWORD})
+                    client.post(page)
+                    Authenticator.objects.all().delete()
+                    self.set_up(self.staff)
+                    before = list(Authenticator.objects.order_by("pk").values())
+                    client.post(reverse("account_reauthenticate"), {"password": PASSWORD, "next": page})
+                    self.assertEqual(list(Authenticator.objects.order_by("pk").values()), before)
+                    self.assert_led_to(client.get(STAFF_PAGE), ENTER, STAFF_PAGE)
+
+    def test_without_a_password_and_a_confirmed_address(self):
+        self.staff.set_unusable_password()
+        self.staff.save()
+        EmailAddress.objects.update(verified=False)
+        self.client.force_login(self.staff)
+        for page in (STAFF_PAGE, SET_UP, reverse("mfa_index")):
+            self.assert_led_to(self.client.get(page), reverse("account_email"))
+        self.assertContains(self.client.get(reverse("account_email")), "Send confirmation again")
+        EmailAddress.objects.update(verified=True)
         self.assert_led_to(self.client.get(STAFF_PAGE), SET_UP)
 
     def test_without_a_password_a_code_by_mail_is_asked_for(self):

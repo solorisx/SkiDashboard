@@ -1,6 +1,8 @@
 from urllib.parse import urlencode
 
+from allauth.account.adapter import get_adapter
 from allauth.account.authentication import get_authentication_records
+from allauth.account.internal.flows.reauthentication import STATE_SESSION_KEY
 from allauth.mfa.models import Authenticator
 from allauth.mfa.utils import is_mfa_enabled
 from django.conf import settings
@@ -141,9 +143,12 @@ class ProfileConfirmationMiddleware:
 
 
 def confirmed_with_second_factor(request):
-    """True if a code was entered in this session, from an app or codes that the user still has."""
-    used = [r.get("id") for r in get_authentication_records(request, request.user) if r.get("method") == "mfa"]
-    return bool(used) and Authenticator.objects.filter(user=request.user, pk__in=used).exists()
+    """True if a code was entered in this session since the app was set up, whatever happened to the recovery codes."""
+    app = Authenticator.objects.filter(user=request.user, type=Authenticator.Type.TOTP).first()
+    return app is not None and any(
+        record.get("method") == "mfa" and record["at"] >= app.created_at.timestamp()
+        for record in get_authentication_records(request, request.user)
+    )
 
 
 class StaffSecondFactorMiddleware:
@@ -173,6 +178,9 @@ class StaffSecondFactorMiddleware:
         response = self.get_response(request)
         if request.path_info.startswith(self.PAGES):
             add_never_cache_headers(response)  # they show the key and the recovery codes
+            # allauth keeps a POST while it asks who it is, and runs it later without asking this class. Not here: the
+            # step is done again (see core/confirm_first.py)
+            request.session.pop(STATE_SESSION_KEY, None)
         return response
 
     def process_view(self, request, view_func, view_args, view_kwargs):
@@ -189,10 +197,16 @@ class StaffSecondFactorMiddleware:
         if not settings.STAFF_SECOND_FACTOR or confirmed_with_second_factor(request):
             return None
         is_set_up = is_mfa_enabled(user, [Authenticator.Type.TOTP])
-        # Once it is set up, its pages ask for the code too: they show the recovery codes and can remove it
-        if pages and (not is_set_up or name == "mfa_reauthenticate"):
+        if is_set_up:
+            target = "mfa_reauthenticate"
+        elif get_adapter(request).get_reauthentication_methods(user):
+            target = "mfa_activate_totp"
+        else:  # setting up asks for a password or a confirmed address first
+            target = "account_email"
+        # The other pages of the second factor ask for the code too: they show the recovery codes and can remove it
+        if name == target:
             return None
-        address = reverse("mfa_reauthenticate" if is_set_up else "mfa_activate_totp")
+        address = reverse(target)
         if is_set_up and request.method in ("GET", "HEAD"):
             address += "?" + urlencode({REDIRECT_FIELD_NAME: request.get_full_path()})
         return HttpResponseRedirect(address)
