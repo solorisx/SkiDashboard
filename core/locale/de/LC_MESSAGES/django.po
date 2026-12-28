@@ -1159,6 +1159,8 @@ msgstr "Noch keine Saisonabos."
 
 msgid "We keep these lists by hand, so an area can be missing. What the seller of the pass says counts."
 msgstr "Wir führen diese Listen von Hand, ein Gebiet kann also fehlen. Es gilt, was der Verkäufer des Abos angibt."
+msgid "Some passes give a number of days for several areas together; here it stands at each of them."
+msgstr "Manche Abos geben eine Anzahl Tage für mehrere Gebiete zusammen an; hier steht sie bei jedem davon."
 
 # Season pass calculator: the form
 msgid "Season pass calculator"

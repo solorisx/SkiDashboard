@@ -292,7 +292,8 @@ class Admin(TestCase):
 
 
 class InitNetworks(TestCase):
-    def test_a_network_that_exists_is_left_alone(self):
+    @mock.patch("osm.network_files.refusal", return_value=None)  # as before both networks were kept in files
+    def test_a_network_that_exists_is_left_alone(self, refusal):
         area = make_covered_area("Laax")
         # There already: its list of areas is a file that isn't in the repository
         SkiAreaNetwork.objects.create(name="Tirol Snowcard", season_pass_price=900)

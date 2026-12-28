@@ -358,10 +358,17 @@ def _write(planned, apps):
     return network.pk, written
 
 
-def _recompute(user_id):
+def _recompute(user_ids):
+    """Queue them; the first failure ends it, as each could wait for a silent broker and so hold up a deployment."""
     from cost.tasks import recompute_activity_costs
 
-    recompute_activity_costs.delay(user_id)
+    for done, user_id in enumerate(user_ids):
+        try:
+            recompute_activity_costs.delay(user_id)
+        except Exception:
+            # Nothing computes them on a schedule; a season pass that is saved does, for its user
+            logger.exception("Stored costs not recalculated for %s of %s users", len(user_ids) - done, len(user_ids))
+            return
 
 
 def load_file(file, apps=installed_apps):
@@ -380,10 +387,10 @@ def load_file(file, apps=installed_apps):
                 cursor.execute(f"SET CONSTRAINTS {CONSTRAINT} IMMEDIATE")
                 cursor.execute(f"SET CONSTRAINTS {CONSTRAINT} DEFERRED")
             holders = SeasonPass.objects.filter(skiarea_network_id=network_id).values_list("user_id", flat=True)
-            for user_id in sorted(set(holders)):
-                # Robust: without a queue the rows are still in place. A lambda, as Django logs the failure by the
-                # function's ``__qualname__``, which a ``partial`` has not
-                transaction.on_commit(lambda user_id=user_id: _recompute(user_id), robust=True)
+            user_ids = sorted(set(holders))
+            # Robust: without a queue the rows are still in place. A lambda, as Django logs the failure by the
+            # function's ``__qualname__``, which a ``partial`` has not
+            transaction.on_commit(lambda: _recompute(user_ids), robust=True)
     for area in planned.unknown:
         logger.warning("%s: no ski area %s (%s) here, left out", file.path.name, area.osm, area.name)
     for area, _ in planned.without_outline:

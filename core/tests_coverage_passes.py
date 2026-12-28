@@ -1,27 +1,30 @@
 """The public list of the season passes for several areas, and the look it shares with the list of ski areas."""
 
 import re
-from datetime import timedelta
+from datetime import date, timedelta
+from unittest import mock
 from urllib.parse import urlsplit
 
 from django.contrib.auth.models import User
 from django.core.cache import cache
 from django.urls import reverse
 
-from activities.utils.seasons import get_season_dates_containing, user_today
+from activities.utils.seasons import get_season_dates_containing
 from core.tests_account_pages import Page
 from core.tests_coverage import CoverageTestCase, make_area, make_lift, make_piste, square
 from core.tests_heading_order import heading_levels
+from core.tests_languages import live_languages
 from core.tests_layout import old_page
 from osm import topology
 from osm.models import SkiArea, SkiAreaNetwork, SkiAreaNetworkMember, Way
 
 DAY = timedelta(days=1)
+TODAY = date(2026, 12, 28)
 
 
 def season():
     """First and last day of the season that holds today."""
-    start, end = get_season_dates_containing(user_today())
+    start, end = get_season_dates_containing(TODAY)
     return start.date(), end.date()
 
 
@@ -37,7 +40,16 @@ def add(network, area, **fields):
 
 
 class PassesTestCase(CoverageTestCase):
-    """ "Verbier" of the fixtures has two lifts."""
+    """ "Verbier" of the fixtures has two lifts. It is ``TODAY``."""
+
+    def setUp(self):
+        super().setUp()
+        self.set_today(TODAY)
+
+    def set_today(self, day):
+        patcher = mock.patch("core.views.user_today", return_value=day)
+        patcher.start()
+        self.addCleanup(patcher.stop)
 
     def get(self):
         response = self.client.get(reverse("coverage_passes"))
@@ -66,26 +78,40 @@ class SeasonTests(PassesTestCase):
         network = make_pass("Larch Pass")
         add(network, self.lifted(10, "Open"))
         add(network, self.lifted(11, "Joins later"), valid_from=end)
-        add(network, self.lifted(12, "Leaves early"), valid_to=start)
+        add(network, self.lifted(12, "Leaves today"), valid_to=TODAY)
+        add(network, self.lifted(16, "Has left"), valid_to=TODAY - DAY)
         add(network, self.lifted(13, "Last season"), valid_to=start - DAY)
         add(network, self.lifted(14, "Next season"), valid_from=end + DAY)
         add(network, self.lifted(15, "Holds no day"), valid_from=start + 2 * DAY, valid_to=start + DAY)
-        self.assertEqual([name for name, *_ in self.passes()["Larch Pass"]], ["Joins later", "Leaves early", "Open"])
+        self.assertEqual([name for name, *_ in self.passes()["Larch Pass"]], ["Joins later", "Leaves today", "Open"])
+
+    def test_a_pass_that_has_ended_as_a_whole_keeps_the_areas_of_its_last_day(self):
+        end = date(2027, 5, 15)
+        network = make_pass("Larch Pass")
+        add(network, self.lifted(10, "To the end"), valid_from=date(2026, 10, 1), valid_to=end)
+        add(network, self.lifted(11, "Left before"), valid_to=date(2026, 9, 30))
+        add(make_pass("Two Peaks Card", self.area), self.lifted(12, "Gone"), valid_to=end)
+        for today in (end, end + DAY, date(2027, 6, 30)):
+            with self.subTest(today):
+                self.set_today(today)
+                self.assertEqual([name for name, *_ in self.passes()["Larch Pass"]], ["To the end"])
+                others = [name for name, *_ in self.passes()["Two Peaks Card"]]
+                self.assertEqual(others, ["Gone", "Verbier"] if today == end else ["Verbier"])
 
     def test_two_periods_show_once_with_the_limit_of_the_later_one(self):
         start, _ = season()
         area = self.lifted(10, "Twice")
         network = make_pass("Larch Pass")
-        add(network, area, valid_from=start + 10 * DAY, max_days=6)
-        add(network, area, valid_to=start + 9 * DAY, max_days=4)
+        add(network, area, valid_from=TODAY + DAY, max_days=6)
+        add(network, area, valid_to=TODAY, max_days=4)
         self.assertEqual(self.passes()["Larch Pass"], [("Twice", 1, 6)])
 
     def test_a_later_period_without_a_limit_shows_none(self):
         start, _ = season()
         area = self.lifted(10, "Twice")
         network = make_pass("Larch Pass")
-        add(network, area, valid_to=start + 9 * DAY, max_days=4)
-        add(network, area, valid_from=start + 10 * DAY)
+        add(network, area, valid_to=TODAY, max_days=4)
+        add(network, area, valid_from=TODAY + DAY)
         self.assertEqual(self.passes()["Larch Pass"], [("Twice", 1, None)])
 
     def test_the_heading_names_the_season(self):
@@ -191,7 +217,7 @@ class SamePlaceTests(PassesTestCase):
         start, _ = season()
         outline, relation = self.outline(), self.relation()
         network = make_pass("Larch Pass")
-        first, later = {"valid_to": start + 9 * DAY}, {"valid_from": start + 10 * DAY}
+        first, later = {"valid_to": TODAY}, {"valid_from": TODAY + DAY}
         for of_outline, of_relation in ((first, later), (later, first)):
             for limit, shown in ((4, 4), (0, None)):
                 with self.subTest(outline=of_outline, limit=limit):
@@ -211,8 +237,8 @@ class SamePlaceTests(PassesTestCase):
         start, _ = season()
         self.outline()
         network = make_pass("Larch Pass")
-        add(network, self.relation(32, "Alp"), valid_from=start + 10 * DAY, max_days=6)
-        add(network, self.relation(), valid_to=start + 9 * DAY, max_days=4)
+        add(network, self.relation(32, "Alp"), valid_from=TODAY + DAY, max_days=6)
+        add(network, self.relation(), valid_to=TODAY, max_days=4)
         self.assertEqual(self.rows(), [("Gentian Outline", 3, 6)])
 
     def test_an_outline_that_is_not_in_the_list_of_areas_changes_nothing(self):
@@ -303,3 +329,16 @@ class PageTests(PassesTestCase):
     def test_get_and_head_only(self):
         self.assertEqual(self.client.head(reverse("coverage_passes")).status_code, 200)
         self.assertEqual(self.client.post(reverse("coverage_passes")).status_code, 405)
+
+
+class SharedDaysTests(PassesTestCase):
+    def test_the_sentence_on_shared_days_is_in_each_language(self):
+        make_pass("Larch Pass", self.area)
+        with live_languages("de,fr"):
+            for name, words in (
+                ("coverage_passes", "several areas together"),
+                ("de:coverage_passes", "Gebiete zusammen"),
+                ("fr:coverage_passes", "domaines ensemble"),
+            ):
+                with self.subTest(name):
+                    self.assertContains(self.client.get(reverse(name)), words)

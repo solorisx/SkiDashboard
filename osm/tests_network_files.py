@@ -3,11 +3,16 @@
 import json
 import sys
 import tempfile
+import tomllib
+from collections import Counter
 from datetime import date
+from importlib import import_module
 from pathlib import Path
 from unittest.mock import patch
 
+from django.apps import apps
 from django.contrib.auth.models import User
+from django.contrib.gis.geos import MultiPolygon, Polygon
 from django.core.cache import cache
 from django.db import connection, transaction
 from django.db.migrations.executor import MigrationExecutor
@@ -104,6 +109,93 @@ class NewestMigration(TestCase):
             network_files.digest(),
             "A network file changed: add a migration that loads them (docs/dev-guide.md)",
         )
+
+
+class LoadsPassNetworks(TestCase):
+    """The migration that loads the files of the repository."""
+
+    def setUp(self):
+        # It changes the settings of the whole process
+        self.migration = import_module("osm.migrations.0030_load_pass_networks")
+        patcher = patch.object(self.migration, "limit_web_publishes")
+        self.limit = patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def migrate(self):
+        self.migration.forward(apps, None)
+
+
+class PassNetworks2026(LoadsPassNetworks):
+    """TopCard, Magic Pass and Tirol Snowcard."""
+
+    def test_a_database_without_a_map_gets_no_networks(self):
+        self.migrate()
+        self.assertFalse(SkiAreaNetwork.objects.exists())
+
+    def test_it_ends_what_is_not_listed_and_a_second_run_changes_nothing(self):
+        network = SkiAreaNetwork.objects.create(name="Topcard")
+        listed_area, other = make_covered_area("Pischa"), make_covered_area("Pischa")
+        jump = make_covered_area("Jump")
+        SkiArea.objects.filter(pk=listed_area.pk).update(osm_id=601299503)
+        SkiArea.objects.filter(pk=jump.pk).update(osm_id=1018289508)
+        for area in (listed_area, other, jump):
+            add(network, area, date(2024, 11, 1))
+        self.migrate()
+        found = SkiAreaNetworkMember.objects.filter(ski_area_network=network).order_by("pk")
+        self.assertEqual(
+            list(found.values_list("member_id", "valid_from", "valid_to")),
+            [(listed_area.pk, date(2024, 11, 1), None), (other.pk, date(2024, 11, 1), EVE)],
+        )
+        self.limit.assert_called_once_with()
+        before = stored()
+        self.migrate()
+        self.assertEqual(stored(), before)
+
+    def test_an_area_that_was_never_on_the_pass_goes_also_without_an_outline(self):
+        network = SkiAreaNetwork.objects.create(name="Tirol Snowcard")
+        ended = make_covered_area("Embergeralm")
+        add(network, ended, date(2024, 11, 1))
+        for osm in (9262158, 1353981911):
+            area = SkiArea.objects.create(osm_id=osm, name="Never")
+            add(network, area, date(2024, 11, 1), date(2025, 4, 30))
+            add(network, area, date(2025, 11, 1))
+        self.migrate()
+        self.assertEqual(rows(network), [("Embergeralm", date(2024, 11, 1), date(2026, 9, 30), 365)])
+
+
+OCTOBER, NOVEMBER = date(2026, 10, 1), date(2026, 11, 1)
+# {file: {(days, first day, last day): areas}}
+COUNTS = {
+    "epic-pass": {
+        (365, OCTOBER, None): 45,
+        (7, OCTOBER, None): 17,
+        (5, OCTOBER, None): 13,
+        (5, OCTOBER, date(2027, 5, 15)): 6,
+        (5, OCTOBER, date(2027, 5, 2)): 1,
+        (5, date(2026, 10, 10), date(2027, 5, 2)): 3,
+    },
+    "ikon-pass": {
+        (365, OCTOBER, None): 22,
+        (7, OCTOBER, None): 99,
+        (7, NOVEMBER, date(2027, 5, 31)): 6,
+        (7, date(2026, 11, 15), date(2027, 4, 15)): 41,  # one place under its old and its new id
+        (2, OCTOBER, None): 13,
+    },
+    "magic-pass": {(365, date(2026, 5, 1), None): 97, (365, NOVEMBER, date(2027, 4, 30)): 2},
+    "tirol-snowcard": {(365, OCTOBER, date(2027, 5, 15)): 80},
+    "topcard": {(365, NOVEMBER, None): 7, (3, NOVEMBER, date(2027, 4, 30)): 11},
+}
+
+
+class TermsOfTheFiles(TestCase):
+    """How many areas each file has with which days and dates: a slip in one row shows here."""
+
+    def test_the_areas_by_days_and_dates(self):
+        for slug, expected in COUNTS.items():
+            with self.subTest(slug):
+                file = network_files.parse(network_files.DIRECTORY / f"{slug}.toml")
+                self.assertEqual(Counter((area.days, area.first, area.last) for area in file.areas), expected)
+        self.assertEqual({path.stem for path in network_files.paths()}, set(COUNTS))
 
 
 class Format(Files, TestCase):
@@ -332,7 +424,7 @@ class Loading(Files, TestCase):
 
 
 class AfterTheCommit(Files, TransactionTestCase):
-    def test_without_a_queue_the_commit_succeeds_and_every_holder_is_tried(self):
+    def test_without_a_queue_the_commit_succeeds_and_the_first_failure_ends_the_queueing(self):
         area = make_covered_area("A")
         network = SkiAreaNetwork.objects.create(name="Example Pass")
         holders = [User.objects.create_user(name) for name in ("first", "second")]
@@ -341,12 +433,13 @@ class AfterTheCommit(Files, TransactionTestCase):
         self.write(text(listed(FIRST, area)))
 
         with patch("cost.tasks.recompute_activity_costs.delay", side_effect=OSError("no broker")) as queued:
-            with self.assertLogs("django.db.backends.base", "ERROR"):
+            with self.assertLogs("core", "ERROR") as logs:
                 # As in a migration: the commit is outside ``load`` and what it catches
                 with transaction.atomic():
                     network_files.load()
 
-        self.assertEqual([call.args for call in queued.call_args_list], [(user.pk,) for user in holders])
+        self.assertEqual([call.args for call in queued.call_args_list], [(holders[0].pk,)])
+        self.assertEqual([r.getMessage() for r in logs.records], ["Stored costs not recalculated for 2 of 2 users"])
         self.assertEqual(rows(network), [("A", FIRST, None, 365)])
 
 
@@ -470,3 +563,61 @@ class WhoChanges(Files, TestCase):
         (self.directory / "topcard.toml").unlink()
         init_networks(request)
         self.assertTrue(SkiAreaNetwork.objects.filter(name="Topcard").exists())
+
+
+class EpicAndIkon(LoadsPassNetworks):
+    """The two files of the repository, on invented areas with their ids."""
+
+    def files(self):
+        return [network_files.parse(network_files.DIRECTORY / f"{slug}-pass.toml") for slug in ("epic", "ikon")]
+
+    def entries(self, slug):
+        """{entry on the list: days of its areas, or what is left open}."""
+        listed = tomllib.loads((network_files.DIRECTORY / f"{slug}-pass.toml").read_text(encoding="utf-8"))["list"][0]
+        found = {}
+        for area in listed["areas"]:
+            for entry in area["entry"].split("; "):  # one outline, two entries
+                found.setdefault(entry, set()).add(area.get("days"))
+        return found, [left["entry"] for left in listed["open"]]
+
+    def test_the_entries_and_their_days(self):
+        epic, epic_open = self.entries("epic")
+        self.assertEqual(sum(days == {None} for days in epic.values()), 41)  # and Paoli Peaks
+        self.assertEqual(epic["Telluride"], {7})
+        self.assertEqual(epic_open, ["Paoli Peaks", "Resorts of the Canadian Rockies: Nakiska", "Ski Arlberg"])
+        ikon, ikon_open = self.entries("ikon")
+        counts = [sum(days == {limit} for days in ikon.values()) for limit in (None, 7, 2)]
+        self.assertEqual(counts, [18, 59, 13])  # and the two that are open
+        self.assertEqual(ikon_open, ["Valle Nevado", "Crystal Ridge"])
+
+    def test_areas_with_equal_names_are_told_apart(self):
+        epic, ikon = self.files()
+        # Alpine Valley in Ohio, Hidden Valley in Pennsylvania and in Missouri
+        self.assertLessEqual({1432101063, 1432790358, 398100052, 990531013}, set(epic.periods()))
+        self.assertEqual(epic.never_members, {758644690, 278930064, 18052629})
+        # Crystal Mountain in Washington, Panorama in British Columbia, Blue Mountain in Ontario and Pennsylvania
+        self.assertLessEqual({11518092, 476844342, 1040649718, 390536570}, set(ikon.periods()))
+        self.assertEqual(ikon.never_members, {1155757094, 391762114, 10495018})
+
+    def test_the_migration_ends_what_is_not_listed_and_a_second_run_writes_nothing(self):
+        files = self.files()
+        ids = sorted({area.osm for file in files for area in file.areas} | {o for f in files for o in f.never_members})
+        outline = MultiPolygon(Polygon.from_bbox((7.0, 46.0, 7.1, 46.1)), srid=4326)
+        SkiArea.objects.bulk_create([SkiArea(osm_id=osm, name=str(osm), geom=outline) for osm in ids])
+        network = SkiAreaNetwork.objects.create(name="IKON")
+        gone = make_covered_area("Gone")
+        add(network, gone)
+        add(network, SkiArea.objects.get(osm_id=391762114))  # never on the pass
+
+        self.migrate()
+
+        self.assertEqual(rows(network, gone), [("Gone", None, date(2026, 9, 30), 365)])
+        self.assertFalse(SkiAreaNetworkMember.objects.filter(member__osm_id=391762114).exists())
+        for file in files:
+            found = SkiAreaNetworkMember.objects.filter(
+                ski_area_network__name=file.name, valid_from__gte=file.first_day
+            )
+            self.assertEqual(found.count(), len(file.areas))
+        before = stored()
+        self.migrate()
+        self.assertEqual(stored(), before)

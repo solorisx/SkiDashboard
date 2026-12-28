@@ -1,0 +1,29 @@
+name = "TopCard"
+first_day = 2026-11-01
+never_members = [1018289508]  # the ski jump in Engelberg
+
+[[list]]
+from = 2026-11-01
+source = "https://www.topcard.info/en/faqs"
+read = 2026-12-28
+note = "The 3 days count for each partner region as a whole; here they are stored for each of its areas."
+areas = [
+  { osm = 665124161, area = "Adelboden - Lenk", entry = "Adelboden-Lenk", days = 3, from = 2026-11-01, to = 2027-04-30 },
+  { osm = 665125669, area = "Adelboden - TschentenAlp", entry = "Adelboden-Lenk", days = 3, from = 2026-11-01, to = 2027-04-30 },
+  { osm = 1227291351, area = "Betelberg", entry = "Adelboden-Lenk", days = 3, from = 2026-11-01, to = 2027-04-30 },
+  { osm = 1449385229, area = "Elsigen-Metsch", entry = "Adelboden-Lenk", days = 3, from = 2026-11-01, to = 2027-04-30 },
+  { osm = 1449657505, area = "Engstligenalp", entry = "Adelboden-Lenk", days = 3, from = 2026-11-01, to = 2027-04-30 },
+  { osm = 1226018440, area = "Aletsch Arena", entry = "Aletsch Arena", days = 3, from = 2026-11-01, to = 2027-04-30 },
+  { osm = 601135365, area = "Arosa Lenzerheide", entry = "Arosa Lenzerheide" },
+  { osm = 601299778, area = "Jakobshorn", entry = "Davos Klosters" },
+  { osm = 601298991, area = "Madrisa", entry = "Davos Klosters" },
+  { osm = 601299396, area = "Parsenn", entry = "Davos Klosters" },
+  { osm = 601299503, area = "Pischa", entry = "Davos Klosters" },
+  { osm = 601300983, area = "Rinerhorn", entry = "Davos Klosters" },
+  { osm = 1449874365, area = "Engelberg-Brunni", entry = "Engelberg-Titlis incl. Brunni", days = 3, from = 2026-11-01, to = 2027-04-30 },
+  { osm = 1362257705, area = "Engelberg-Titlis", entry = "Engelberg-Titlis incl. Brunni", days = 3, from = 2026-11-01, to = 2027-04-30 },
+  { osm = 599441663, area = "Laax-Flims-Falera", entry = "Flims Laax Falera" },
+  { osm = 599436179, area = "First – Grindelwald", entry = "Jungfrau Ski Region", days = 3, from = 2026-11-01, to = 2027-04-30 },
+  { osm = 1227173315, area = "Grindelwald - Wengen", entry = "Jungfrau Ski Region", days = 3, from = 2026-11-01, to = 2027-04-30 },
+  { osm = 599438589, area = "Mürren/Schilthorn", entry = "Jungfrau Ski Region", days = 3, from = 2026-11-01, to = 2027-04-30 },
+]
