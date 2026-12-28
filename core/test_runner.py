@@ -12,6 +12,8 @@ import warnings
 
 from django.test.runner import DiscoverRunner, ParallelTestSuite, RemoteTestResult, RemoteTestRunner
 
+NAIVE = "DateTimeField .* received a naive datetime"
+
 
 def console():
     return logging.getHandlerByName("console")
@@ -24,8 +26,12 @@ class LogsOfFailures:
         # unittest calls it before each test and before each fixture of a class or module
         super()._setupStdout()
         console().setStream(io.StringIO())
-        # Set here: unittest's own "default" filter, set around the run, would hide one set earlier
-        warnings.filterwarnings("error", "DateTimeField .* received a naive datetime", RuntimeWarning)
+        # Set here: unittest's own "default" filter, set around the run, would hide one set earlier. Only if it isn't
+        # there: each change of the filters makes Python repeat warnings it has shown already
+        if not any(
+            action == "error" and pattern and pattern.pattern == NAIVE for action, pattern, *_ in warnings.filters
+        ):
+            warnings.filterwarnings("error", NAIVE, RuntimeWarning)
 
     def _with_log(self, err):
         stream = console().stream
