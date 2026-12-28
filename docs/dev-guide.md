@@ -937,6 +937,17 @@ A finding is an `ERROR`, so it is mailed with its class name, on the first day, 
   - `default_version` older: don't upgrade. The database image is too old: change the image
 - `DatabaseCheckFailed`: a query of the check failed; the log line says which. Look in the database's log
 
+### A dump made by hand
+
+The dump is not encrypted by the app. Leave out the rows that nobody needs after a restore (sessions, cache, prepared downloads); the tables themselves are in the dump:
+
+```bash
+pg_dump --format=custom --exclude-table-data=django_session --exclude-table-data=django_cache_table \
+    --exclude-table-data='core_datadownload*' --file=slopelog.dump "<connection string>"
+```
+
+It still holds personal data and tokens: keep the file in encrypted storage and delete it after use. `mfa_authenticator` stays in a backup, so staff can sign in after a restore.
+
 ### Data download
 
 `core/data_download.py` (ADR-0017): `request_download` queues `core.tasks.prepare_data_download`, which builds the ZIP files (`build_parts` in `core/export.py`) and saves them for 24 hours. The page is `/accounts/export/`; uploaded files, up to `MAX_UPLOAD_MB` each, and stored tracks from Polar are sent from where they are stored.
