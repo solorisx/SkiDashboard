@@ -642,6 +642,8 @@ python3 manage.py test --parallel         # Parallel execution
 
 `manage.py test` refuses connections to other hosts (`core/network_guard.py`; not UDP `sendto`, `gethostbyname` or child processes), so patch the call.
 
+Log lines of a test are shown only if it fails, below its traceback (`core/test_runner.py`), so a green run does not show a new warning either. To see every line, add `--testrunner django.test.runner.DiscoverRunner`; with `--debug-sql` or `--pdb` they show too, except with `--parallel`.
+
 ### API v1 schema
 
 The schema of `/api/v1/` is committed as `api/schema/v1.json`, and a test fails when it differs from the code.
