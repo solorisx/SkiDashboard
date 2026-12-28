@@ -195,15 +195,21 @@ POLAR_SECTION = (
     "Autres services",
 )
 POLAR_DISCONNECTED = (
-    "Imported activities stay. Disconnecting Polar deletes the connection and tokens here. Imported days stay. To "
-    "withdraw the access at Polar too, use your Polar account.",
-    "Importierte Aktivitäten bleiben. Das Trennen von Polar löscht hier die Verbindung und die Tokens. Importierte Tage "
-    "bleiben. Um den Zugriff auch bei Polar zu entziehen, verwende dein Polar-Konto.",
-    "Les activités importées restent. Déconnecter Polar supprime ici la connexion et les jetons. Les journées importées "
-    "restent. Pour retirer aussi l’accès chez Polar, utilisez votre compte Polar.",
+    "You choose whether the days imported from there are deleted too. You can also do that later in the new app's "
+    "settings. Disconnecting Polar deletes the connection and tokens here. You choose whether the days imported "
+    "from there are deleted too. You can also do that later in the new app's settings. To withdraw the access at "
+    "Polar too, use your Polar account.",
+    "Du wählst, ob die von dort importierten Tage auch gelöscht werden. Das kannst du auch später in den "
+    "Einstellungen der neuen App tun. Das Trennen von Polar löscht hier die Verbindung und die Tokens. Du wählst, "
+    "ob die von dort importierten Tage auch gelöscht werden. Das kannst du auch später in den Einstellungen der "
+    "neuen App tun. Um den Zugriff auch bei Polar zu entziehen, verwende dein Polar-Konto.",
+    "Vous choisissez si les journées importées de là sont supprimées aussi. Vous pouvez aussi le faire plus tard "
+    "dans les réglages de la nouvelle application. Déconnecter Polar supprime ici la connexion et les jetons. Vous "
+    "choisissez si les journées importées de là sont supprimées aussi. Vous pouvez aussi le faire plus tard dans "
+    "les réglages de la nouvelle application. Pour retirer aussi l’accès chez Polar, utilisez votre compte Polar.",
 )
 WE = (r"\b(we|us|our)\b", r"\b(wir|uns|unser\w*)\b", r"\b(nous|notre|nos)\b")
-WORDS = (765, 815, 955)
+WORDS = (800, 860, 1000)
 
 
 class _Page(HTMLParser):

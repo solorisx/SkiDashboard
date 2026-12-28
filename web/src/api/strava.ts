@@ -29,9 +29,12 @@ export async function setStravaPermission(permission: Permission, wanted: boolea
   await api.PATCH("/api/v1/strava", { body: { [permission]: wanted } });
 }
 
-/** True if Strava revoked the access, false if it may not have heard of it, null if there was no link. */
-export async function disconnectStrava(): Promise<boolean | null> {
-  const { data } = await api.DELETE("/api/v1/strava");
+/**
+ * True if Strava revoked the access, false if it may not have heard of it, null if there was no link. With `days` the
+ * ski days from Strava are deleted too; without a link that is all it does.
+ */
+export async function disconnectStrava(days: boolean): Promise<boolean | null> {
+  const { data } = await api.DELETE("/api/v1/strava", days ? { params: { query: { days } } } : {});
   if (!data) throw new Error("Empty response");
   return data.revoked;
 }

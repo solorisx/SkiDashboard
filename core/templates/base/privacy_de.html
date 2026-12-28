@@ -1,6 +1,6 @@
 {% extends "base/public.html" %}
 {# A translation of privacy.html. Who changes one changes all three: docs/dev-guide.md #}
-{# English text: 17b1a00bda95b27c6a856a0d59835a0a5f44a1a4a26bdaaab79f5b58486cd1b7 #}
+{# English text: 5d5b6290fecadf3a07e4f653ec9b19bbebba41c75489ac37fd5d5aa6554d81ed #}
 
 {% block title %}Slopelog — Datenschutz{% endblock %}
 
@@ -51,9 +51,9 @@
     <p>Du kannst <a href="{% url 'data_export' %}">deine Daten herunterladen</a>, mit den Originalen deiner hochgeladenen Dateien (ohne einige Angaben der Aufzeichnung, hochgeladene Dateien über {{ upload_limit }} MB auf Anfrage), sie korrigieren, <a href="{% url 'strava-connection' %}">Strava trennen</a> und <a href="{% url 'account_delete' %}">dein Konto löschen</a>.</p>
     <ul>
         <li>Ein vorbereiteter Download wird 24 Stunden behalten und dann gelöscht. Bis dahin enthält er, was du beim Vorbereiten hattest, auch wenn du einen Tag löschst. Backups aus dieser Zeit können ihn enthalten.</li>
-        <li>Das Trennen löscht die Verbindung zu Strava und die Tokens. Importierte Aktivitäten bleiben.</li>
+        <li>Das Trennen löscht die Verbindung zu Strava und die Tokens. Du wählst, ob die von dort importierten Tage auch gelöscht werden. Das kannst du auch später in den Einstellungen der neuen App tun.</li>
         {% if polar %}
-        <li>Das Trennen von Polar löscht hier die Verbindung und die Tokens. Importierte Tage bleiben. Um den Zugriff auch bei Polar zu entziehen, verwende dein Polar-Konto.</li>
+        <li>Das Trennen von Polar löscht hier die Verbindung und die Tokens. Du wählst, ob die von dort importierten Tage auch gelöscht werden. Das kannst du auch später in den Einstellungen der neuen App tun. Um den Zugriff auch bei Polar zu entziehen, verwende dein Polar-Konto.</li>
         {% endif %}
         <li>Das Löschen einer Aktivität löscht die dafür hochgeladene Datei. Ihre Nummer beim Dienst, von dem sie kam, oder eine Prüfsumme ihrer Datei wird mit ihrem Anfang und Ende behalten, bis du sie wiederherstellst, damit sie nicht von selbst zurückkommt.</li>
         <li>Das Löschen deines Kontos löscht alles, was unter «Was gespeichert wird» steht. Serverprotokolle, allfällige Backups, Feedback, das du gesendet hast, und die Meldung deiner Registrierung an den Betreiber (Benutzer- und Profilnummer, Datum und Art der Registrierung) bleiben.</li>
