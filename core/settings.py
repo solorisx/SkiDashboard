@@ -504,8 +504,8 @@ CELERY_BEAT_SCHEDULE = {
         "task": "core.tasks.check_database",
         "schedule": crontab(hour=6, minute=20),
     },
-    "expired-sessions-clean-up": {
-        "task": "core.tasks.clear_expired_sessions",
+    "sessions-and-admin-log-clean-up": {
+        "task": "core.tasks.clear_expired_sessions_and_admin_log",
         "schedule": crontab(hour=3, minute=37),
     },
     "data-download-clean-up": {

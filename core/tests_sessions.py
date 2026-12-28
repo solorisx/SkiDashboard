@@ -12,7 +12,7 @@ from django.urls import reverse
 from django.utils import timezone
 
 from activities.celery import app
-from core.tasks import clear_expired_sessions
+from core.tasks import clear_expired_sessions_and_admin_log
 
 
 class LifetimeTests(TestCase):
@@ -39,15 +39,15 @@ class CleanUpExpiredTests(TestCase):
         expired = [self.session(timedelta(seconds=-1)), self.session(timedelta(days=-30))]
         valid = [self.session(timedelta(minutes=1)), self.session(timedelta(days=14))]
 
-        clear_expired_sessions()
+        clear_expired_sessions_and_admin_log()
 
         left = set(Session.objects.values_list("pk", flat=True))
         self.assertEqual(left, set(valid))
         self.assertFalse(left & set(expired))
 
     def test_runs_daily(self):
-        entry = settings.CELERY_BEAT_SCHEDULE["expired-sessions-clean-up"]
-        self.assertEqual(entry["task"], clear_expired_sessions.name)
+        entry = settings.CELERY_BEAT_SCHEDULE["sessions-and-admin-log-clean-up"]
+        self.assertEqual(entry["task"], clear_expired_sessions_and_admin_log.name)
         self.assertIn(entry["task"], app.tasks)
         self.assertEqual((len(entry["schedule"].hour), len(entry["schedule"].minute)), (1, 1))
         self.assertEqual(len(entry["schedule"].day_of_week), 7)

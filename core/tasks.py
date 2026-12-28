@@ -211,7 +211,7 @@ def purge_unverified_users():
 
 @shared_task(ignore_result=True)
 def clean_up_deleted_user(user_id):
-    """Remove what a deleted account leaves outside its database rows: sessions and cache entries.
+    """Remove what a deleted account leaves behind: sessions, cache entries and admin log entries about it.
 
     Does nothing while the user exists. Safe to run twice.
     """
@@ -223,6 +223,7 @@ def clean_up_deleted_user(user_id):
 
     from activities import history_import, polar_history, sync_status
     from activities.utils import completeness_cache
+    from core import admin_log
 
     if User.objects.filter(pk=user_id).exists():
         return
@@ -234,14 +235,19 @@ def clean_up_deleted_user(user_id):
     history_import.forget(user_id)
     polar_history.forget(user_id)
     completeness_cache.forget(user_id)
+    admin_log.delete_entries_about_missing_objects()
 
 
 @shared_task(ignore_result=True)
-def clear_expired_sessions():
-    """Daily task: delete expired sessions, which Django leaves in the database."""
+def clear_expired_sessions_and_admin_log():
+    """Daily task: delete expired sessions, which Django leaves in the database, and admin log entries about
+    objects that are gone (core/admin_log.py)."""
     from django.core.management import call_command
 
+    from core import admin_log
+
     call_command("clearsessions")
+    admin_log.delete_entries_about_missing_objects()
 
 
 @shared_task(ignore_result=True)
