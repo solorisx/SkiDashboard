@@ -21,6 +21,7 @@ from activities.models import Activity, PolarConnection, UploadedFile
 from activities.sources import lock_user_imports
 from activities.strava_quota import RecordingRateLimiter
 from activities.trips import USER_TRIPS_LOCK_NAMESPACE
+from core.strava_app import client_secret
 
 logger = logging.getLogger(__name__)
 
@@ -148,7 +149,9 @@ def _revoke(token: SocialToken) -> None:
             client = Client(token.token, rate_limiter=RecordingRateLimiter(), requests_session=session)
             if token.expires_at is not None and token.expires_at <= timezone.now():
                 client.refresh_access_token(
-                    client_id=token.app.client_id, client_secret=token.app.secret, refresh_token=token.token_secret
+                    client_id=token.app.client_id,
+                    client_secret=client_secret(token.app),
+                    refresh_token=token.token_secret,
                 )
             step = "revoke"
             client.deauthorize()

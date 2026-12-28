@@ -9,6 +9,7 @@ from allauth.socialaccount.providers.oauth2.client import OAuth2Error
 from allauth.socialaccount.providers.strava.provider import StravaProvider
 from allauth.socialaccount.providers.strava.views import StravaOAuth2Adapter
 from core.moved import uses_new
+from core.strava_app import fill_from_settings
 
 logger = logging.getLogger(__name__)
 logger.info("=" * 80)
@@ -111,6 +112,14 @@ class CustomSocialAccountAdapter(DefaultSocialAccountAdapter):
     """
     Custom adapter that modifies Strava scopes based on user preferences.
     """
+
+    def list_apps(self, request, provider=None, client_id=None):
+        """As in allauth, with the Strava app's settings from the environment. Every lookup of an app comes here."""
+        apps = super().list_apps(request, provider=provider, client_id=client_id)
+        for app in apps:
+            if app.provider == "strava":
+                fill_from_settings(app)
+        return apps
 
     def on_authentication_error(self, request, provider, error=None, exception=None, extra_context=None):
         """

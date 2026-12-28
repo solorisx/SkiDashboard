@@ -131,6 +131,7 @@ SkiDashboard/
 │   ├── buymeacoffee.py         # Buy Me a Coffee webhook handling
 │   ├── settings.py             # Django configuration
 │   ├── strava_adapter.py       # Custom Strava OAuth adapter
+│   ├── strava_app.py           # The Strava app's settings from the environment
 │   ├── account_adapter.py      # Async email adapter
 │   ├── signals.py              # User signup signals
 │   └── tasks.py                # Core Celery tasks
@@ -667,8 +668,8 @@ python3 manage.py shell
 - CI runs `check --deploy` with cloud-like settings and fails on any security warning that `SILENCED_SYSTEM_CHECKS` does not list
 
 **Strava:**
-- `STRAVA_CLIENT_ID`
-- `STRAVA_CLIENT_SECRET`
+- `STRAVA_CLIENT_ID`, `STRAVA_CLIENT_SECRET` — set both for web **and** worker, with the same values, and restart both after a change
+- `STRAVA_CLIENT_SECRET` is read from the environment for sign-in, connecting, refreshing, disconnecting and account deletion (`core/strava_app.py`). The social application's row and its links stay; without the variable the row's value is used, and on the cloud each process logs one warning when it does so
 
 **Polar** (see [Polar](#polar)):
 - `POLAR_CLIENT_ID`, `POLAR_CLIENT_SECRET` (default empty: off) — set both for web, worker and beat, and restart all three. Empty them only before the first connection or after `remove_source_data polar --apply` ([If Polar's agreement ends](#if-polars-agreement-ends)): without them the privacy page says nothing about Polar, while its data stays stored
