@@ -7,6 +7,8 @@ import logging
 from celery import current_app
 from django.db import connection, migrations, transaction
 
+from activities.celery import limit_web_publishes
+
 logger = logging.getLogger("core")
 
 NETWORK = "Tirol Snowcard"
@@ -61,16 +63,17 @@ def _add(apps, network_id, relation, outline):
 
 
 def queue_recompute(user_ids):
-    failed = 0
-    for user_id in user_ids:
+    # Without limits, a broker that accepts the connection and stays silent would hold up the deploy for good
+    limit_web_publishes()
+    for queued, user_id in enumerate(user_ids):
         try:
             # By name, delayed: the worker may still run the previous code while this deploy is in progress
             current_app.send_task("cost.tasks.recompute_activity_costs", args=[user_id], countdown=600)
         except Exception:
             # A broker outage must not fail the deploy. No exception text: it can contain the broker URL
-            failed += 1
-    if failed:
-        logger.warning("%s: %s of %s cost recalculations were not queued", NETWORK, failed, len(user_ids))
+            lost = len(user_ids) - queued
+            logger.warning("%s: %s of %s cost recalculations were not queued", NETWORK, lost, len(user_ids))
+            return
 
 
 def forward(apps, schema_editor):

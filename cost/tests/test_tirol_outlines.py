@@ -53,6 +53,12 @@ class TirolOutlineTests(TestCase):
         cls.other = SkiAreaNetwork.objects.create(name="Other card")
         cls.make_pass(cls.users[2], cls.other, 2024)
 
+    def setUp(self):
+        # It changes the settings of the whole process
+        patcher = mock.patch.object(migration, "limit_web_publishes")
+        self.limit = patcher.start()
+        self.addCleanup(patcher.stop)
+
     @classmethod
     def add_row(cls, area, *terms, network=None):
         return SkiAreaNetworkMember.objects.create(
@@ -188,12 +194,13 @@ class TirolOutlineTests(TestCase):
         self.assertEqual(len(logs), 1)
         self.assertIn("no such network", logs[0])
 
-    def test_a_broker_failure_is_only_logged(self):
-        with mock.patch.object(migration.current_app, "send_task", side_effect=[OSError("secret"), None]) as send:
+    def test_the_first_broker_failure_ends_the_queueing(self):
+        with mock.patch.object(migration.current_app, "send_task", side_effect=OSError("secret")) as send:
             with self.assertLogs("core", "WARNING") as logs, self.captureOnCommitCallbacks(execute=True):
                 migration.forward(apps, None)
-        self.assertEqual(send.call_count, 2)  # the next holder is still queued
+        self.limit.assert_called_once_with()
+        send.assert_called_once()
         [line] = logs.output
-        self.assertIn("1 of 2 cost recalculations were not queued", line)
+        self.assertIn("2 of 2 cost recalculations were not queued", line)
         self.assertNotIn("secret", line)
         self.assert_added_except()
