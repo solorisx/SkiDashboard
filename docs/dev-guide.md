@@ -31,7 +31,7 @@ Services started by `docker compose`:
 | `db`     | PostGIS 16-3.4              | 55432 |
 | `redis`  | Message broker / cache      | 56379 |
 
-Note: The `db` port on the host is **55432** (not 5432) to avoid conflicts.
+Note: The `db` port on the host is **55432** (not 5432) to avoid conflicts. The `db` and `redis` ports are published on this computer only.
 
 ### Local Development (Outside Docker)
 
