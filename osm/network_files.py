@@ -1,8 +1,8 @@
 """Pass networks kept in files: ``osm/networks/<slug>.toml``, one per network. The format is in ``docs/dev-guide.md``.
 
 A network with a file is changed in the file only; the admin, the upload and "assign" refuse it (``file_for``). A file
-counts from its ``first_day``: what is stored for earlier days keeps its areas and days. A data migration loads the
-files (``load``), and writes only differences.
+counts from its ``first_day``: what is stored for earlier days keeps its areas and days. A data migration and every map
+import load the files (``load``), and write only differences.
 """
 
 import hashlib
@@ -376,11 +376,19 @@ def _recompute(user_ids):
             return
 
 
-def load_file(file, apps=installed_apps):
+def _recompute_on_commit(holders):
+    user_ids = sorted(set(holders))
+    # Robust: without a queue the rows are still in place. A lambda, as Django logs the failure by the function's
+    # ``__qualname__``, which a ``partial`` has not
+    transaction.on_commit(lambda: _recompute(user_ids), robust=True)
+
+
+def load_file(file, apps=installed_apps, users=None):
     """Bring the network of ``file`` in line with it, in a savepoint. The plan and the id of the network.
 
     The stored costs of those with a pass of a changed network are recalculated after the commit. No badge run: a
-    badge that is held stays.
+    badge that is held stays. With a set of ``users``, those with a pass of the network are added to it, changed or not,
+    and the caller queues them.
     """
     SeasonPass = apps.get_model("cost", "SeasonPass")
     with transaction.atomic():
@@ -391,11 +399,12 @@ def load_file(file, apps=installed_apps):
             with connection.cursor() as cursor:
                 cursor.execute(f"SET CONSTRAINTS {CONSTRAINT} IMMEDIATE")
                 cursor.execute(f"SET CONSTRAINTS {CONSTRAINT} DEFERRED")
+        if written or users is not None:
             holders = SeasonPass.objects.filter(skiarea_network_id=network_id).values_list("user_id", flat=True)
-            user_ids = sorted(set(holders))
-            # Robust: without a queue the rows are still in place. A lambda, as Django logs the failure by the
-            # function's ``__qualname__``, which a ``partial`` has not
-            transaction.on_commit(lambda: _recompute(user_ids), robust=True)
+            if users is None:
+                _recompute_on_commit(holders)
+            else:
+                users.update(holders)
     for area in planned.unknown:
         logger.warning("%s: no ski area %s (%s) here, left out", file.path.name, area.osm, area.name)
     for area, outline in planned.without_outline:
@@ -405,15 +414,21 @@ def load_file(file, apps=installed_apps):
     return planned, network_id
 
 
-def load(apps=installed_apps):
-    """Load every file. One that fails is logged and leaves its network as it was: a deployment doesn't stop for it."""
+def load(apps=installed_apps, recalculate=False):
+    """Load every file. One that fails is logged and leaves its network as it was: a deployment doesn't stop for it.
+
+    ``recalculate``: queue everyone with a pass of a file's network, once, also if nothing changed.
+    """
     try:
         files = parse_all()
     except Exception:
         logger.exception("The network files were not loaded")
         return
+    users = set() if recalculate else None
     for file in files:
         try:
-            load_file(file, apps)
+            load_file(file, apps, users)
         except Exception:
             logger.exception("%s was not loaded", file.path.name)
+    if users:
+        _recompute_on_commit(users)
