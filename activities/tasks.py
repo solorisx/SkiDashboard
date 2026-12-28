@@ -7,6 +7,7 @@ from .ingest import bulk
 from .ingest.uploads import import_upload, note_waiting, requeue_lost
 from .models import Activity, ActivitySource, StravaSyncSettings
 from .reprocess import reprocess_from_upload
+from .ride_edits import LOCK_ERRORS
 from .sport_types import is_imported_type
 from .sources import (
     ImportsRunning,
@@ -24,8 +25,9 @@ import random
 import requests
 import time
 from datetime import timedelta, datetime
-from django.db import DatabaseError, transaction
+from django.db import DatabaseError, OperationalError, transaction
 from django.db.models import F
+from django.core.cache import cache
 from django.utils import timezone
 from allauth.socialaccount.models import SocialAccount, SocialToken
 from stravalib.exc import AccessUnauthorized, Fault, ObjectNotFound
@@ -671,11 +673,15 @@ def _fail_sync(user_id, exc, run):
 
 
 @shared_task(bind=True, max_retries=None)
-def drain_strava_sync_task(self, user_id, activity_ids, update=False, track=True, _deferrals=0):
-    """Queue the imports of one sync a minute apart, so a long history can't burst Strava's rate limit."""
+def drain_strava_sync_task(self, user_id, activity_ids, update=False, track=True, _deferrals=0, quiet=False):
+    """Queue the imports of one sync a minute apart, so a long history can't burst Strava's rate limit.
+
+    ``quiet`` (removed days that come back) sends no summary email and writes nothing to Strava.
+    """
     from django.conf import settings as django_settings
 
-    flags = {} if track is True else {"track": track}
+    silent = {"quiet": True} if quiet else {}
+    flags = {**({} if track is True else {"track": track}), **silent}
 
     def body():
         if sync_status.superseded(user_id, track):
@@ -695,7 +701,7 @@ def drain_strava_sync_task(self, user_id, activity_ids, update=False, track=True
         if not ids:
             return
         try:
-            sync_strava_activity_task.delay(user_id, ids[0], update, track=track)
+            sync_strava_activity_task.delay(user_id, ids[0], update, track=track, **silent)
         except Exception as e:
             logger.warning(f"Could not queue Strava import of activity {ids[0]} for user {user_id}: {e}")
             if track:
@@ -713,6 +719,30 @@ def drain_strava_sync_task(self, user_id, activity_ids, update=False, track=True
     if _user_is_gone(user_id, label):
         return
     return _run_with_usage_backstop(self, _deferrals, kwargs, body, label, on_defer)
+
+
+REMOVAL_WAIT_SECONDS = 60
+REMOVAL_MAX_TRIES = 30  # after the first one
+
+
+@shared_task(bind=True, ignore_result=True, max_retries=None)
+def remove_source_task(self, user_id, provider):
+    """Delete the user's days of ``provider`` (``activities.source_removal``), once no import is at work."""
+    load_analysis_libraries()  # kept files are read in again
+    from . import source_removal
+
+    try:
+        # Gone: the user has since disconnected again and kept the days
+        if not cache.get(source_removal.REMOVING_KEY % (user_id, provider)):
+            return
+        source_removal.remove(user_id, provider)
+    except Exception as exc:
+        locked = isinstance(exc, OperationalError) and getattr(exc.__cause__, "sqlstate", None) in LOCK_ERRORS
+        if locked and self.request.retries < REMOVAL_MAX_TRIES:
+            raise self.retry(countdown=REMOVAL_WAIT_SECONDS)
+        # The type only: messages can quote user data
+        logger.error("Days of %s of user %s not removed: %s", provider, user_id, type(exc).__name__)
+    source_removal.done_removing(user_id, provider)
 
 
 @shared_task(ignore_result=True)  # runs every few minutes; nothing reads its result

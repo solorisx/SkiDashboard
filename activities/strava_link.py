@@ -22,7 +22,7 @@ from core.account_deletion import LOCK_TIMEOUT, StravaLink, disconnect_strava, i
 from core.models import UserProfile
 from core.ratelimit import refund
 
-from . import history_import, sync_status, write_access
+from . import history_import, source_removal, sync_status, write_access
 from .first_import import forget_private_import
 from .strava_interface import refresh_strava_token
 from .tasks import sync_user_activities_task
@@ -69,7 +69,7 @@ def can_sign_in(user):
 
 
 def disconnect(user):
-    """Remove every Strava link of ``user``, then revoke the access at Strava. Imported days stay.
+    """Remove every Strava link of ``user``, then revoke the access at Strava. Imported days stay, see ``source_removal``.
 
     True if revoked, False if Strava may not have heard of it, None if there was no link. Raises ``NoWayIn`` or
     ``Busy``, having changed nothing. Don't call it inside a transaction: the revoke comes after the commit.
@@ -322,6 +322,8 @@ def state(request):
         "connected": account is not None,
         "can_connect": can_connect(request),
         "first_import_days": first_import_days(profile),
+        "days": source_removal.day_count(user.id, "strava"),
+        "removing": source_removal.is_removing(user.id, "strava"),
         "last_synced": profile.last_strava_sync if profile else None,
         "sync": _current_sync(user.id, account),
         "history": history_import.status(user.id),
