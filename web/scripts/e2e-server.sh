@@ -16,4 +16,5 @@ NEW_CLIENT_USER_IDS=$(python3 manage.py seed_demo_account | tail -1)
 export NEW_CLIENT_USER_IDS NEW_CLIENT_ENABLED=true NEW_CLIENT_CSP=enforce APP_LANGUAGES=de,fr MAP_TILE_URL='http://tiles.invalid/{z}/{x}/{y}.png'
 python3 manage.py collectstatic --noinput -v0
 export NO_FAKE_STAT=1 TZ=UTC
-exec faketime -f "@$E2E_NOW" python3 -m gunicorn core.wsgi:application --bind 127.0.0.1:8001 --workers 2
+# Threads: without them, two connections on which the browser sends nothing would block both workers
+exec faketime -f "@$E2E_NOW" python3 -m gunicorn core.wsgi:application --bind 127.0.0.1:8001 --workers 2 --threads 4
