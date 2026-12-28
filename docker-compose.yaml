@@ -52,11 +52,11 @@ services:
       POSTGRES_USER: ${POSTGRES_USER:-django}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
     ports:
-      - "55432:5432"
+      - "127.0.0.1:55432:5432"
     volumes:
       - ./pgdata:/var/lib/postgresql/data   # bind mount = data stored in repo folder
 
   redis:
     image: redis:7
     ports:
-      - "56379:6379"
+      - "127.0.0.1:56379:6379"
