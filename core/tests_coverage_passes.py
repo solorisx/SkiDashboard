@@ -12,6 +12,7 @@ from activities.utils.seasons import get_season_dates_containing, user_today
 from core.tests_account_pages import Page
 from core.tests_coverage import CoverageTestCase, make_area, make_lift, make_piste, square
 from core.tests_heading_order import heading_levels
+from core.tests_languages import live_languages
 from core.tests_layout import old_page
 from osm import topology
 from osm.models import SkiArea, SkiAreaNetwork, SkiAreaNetworkMember, Way
@@ -303,3 +304,16 @@ class PageTests(PassesTestCase):
     def test_get_and_head_only(self):
         self.assertEqual(self.client.head(reverse("coverage_passes")).status_code, 200)
         self.assertEqual(self.client.post(reverse("coverage_passes")).status_code, 405)
+
+
+class SharedDaysTests(PassesTestCase):
+    def test_the_sentence_on_shared_days_is_in_each_language(self):
+        make_pass("Larch Pass", self.area)
+        with live_languages("de,fr"):
+            for name, words in (
+                ("coverage_passes", "several areas together"),
+                ("de:coverage_passes", "Gebiete zusammen"),
+                ("fr:coverage_passes", "domaines ensemble"),
+            ):
+                with self.subTest(name):
+                    self.assertContains(self.client.get(reverse(name)), words)

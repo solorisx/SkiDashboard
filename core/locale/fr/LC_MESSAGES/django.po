@@ -1162,6 +1162,8 @@ msgid "We keep these lists by hand, so an area can be missing. What the seller o
 msgstr ""
 "Nous tenons ces listes à la main : un domaine peut manquer. Ce sont les indications du vendeur de l’abonnement qui "
 "comptent."
+msgid "Some passes give a number of days for several areas together; here it stands at each of them."
+msgstr "Certains abonnements donnent un nombre de jours pour plusieurs domaines ensemble ; ici, il figure auprès de chacun d’eux."
 
 # Season pass calculator: the form
 msgid "Season pass calculator"

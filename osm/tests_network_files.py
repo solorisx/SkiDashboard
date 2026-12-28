@@ -3,6 +3,7 @@
 import json
 import sys
 import tempfile
+import tomllib
 from datetime import date
 from importlib import import_module
 from pathlib import Path
@@ -10,6 +11,7 @@ from unittest.mock import patch
 
 from django.apps import apps
 from django.contrib.auth.models import User
+from django.contrib.gis.geos import MultiPolygon, Polygon
 from django.core.cache import cache
 from django.db import connection, transaction
 from django.db.migrations.executor import MigrationExecutor
@@ -501,3 +503,60 @@ class WhoChanges(Files, TestCase):
         (self.directory / "topcard.toml").unlink()
         init_networks(request)
         self.assertTrue(SkiAreaNetwork.objects.filter(name="Topcard").exists())
+
+
+class EpicAndIkon(TestCase):
+    """The two files of the repository, on invented areas with their ids."""
+
+    def files(self):
+        return [network_files.parse(network_files.DIRECTORY / f"{slug}-pass.toml") for slug in ("epic", "ikon")]
+
+    def entries(self, slug):
+        """{entry on the list: days of its areas, or what is left open}."""
+        listed = tomllib.loads((network_files.DIRECTORY / f"{slug}-pass.toml").read_text(encoding="utf-8"))["list"][0]
+        found = {}
+        for area in listed["areas"]:
+            for entry in area["entry"].split("; "):  # one outline, two entries
+                found.setdefault(entry, set()).add(area.get("days"))
+        return found, [left["entry"] for left in listed["open"]]
+
+    def test_the_entries_and_their_days(self):
+        epic, epic_open = self.entries("epic")
+        self.assertEqual(sum(days == {None} for days in epic.values()), 41)  # and Paoli Peaks
+        self.assertEqual(epic["Telluride"], {7})
+        self.assertEqual(epic_open, ["Paoli Peaks", "Resorts of the Canadian Rockies: Nakiska", "Ski Arlberg"])
+        ikon, ikon_open = self.entries("ikon")
+        counts = [sum(days == {limit} for days in ikon.values()) for limit in (None, 7, 2)]
+        self.assertEqual(counts, [18, 59, 13])  # and the two that are open
+        self.assertEqual(ikon_open, ["Valle Nevado", "Crystal Ridge"])
+
+    def test_areas_with_equal_names_are_told_apart(self):
+        epic, ikon = self.files()
+        # Alpine Valley in Ohio, Hidden Valley in Pennsylvania and in Missouri
+        self.assertLessEqual({1432101063, 1432790358, 398100052, 990531013}, set(epic.periods()))
+        self.assertEqual(epic.never_members, {758644690, 278930064, 18052629})
+        # Crystal Mountain in Washington, Panorama in British Columbia, Blue Mountain in Ontario and Pennsylvania
+        self.assertLessEqual({11518092, 476844342, 1040649718, 390536570}, set(ikon.periods()))
+        self.assertEqual(ikon.never_members, {1155757094, 391762114, 10495018})
+
+    def test_loading_ends_what_is_not_listed_and_a_second_load_writes_nothing(self):
+        files = self.files()
+        ids = sorted({area.osm for file in files for area in file.areas} | {o for f in files for o in f.never_members})
+        outline = MultiPolygon(Polygon.from_bbox((7.0, 46.0, 7.1, 46.1)), srid=4326)
+        SkiArea.objects.bulk_create([SkiArea(osm_id=osm, name=str(osm), geom=outline) for osm in ids])
+        network = SkiAreaNetwork.objects.create(name="IKON")
+        gone = make_covered_area("Gone")
+        add(network, gone)
+        add(network, SkiArea.objects.get(osm_id=391762114))  # never on the pass
+
+        for file in files:
+            network_files.load_file(file)
+
+        self.assertEqual(rows(network, gone), [("Gone", None, date(2026, 9, 30), 365)])
+        self.assertFalse(SkiAreaNetworkMember.objects.filter(member__osm_id=391762114).exists())
+        self.assertEqual(sorted(SkiAreaNetwork.objects.values_list("name", flat=True)), ["Epic Pass", "Ikon Pass"])
+        self.assertEqual(SkiAreaNetworkMember.objects.count(), 1 + sum(len(file.areas) for file in files))
+        before = stored()
+        for file in files:
+            network_files.load_file(file)
+        self.assertEqual(stored(), before)

@@ -37,6 +37,7 @@
 {% endfor %}
 
 {% if passes %}
-<p class="by-hand">{% trans "We keep these lists by hand, so an area can be missing. What the seller of the pass says counts." %}</p>
+<p class="by-hand">{% trans "We keep these lists by hand, so an area can be missing. What the seller of the pass says counts." %}
+    {% trans "Some passes give a number of days for several areas together; here it stands at each of them." %}</p>
 {% endif %}
 {% endblock %}
