@@ -27,6 +27,7 @@ from activities.tests.regression.resort import lonlat
 from api.tests.test_areas import at, make_covered_area, make_pass, ride
 from core.core.skiarea_manager import init_networks
 from core.models import UserProfile
+from cost.verdict import assign
 from osm import network_files, topology
 from osm.models import SkiArea, SkiAreaNetwork, SkiAreaNetworkMember, Way
 from osm.tests_same_areas import around, make_relation
@@ -119,7 +120,7 @@ class LoadsPassNetworks(TestCase):
 
     def setUp(self):
         # It changes the settings of the whole process
-        self.migration = import_module("osm.migrations.0030_load_pass_networks")
+        self.migration = import_module("osm.migrations.0031_load_four_networks")
         patcher = patch.object(self.migration, "limit_web_publishes")
         self.limit = patcher.start()
         self.addCleanup(patcher.stop)
@@ -171,7 +172,7 @@ OCTOBER, NOVEMBER = date(2026, 10, 1), date(2026, 11, 1)
 COUNTS = {
     "epic-pass": {
         (365, OCTOBER, None): 45,
-        (7, OCTOBER, None): 17,
+        (7, OCTOBER, None): 18,
         (5, OCTOBER, None): 13,
         (5, OCTOBER, date(2027, 5, 15)): 6,
         (5, OCTOBER, date(2027, 5, 2)): 1,
@@ -179,14 +180,18 @@ COUNTS = {
     },
     "ikon-pass": {
         (365, OCTOBER, None): 22,
-        (7, OCTOBER, None): 99,
+        (7, OCTOBER, None): 100,
         (7, NOVEMBER, date(2027, 5, 31)): 6,
         (7, date(2026, 11, 15), date(2027, 4, 15)): 41,  # one place under its old and its new id
         (2, OCTOBER, None): 13,
     },
-    "magic-pass": {(365, date(2026, 5, 1), None): 97, (365, NOVEMBER, date(2027, 4, 30)): 2},
-    "tirol-snowcard": {(365, OCTOBER, date(2027, 5, 15)): 80},
-    "topcard": {(365, NOVEMBER, None): 7, (3, NOVEMBER, date(2027, 4, 30)): 11},
+    "magic-pass": {(365, date(2026, 5, 1), None): 99, (365, NOVEMBER, date(2027, 4, 30)): 2},
+    "tirol-snowcard": {(365, OCTOBER, date(2027, 5, 15)): 81},
+    "topcard": {(365, NOVEMBER, None): 7, (3, NOVEMBER, date(2027, 4, 30)): 12},
+    "graubuendencard": {(365, date(2026, 5, 1), None): 45},
+    "alpspass": {(365, OCTOBER, None): 12, (3, NOVEMBER, date(2027, 4, 30)): 22},
+    "schneepass-zentralschweiz": {(365, OCTOBER, None): 25},
+    "meilenweiss": {(365, NOVEMBER, None): 51},
 }
 
 
@@ -663,11 +668,11 @@ class EpicAndIkon(LoadsPassNetworks):
         epic, epic_open = self.entries("epic")
         self.assertEqual(sum(days == {None} for days in epic.values()), 41)  # and Paoli Peaks
         self.assertEqual(epic["Telluride"], {7})
-        self.assertEqual(epic_open, ["Paoli Peaks", "Resorts of the Canadian Rockies: Nakiska", "Ski Arlberg"])
+        self.assertEqual(epic_open, ["Paoli Peaks", "Ski Arlberg"])
         ikon, ikon_open = self.entries("ikon")
         counts = [sum(days == {limit} for days in ikon.values()) for limit in (None, 7, 2)]
-        self.assertEqual(counts, [18, 59, 13])  # and the two that are open
-        self.assertEqual(ikon_open, ["Valle Nevado", "Crystal Ridge"])
+        self.assertEqual(counts, [18, 60, 13])  # and the one that is open
+        self.assertEqual(ikon_open, ["Crystal Ridge"])
 
     def test_areas_with_equal_names_are_told_apart(self):
         epic, ikon = self.files()
@@ -700,3 +705,56 @@ class EpicAndIkon(LoadsPassNetworks):
         before = stored()
         self.migrate()
         self.assertEqual(stored(), before)
+
+
+class FourMoreNetworks(LoadsPassNetworks):
+    """graubündenCARD, AlpsPass, Schneepass Zentralschweiz and Meilenweiss, on invented areas with their ids."""
+
+    SLUGS = ("graubuendencard", "alpspass", "schneepass-zentralschweiz", "meilenweiss")
+
+    def setUp(self):
+        super().setUp()
+        self.files = [network_files.parse(network_files.DIRECTORY / f"{slug}.toml") for slug in self.SLUGS]
+        ids = sorted({area.osm for file in self.files for area in file.areas})
+        # A square of its own for each, so that an activity lies in one area only
+        SkiArea.objects.bulk_create(
+            SkiArea(
+                osm_id=osm, name=str(osm), geom=MultiPolygon(Polygon.from_bbox((x, 40.0, x + 0.1, 40.1)), srid=4326)
+            )
+            for x, osm in ((n * 0.2, osm) for n, osm in enumerate(ids))
+        )
+
+    def test_the_entries_and_what_is_not_in(self):
+        entries = []
+        for slug in self.SLUGS:
+            listed = tomllib.loads((network_files.DIRECTORY / f"{slug}.toml").read_text(encoding="utf-8"))["list"][0]
+            names = {name for area in listed["areas"] for name in area["entry"].split("; ")}
+            entries.append(len(names | {left["entry"] for left in listed.get("open", [])}))
+        self.assertEqual(entries, [31, 11, 15, 49])
+        # Ski Arlberg, Seebodenalp, Skilift Malbun, Chäserrugg
+        left_out = {539407909, 1446372440, 1446968568, 601297222}
+        self.assertFalse(left_out & {area.osm for file in self.files for area in file.areas})
+
+    def test_a_second_run_of_the_migration_writes_nothing(self):
+        self.migrate()
+        for file in self.files:
+            found = SkiAreaNetworkMember.objects.filter(ski_area_network__name=file.name)
+            self.assertEqual(found.count(), len(file.areas))
+        before = stored()
+        self.migrate()
+        self.assertEqual(stored(), before)
+
+    def test_a_pass_covers_every_day_without_limit_and_three_at_a_partner(self):
+        self.migrate()
+        user = User.objects.create_user("skier")
+        network = SkiAreaNetwork.objects.get(name="AlpsPass")
+        season_pass = make_pass(user, date(2026, 10, 1), date(2027, 4, 30), skiarea_network=network)
+        partner = SkiArea.objects.get(osm_id=660203241)  # 4 Vallées
+        unlimited = SkiArea.objects.get(osm_id=1226018440)  # Aletsch Arena
+        days = [date(2026, 12, day) for day in range(1, 9)]
+        visits = [(day, partner.pk) for day in days[:4]] + [(day, unlimited.pk) for day in days[4:]]
+
+        found = assign([season_pass], visits)
+
+        self.assertEqual(sorted(found.counted[season_pass.pk]), days[:3] + days[4:])
+        self.assertEqual(found.uncovered, {days[3]: {partner.pk}})

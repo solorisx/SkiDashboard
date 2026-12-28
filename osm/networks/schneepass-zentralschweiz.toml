@@ -1,0 +1,35 @@
+name = "Schneepass Zentralschweiz"
+first_day = 2026-10-01
+
+[[list]]
+from = 2026-10-01
+source = "https://www.schneepasszentralschweiz.ch/inkludierte_anlagen/Inkludierte%20Anlagen%20der%20Schneepassgebiete_26_27.pdf"
+read = 2026-12-28
+note = "The Plus pass has the same areas in winter."
+areas = [
+  { osm = 1227118712, area = "Sattel-Hochstuckli", entry = "Sattel-Hochstuckli" },
+  { osm = 601236124, area = "Brunni-Holzegg-Rotenflue", entry = "Mythenregion" },
+  { osm = 1456249420, area = "Brunni-Haggenegg", entry = "Mythenregion" },
+  { osm = 1456249421, area = "Ibergeregg-Handgruobi", entry = "Mythenregion" },
+  { osm = 1456249367, area = "Skilifte Ibergeregg", entry = "Mythenregion" },
+  { osm = 601132606, area = "Stoos", entry = "Stoos" },
+  { osm = 1133013308, area = "Rigi-Scheidegg/Burggeist", entry = "Rigi" },
+  { osm = 1453605423, area = "Skifahren Rigi Staffel", entry = "Rigi" },
+  { osm = 1456843659, area = "Skilift Rigi-Kaltbad Gratalp", entry = "Rigi" },
+  { osm = 1225716833, area = "Klewenalp - Stockhütte", entry = "Klewenalp-Stockhütte" },
+  { osm = 1449874365, area = "Engelberg-Brunni", entry = "Brunni-Bahnen Engelberg" },
+  { osm = 1362257705, area = "Engelberg-Titlis", entry = "Engelberg-Titlis" },
+  { osm = 601136048, area = "Skiarena Andermatt-Sedrun", entry = "Andermatt + Sedrun + Disentis" },
+  { osm = 601136179, area = "Gemsstock–Andermatt", entry = "Andermatt + Sedrun + Disentis" },
+  { osm = 1577481733, area = "Valtgeva (Druni KidsArena)", entry = "Andermatt + Sedrun + Disentis" },
+  { osm = 1210030245, area = "Bergbahnen Disentis", entry = "Andermatt + Sedrun + Disentis" },
+  { osm = 1227350627, area = "Melchsee-Frutt", entry = "Melchsee-Frutt" },
+  { osm = 601107962, area = "Meiringen-Hasliberg", entry = "Meiringen-Hasliberg" },
+  { osm = 1449873257, area = "Mörlialp", entry = "Mörlialp" },
+  { osm = 601129767, area = "Sörenberg", entry = "Sörenberg" },
+  { osm = 1226399512, area = "Marbach - Marbachegg", entry = "Marbachegg" },
+  { osm = 1226242826, area = "Airolo - Pesciüm", entry = "Airolo" },
+  { osm = 1227118375, area = "Skilift Neusell", entry = "Neusell" },
+  { osm = 14362067, area = "Engelberg - Ristis-Brunni", entry = "Brunni-Bahnen Engelberg" },
+  { osm = 14360200, area = "Rigi-Scheidegg", entry = "Rigi" },
+]

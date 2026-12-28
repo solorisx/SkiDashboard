@@ -1,0 +1,68 @@
+name = "Meilenweiss"
+first_day = 2026-11-01
+
+[[list]]
+from = 2026-11-01
+source = "https://meilenweiss.ch/reviere"
+read = 2026-12-28
+note = "The 3TälerPass areas are those that Meilenweiss names itself (https://meilenweiss.ch/meilenweiss-faq)."
+areas = [
+  { osm = 660183052, area = "Amden", entry = "Amden" },
+  { osm = 660182827, area = "Arvenbüel", entry = "Amden" },
+  { osm = 911466485, area = "Atzmännig", entry = "Atzmännig" },
+  { osm = 1225837475, area = "Braunwald", entry = "Braunwald" },
+  { osm = 1225836815, area = "Ebenalp-Horn", entry = "Ebenalp" },
+  { osm = 1225837839, area = "Elm", entry = "Elm" },
+  { osm = 754266155, area = "Flumserberg", entry = "Flumserberg" },
+  { osm = 1226535179, area = "Grüsch Danusa", entry = "Grüsch-Danusa" },
+  { osm = 539425913, area = "Laterns-Gapfohl", entry = "Laterns" },
+  { osm = 660183523, area = "Malbun", entry = "Malbun" },
+  { osm = 601236124, area = "Brunni-Holzegg-Rotenflue", entry = "Mythenregion" },
+  { osm = 1456249420, area = "Brunni-Haggenegg", entry = "Mythenregion" },
+  { osm = 1456249421, area = "Ibergeregg-Handgruobi", entry = "Mythenregion" },
+  { osm = 1456249367, area = "Skilifte Ibergeregg", entry = "Mythenregion" },
+  { osm = 1226534484, area = "Pizol Bad Ragaz", entry = "Pizol" },
+  { osm = 1227118712, area = "Sattel-Hochstuckli", entry = "Sattel-Hochstuckli" },
+  { osm = 601132606, area = "Stoos", entry = "Stoos" },
+  { osm = 1449877151, area = "Wildhaus", entry = "Wildhaus" },
+  { osm = 647467721, area = "Wolzenalp", entry = "Wolzenalp" },
+  { osm = 539430281, area = "Niedere Andelsbuch-Bezau", entry = "3TälerPass: Seilbahn Bezau" },
+  { osm = 539429402, area = "Diedamskopf", entry = "3TälerPass: Diedamskopf" },
+  { osm = 539435183, area = "Hochhäderich", entry = "3TälerPass: Hochhäderich" },
+  { osm = 543861272, area = "Hochlitten-Riefensberg", entry = "3TälerPass: Hochlitten Riefensberg" },
+  { osm = 539433674, area = "Bödele", entry = "3TälerPass: Bödele" },
+  { osm = 1227329414, area = "Hagenberg Sulzberg-Thal", entry = "3TälerPass: Hagenberg / Sulzberg" },
+  { osm = 539419290, area = "Sonntag Stein", entry = "3TälerPass: Sonntag-Stein" },
+  { osm = 539425634, area = "Raggal", entry = "3TälerPass: Raggal" },
+  { osm = 10356631, area = "Jöchelspitze", entry = "3TälerPass: Jöchelspitze" },
+  { osm = 10356621, area = "Knittellifte", entry = "3TälerPass: Knittel-Elbigenalp" },
+  { osm = 10356622, area = "Gföllberglift", entry = "3TälerPass: Gföllberglift Holzgau" },
+  { osm = 1426042866, area = "Familienskipark Stanzach", entry = "3TälerPass: Stanzach" },
+  { osm = 1227329748, area = "Skigebiet Hündle-Thalkirchdorf", entry = "3TälerPass: Hündlebahn" },
+  { osm = 1577631728, area = "Imbergbahn & Skiarena Steibis", entry = "3TälerPass: Imbergbahn & Steibis" },
+  { osm = 660211219, area = "Balderschwang – Hochschelpen/​Riedberger Horn", entry = "3TälerPass: Balderschwang" },
+  { osm = 1577454742, area = "Skigebiet Riedbergerhorn", entry = "3TälerPass: Balderschwang" },
+  { osm = 1578349829, area = "Skilifte Sinswang", entry = "3TälerPass: Sinswang" },
+  { osm = 1195236811, area = "Heumöserlift", entry = "3TälerPass: Ebnit" },
+  { osm = 1578203723, area = "Luggi Leitner Lifte Scheidegg-Möggers", entry = "3TälerPass: Luggi-Leitner-Lift Scheidegg / Möggers" },
+  { osm = 19789326, area = "Damüls", entry = "3TälerPass: Damülser Seilbahnen" },
+  { osm = 19792987, area = "Mellau", entry = "3TälerPass: Bergbahnen Mellau" },
+  { osm = 19789327, area = "Skigebiet Fontanella-Faschina", entry = "3TälerPass: Faschina" },
+  { osm = 19792988, area = "Skigebiet Damüls-Mellau", entry = "3TälerPass: Damülser Seilbahnen; 3TälerPass: Bergbahnen Mellau" },
+  { osm = 6940815, area = "Skigebiet Damüls-Mellau-Faschina", entry = "3TälerPass: Damülser Seilbahnen; 3TälerPass: Bergbahnen Mellau; 3TälerPass: Faschina" },
+  { osm = 14355159, area = "Sibratsgfäll", entry = "3TälerPass: Krähenberg / Sibratsgfäll" },
+  { osm = 9265428, area = "Sulzberg", entry = "3TälerPass: Dorflift Sulzberg" },
+  { osm = 14263757, area = "Schneiderkopflifte", entry = "3TälerPass: Schneiderkopf Buch" },
+  { osm = 14359226, area = "Hittisberglift Hittisau", entry = "3TälerPass: Hittisberg" },
+  { osm = 19707176, area = "Alberschwende", entry = "3TälerPass: Alberschwende" },
+  { osm = 14367671, area = "Pfafflar", entry = "3TälerPass: Boden-Bschlabs" },
+  { osm = 14359229, area = "Gramais", entry = "3TälerPass: Simesfuirlift Gramais" },
+  { osm = 14359224, area = "Steibis - Hochgratbahn", entry = "3TälerPass: Hochgratbahn" },
+]
+open = [
+  { entry = "Hoher Kasten", why = "cable car only, no ski area" },
+  { entry = "3TälerPass: Warth-Schröcken", why = "no outline of its own; its lifts lie in Ski Arlberg, which the pass does not cover" },
+  { entry = "3TälerPass: Hütten Bizau", why = "no outline, only a lift" },
+  { entry = "3TälerPass: Reuthe Baienberg", why = "no outline, only a lift" },
+  { entry = "3TälerPass: Häselgehr", why = "no outline, only a lift" },
+]

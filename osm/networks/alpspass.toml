@@ -1,0 +1,44 @@
+name = "AlpsPass"
+first_day = 2026-10-01
+
+[[list]]
+from = 2026-10-01
+source = "https://www.alpspass.ski/de/gebiete"
+read = 2026-12-28
+note = "The 3 days count for each partner as a whole; here they are stored for each of its areas (Davos Klosters, Montafon, Portes du Soleil). The source gives the partners no days of the season: the dates are those of the season pass."
+areas = [
+  { osm = 665124161, area = "Adelboden - Lenk", entry = "Adelboden-Lenk" },
+  { osm = 665125669, area = "Adelboden - TschentenAlp", entry = "Adelboden-Lenk" },
+  { osm = 1227291351, area = "Betelberg", entry = "Adelboden-Lenk" },
+  { osm = 1449385229, area = "Elsigen-Metsch", entry = "Adelboden-Lenk" },
+  { osm = 1449657505, area = "Engstligenalp", entry = "Adelboden-Lenk" },
+  { osm = 1226018440, area = "Aletsch Arena", entry = "Aletsch Arena" },
+  { osm = 1362257705, area = "Engelberg-Titlis", entry = "Engelberg-Titlis (Brunni, Fürenalp, Titlis)" },
+  { osm = 1449874365, area = "Engelberg-Brunni", entry = "Engelberg-Titlis (Brunni, Fürenalp, Titlis)" },
+  { osm = 599436179, area = "First – Grindelwald", entry = "Jungfrau Ski Region" },
+  { osm = 1227173315, area = "Grindelwald - Wengen", entry = "Jungfrau Ski Region" },
+  { osm = 599438589, area = "Mürren/Schilthorn", entry = "Jungfrau Ski Region" },
+  { osm = 660203241, area = "4 Vallées – Verbier/La Tzoumaz/Nendaz/Veysonnaz/Thyon", entry = "4 Vallées", days = 3, from = 2026-11-01, to = 2027-04-30 },
+  { osm = 601135365, area = "Arosa Lenzerheide", entry = "Arosa Lenzerheide", days = 3, from = 2026-11-01, to = 2027-04-30 },
+  { osm = 601299778, area = "Jakobshorn", entry = "Davos Klosters", days = 3, from = 2026-11-01, to = 2027-04-30 },
+  { osm = 601298991, area = "Madrisa", entry = "Davos Klosters", days = 3, from = 2026-11-01, to = 2027-04-30 },
+  { osm = 601299396, area = "Parsenn", entry = "Davos Klosters", days = 3, from = 2026-11-01, to = 2027-04-30 },
+  { osm = 601299503, area = "Pischa", entry = "Davos Klosters", days = 3, from = 2026-11-01, to = 2027-04-30 },
+  { osm = 601300983, area = "Rinerhorn", entry = "Davos Klosters", days = 3, from = 2026-11-01, to = 2027-04-30 },
+  { osm = 599441663, area = "Laax-Flims-Falera", entry = "Laax Mountains", days = 3, from = 2026-11-01, to = 2027-04-30 },
+  { osm = 539421257, area = "Silvretta Montafon", entry = "Montafon", days = 3, from = 2026-11-01, to = 2027-04-30 },
+  { osm = 539424277, area = "Golm", entry = "Montafon", days = 3, from = 2026-11-01, to = 2027-04-30 },
+  { osm = 539422692, area = "Gargellen", entry = "Montafon", days = 3, from = 2026-11-01, to = 2027-04-30 },
+  { osm = 543868327, area = "Kristberg-Silbertal", entry = "Montafon", days = 3, from = 2026-11-01, to = 2027-04-30 },
+  { osm = 1227376310, area = "Silvretta-Bielerhöhe", entry = "Montafon", days = 3, from = 2026-11-01, to = 2027-04-30 },
+  { osm = 19457834, area = "Les Portes du Soleil", entry = "Portes du Soleil", days = 3, from = 2026-11-01, to = 2027-04-30 },
+  { osm = 20949263, area = "Avoriaz", entry = "Portes du Soleil", days = 3, from = 2026-11-01, to = 2027-04-30 },
+  { osm = 20949264, area = "Champéry – Les Crosets – Champoussin – Morgins", entry = "Portes du Soleil", days = 3, from = 2026-11-01, to = 2027-04-30 },
+  { osm = 20949265, area = "Espace Liberté", entry = "Portes du Soleil", days = 3, from = 2026-11-01, to = 2027-04-30 },
+  { osm = 1422098961, area = "Les Gets-Morzine", entry = "Portes du Soleil", days = 3, from = 2026-11-01, to = 2027-04-30 },
+  { osm = 599366280, area = "La Chapelle d'Abondance", entry = "Portes du Soleil", days = 3, from = 2026-11-01, to = 2027-04-30 },
+  { osm = 601130399, area = "L’Essert – Abondance", entry = "Portes du Soleil", days = 3, from = 2026-11-01, to = 2027-04-30 },
+  { osm = 601130338, area = "Roc d'Enfer", entry = "Portes du Soleil", days = 3, from = 2026-11-01, to = 2027-04-30 },
+  { osm = 1226394113, area = "Scuol Motta Naluns", entry = "Scuol Motta Naluns", days = 3, from = 2026-11-01, to = 2027-04-30 },
+  { osm = 14362067, area = "Engelberg - Ristis-Brunni", entry = "Engelberg-Titlis (Brunni, Fürenalp, Titlis)" },
+]

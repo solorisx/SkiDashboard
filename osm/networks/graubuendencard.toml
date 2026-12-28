@@ -1,0 +1,58 @@
+name = "graubündenCARD"
+first_day = 2026-05-01
+
+[[list]]
+from = 2026-05-01
+source = "https://www.graubuenden.ch/sites/graubuenden/files/2026-02/Allgemeine%20Bestimmungen%20grCARD%20%28Kunde%29.pdf"
+read = 2026-12-28
+note = "Not stored: the pass is not valid at Ischgl-Samnaun on the days of the two Idalp concerts. Bündalift is named by the public transport list of 4 December 2026 only."
+areas = [
+  { osm = 601136048, area = "Skiarena Andermatt-Sedrun", entry = "Andermatt-Sedrun" },
+  { osm = 601136179, area = "Gemsstock–Andermatt", entry = "Andermatt-Sedrun" },
+  { osm = 1577481733, area = "Valtgeva (Druni KidsArena)", entry = "Andermatt-Sedrun" },
+  { osm = 601135365, area = "Arosa Lenzerheide", entry = "Arosa Lenzerheide" },
+  { osm = 1227175529, area = "Avers", entry = "Avers" },
+  { osm = 1227288498, area = "Bergün - Filisur / Darlux", entry = "Bergün" },
+  { osm = 1227175074, area = "Bivio", entry = "Bivio" },
+  { osm = 1226398682, area = "Brigels Waltensburg Andiast", entry = "Brigels" },
+  { osm = 1227119054, area = "Chur - Brambrüesch", entry = "Chur-Brambrüesch" },
+  { osm = 601299778, area = "Jakobshorn", entry = "Davos/Klosters" },
+  { osm = 601298991, area = "Madrisa", entry = "Davos/Klosters" },
+  { osm = 601299396, area = "Parsenn", entry = "Davos/Klosters" },
+  { osm = 601299503, area = "Pischa", entry = "Davos/Klosters" },
+  { osm = 601300983, area = "Rinerhorn", entry = "Davos/Klosters" },
+  { osm = 601300464, area = "Bündalift – Davos", entry = "Davos/Klosters" },
+  { osm = 601300156, area = "Schatzalp/Strela (Davos Klosters)", entry = "Davos-Schatzalp" },
+  { osm = 1210030245, area = "Bergbahnen Disentis", entry = "Disentis" },
+  { osm = 1226670623, area = "Fideriser Heuberge", entry = "Fideriser Heuberge" },
+  { osm = 1227368428, area = "Flensa-Seewis", entry = "Flensa Seewis" },
+  { osm = 599441663, area = "Laax-Flims-Falera", entry = "Flims/Laax" },
+  { osm = 1226535179, area = "Grüsch Danusa", entry = "Grüsch-Danusa" },
+  { osm = 1226538939, area = "Hochwang – Goldgruben", entry = "Hochwang" },
+  { osm = 1227176469, area = "Minschuns", entry = "Minschuns Val Müstair" },
+  { osm = 1227309101, area = "Obermutten", entry = "Obermutten" },
+  { osm = 1226241296, area = "Obersaxen-Mundaun", entry = "Obersaxen/Mundaun" },
+  { osm = 1226670064, area = "Feldis", entry = "Rhäzüns-Feldis" },
+  { osm = 539395530, area = "Ischgl-Samnaun", entry = "Samnaun/Ischgl" },
+  { osm = 1449249643, area = "Confin / San Bernardino", entry = "San Bernardino (Confin & Pian Cales)" },
+  { osm = 1226668952, area = "Pian Cales / San Bernardino", entry = "San Bernardino (Confin & Pian Cales)" },
+  { osm = 1226669192, area = "Sarn-Heinzenberg", entry = "Sarn Heinzenberg" },
+  { osm = 601133335, area = "Savognin", entry = "Savognin" },
+  { osm = 1226394113, area = "Scuol Motta Naluns", entry = "Scuol" },
+  { osm = 1226239363, area = "Splügen", entry = "Splügen" },
+  { osm = 1227309769, area = "Tenna", entry = "Tenna" },
+  { osm = 1226669691, area = "Tschappina", entry = "Tschappina" },
+  { osm = 601132890, area = "Tschiertschen", entry = "Tschiertschen" },
+  { osm = 642474968, area = "Corviglia", entry = "Upper Engadine (Sils to Zuoz, incl. Diavolezza and Lagalb)" },
+  { osm = 642477210, area = "Corvatsch-Furtschellas", entry = "Upper Engadine (Sils to Zuoz, incl. Diavolezza and Lagalb)" },
+  { osm = 642477771, area = "Diavolezza-Lagalb", entry = "Upper Engadine (Sils to Zuoz, incl. Diavolezza and Lagalb)" },
+  { osm = 642478131, area = "St. Moritz – Zuoz", entry = "Upper Engadine (Sils to Zuoz, incl. Diavolezza and Lagalb)" },
+  { osm = 642476176, area = "Samedan (St. Moritz)", entry = "Upper Engadine (Sils to Zuoz, incl. Diavolezza and Lagalb)" },
+  { osm = 1561965154, area = "Languard", entry = "Upper Engadine (Sils to Zuoz, incl. Diavolezza and Lagalb)" },
+  { osm = 1227351076, area = "Müsella – La Punt", entry = "Upper Engadine (Sils to Zuoz, incl. Diavolezza and Lagalb)" },
+  { osm = 1226396142, area = "Vals 3000", entry = "Vals" },
+  { osm = 8993453, area = "Bergün/Bravuogn", entry = "Bergün" },
+]
+open = [
+  { entry = "Arena Schneesportschule Brigels", why = "small lifts outside every outline" },
+]
