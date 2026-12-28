@@ -13,3 +13,9 @@ class AdminStartPageTest(TestCase):
             self.assertContains(response, f'href="{reverse(name)}"')
         # Django's own list
         self.assertContains(response, f'href="{reverse("admin:auth_user_changelist")}"')
+
+    def test_the_page_of_a_single_app_has_no_staff_pages(self):
+        self.client.force_login(User.objects.create_superuser("staff", "staff@example.com", "x"))
+        response = self.client.get(reverse("admin:app_list", args=["auth"]))
+        self.assertContains(response, f'href="{reverse("admin:auth_user_changelist")}"')
+        self.assertNotContains(response, "staff-pages")

@@ -1,6 +1,8 @@
 {% extends "admin/index.html" %}
 
 {% block content %}
+{# The pages of the single apps extend this one #}
+{% if not app_label %}
 <div class="module" id="staff-pages">
   <table style="width: 100%">
     <caption>Staff pages</caption>
@@ -11,5 +13,6 @@
     <tr><th scope="row"><a href="{% url 'usage_admin' %}">Usage</a></th></tr>
   </table>
 </div>
+{% endif %}
 {{ block.super }}
 {% endblock %}
