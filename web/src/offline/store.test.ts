@@ -599,14 +599,14 @@ test.each([
   };
   // As TanStack Query: one that is still waited for isn't asked a second time
   const open = new Set<string>();
-  const all = () =>
+  const readAll = () =>
     ADDRESSES.filter((path) => !open.has(path)).forEach((path) => {
       open.add(path);
       void api.GET(path).catch(() => {}).finally(() => open.delete(path));
     });
-  back.mockImplementation(all);
+  back.mockImplementation(readAll);
   asked.length = 0;
-  all();
+  readAll();
   await vi.advanceTimersByTimeAsync(120_000);
   expect(back.mock.calls.length).toBeLessThanOrEqual(1);
   expect(asked.filter((path) => path === DAYS).length).toBeLessThanOrEqual(6);

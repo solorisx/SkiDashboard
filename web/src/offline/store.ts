@@ -458,8 +458,9 @@ function hold(request: Request, live: Promise<Response>, page: string, heardSinc
     };
     const tell = (event: State["down"] | "answer") => {
       if (event === "server" || event === "offline") end(() => reject(unreachable(event)));
-      else if (refused) event === null && resend();
-      else again ||= window.setTimeout(sendTwice, answeredAt + WAIT_MS - Date.now());
+      else if (refused) {
+        if (event === null) resend();
+      } else again ||= window.setTimeout(sendTwice, answeredAt + WAIT_MS - Date.now());
     };
     held.add(tell);
     signal.addEventListener("abort", abort);
