@@ -155,6 +155,19 @@ class ListTests(TestCase):
                 self.assertLessEqual({*columns.split(), *CLEAN.get(table, ())}, set(existing[table]))
                 self.assertFalse(set(columns.split()) & set(CLEAN.get(table, ())))
 
+    def test_a_new_column_about_a_person_is_looked_at(self):
+        # Of any type, also a date or a number: decide whether it says who somebody is, then list or add it here
+        plain = {
+            "auth_user": "id is_active is_staff is_superuser",
+            "core_userprofile": "id user_id beta_tester dark_mode max_strava_sync metric_units premium_expiry_30d_notified "
+            "premium_expiry_7d_notified profile_confirmed season_start_day season_start_month strava_read_private",
+        }
+        existing = tables()
+        for table, columns in plain.items():
+            with self.subTest(table):
+                listed = {*KEEP[table].split(), *CLEAN.get(table, ())}
+                self.assertEqual(set(existing[table]) - listed, set(columns.split()))
+
     def test_the_dev_guide_leaves_the_same_tables_out_of_a_dump(self):
         guide = (Path(settings.BASE_DIR) / "docs" / "dev-guide.md").read_text(encoding="utf-8")
         section = guide.split("#### Running it on a copy of the production database")[1].split("\n###")[0]

@@ -471,10 +471,14 @@ later removes the data), with your usual dev stack stopped.
 2. Take a dump **for tests**, which leaves out the rows of the tables with sign-ins, tokens and sessions (a backup is
    complete and is another file), and restore it. `pg_dump --version` must say 16, like the container: the `pg_restore`
    there may not read the file of a newer one. `SOURCE_DATABASE_URL` is the connection string of the source database,
-   from the page of whoever hosts it (or of your tunnel to it); paste it when `read` asks, so that it doesn't end up in
-   the shell's history:
+   from the page of whoever hosts it (or of your tunnel to it). Run this line **alone**, paste the string and press
+   Enter: nothing is shown, and it doesn't end up in the shell's history.
    ```bash
    read -rs SOURCE_DATABASE_URL
+   ```
+   Then the rest:
+   ```bash
+   mkdir -p -m 700 ~/slopelog-compare
    pg_dump --format=custom --no-owner --no-privileges --file="$HOME/slopelog-compare/tests.dump" \
        --exclude-table-data='account_*' --exclude-table-data='socialaccount_*' --exclude-table-data='mfa_*' \
        --exclude-table-data='django_session' --exclude-table-data='django_admin_log' \
@@ -483,7 +487,8 @@ later removes the data), with your usual dev stack stopped.
        --exclude-table-data='activities_stravasyncsettings' "$SOURCE_DATABASE_URL"
    unset SOURCE_DATABASE_URL
    docker compose up -d db redis
-   docker compose exec db createdb -U django compare_copy
+   until docker compose exec -T db pg_isready -h 127.0.0.1 -U django; do sleep 2; done
+   docker compose exec -T db createdb -U django compare_copy
    docker compose exec -T db pg_restore --no-owner --no-privileges -U django -d compare_copy < ~/slopelog-compare/tests.dump
    ```
 3. Clean it before running anything else, also before `migrate`. `<id>` is your user id in production:
