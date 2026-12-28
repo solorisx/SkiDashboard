@@ -1,6 +1,5 @@
 """The Strava app's settings come from the environment, the social application's row is the fallback."""
 
-import copy
 import logging
 import re
 from datetime import timedelta
@@ -9,7 +8,6 @@ from unittest import mock
 from urllib.parse import parse_qs, urlsplit
 
 from allauth.account.models import EmailAddress
-from allauth.socialaccount.adapter import get_adapter
 from allauth.socialaccount.models import SocialAccount, SocialApp, SocialToken
 from django.conf import settings
 from django.contrib.auth.models import User
@@ -69,9 +67,6 @@ class StravaAppMixin:
     def stored(self):
         return SocialApp.objects.values_list("secret", flat=True).get()
 
-    def from_adapter(self):
-        return get_adapter().get_app(None, "strava")
-
 
 @override_settings(STRAVA_CLIENT_SECRET=SETTING)
 class SettingTests(StravaAppMixin, TestCase):
@@ -106,52 +101,6 @@ class SettingTests(StravaAppMixin, TestCase):
         self.link()
         self.assertTrue(disconnect_strava(self.user.pk, delete_account(self.user.pk), 1e12))
         self.assertEqual(self.sent, [SETTING])
-
-    def test_saving_a_filled_app_keeps_the_row(self):
-        for save in (
-            lambda app: app.save(),
-            lambda app: app.save(update_fields=["name", "secret"]),
-            lambda app: copy.copy(app).save(),
-            lambda app: (strava_app.fill_from_settings(app), app.save(), app.save()),
-        ):
-            app = self.from_adapter()
-            self.assertEqual(app.secret, SETTING)
-            app.name = "Renamed"
-            save(app)
-            self.assertEqual(self.stored(), self.row)
-            self.assertEqual(SocialApp.objects.get().name, "Renamed")
-
-    def test_a_new_value_can_be_saved(self):
-        app = self.from_adapter()
-        app.secret = "invented-new"
-        app.save()
-        self.assertEqual(self.stored(), "invented-new")
-        SocialApp.objects.update(secret=self.row)
-
-    def test_each_lookup_has_its_own_app(self):
-        first, second = self.from_adapter(), self.from_adapter()
-        self.assertIsNot(first, second)
-        self.assertEqual(SocialApp.objects.get().secret, self.row)
-
-    def test_other_providers_are_left_alone(self):
-        other = SocialApp.objects.create(provider="google", name="Other", client_id="2", secret="invented-other")
-        self.assertEqual(get_adapter().get_app(None, "google").secret, "invented-other")
-        other.delete()
-
-    def test_admin_shows_and_saves_the_row(self):
-        self.client.force_login(User.objects.create_superuser("staff", "staff@example.com", "x"))
-        self.from_adapter()
-        url = reverse("admin:socialaccount_socialapp_change", args=[self.app.pk])
-        page = self.client.get(url)
-        self.assertNotContains(page, SETTING)
-        form = page.context["adminform"].form
-        data = {name: form.get_initial_for_field(field, name) for name, field in form.fields.items()}
-        data = {name: value for name, value in data.items() if value is not None} | {
-            "name": "Renamed",
-            "settings": "{}",
-        }
-        self.assertRedirects(self.client.post(url, data), reverse("admin:socialaccount_socialapp_changelist"))
-        self.assertEqual(SocialApp.objects.get().name, "Renamed")
 
     def test_the_log_filter_knows_it(self):
         record = logging.LogRecord("tests", logging.WARNING, "", 0, "sent %s", (SETTING,), None)

@@ -538,9 +538,10 @@ class SubscribeViewTests(TestCase):
     def setUp(self):
         self.staff = User.objects.create_user("staff", "staff@example.com", is_staff=True)
         self.client.force_login(self.staff)
-        env = mock.patch.dict("os.environ", {"STRAVA_CLIENT_ID": "1", "STRAVA_CLIENT_SECRET": "x"})
+        env = mock.patch.dict("os.environ", {"STRAVA_CLIENT_ID": "1", "STRAVA_CLIENT_SECRET": "unused"})
         env.start()
         self.addCleanup(env.stop)
+        self.enterContext(override_settings(STRAVA_CLIENT_SECRET="invented"))
 
     def subscribe(self, callback, non_object=False):
         with override_settings(STRAVA_WEBHOOK_CALLBACK_URL=callback):
@@ -559,6 +560,7 @@ class SubscribeViewTests(TestCase):
         resp, post = self.subscribe(f"https://example.com/activities/strava/webhook/{TOKEN}/")
         post.assert_called_once()
         self.assertIn("timeout", post.call_args.kwargs)
+        self.assertEqual(post.call_args.kwargs["data"]["client_secret"], "invented")
         self.assertIn("77", " ".join(str(m) for m in resp.context["messages"]))
 
     def test_non_object_response_body_is_handled(self):

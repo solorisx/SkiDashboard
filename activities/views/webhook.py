@@ -292,7 +292,7 @@ def subscribe_strava_webhook(request):
     logger.info("Subscribing to Strava webhooks...")
 
     client_id = os.getenv("STRAVA_CLIENT_ID")
-    client_secret = os.getenv("STRAVA_CLIENT_SECRET")
+    client_secret = settings.STRAVA_CLIENT_SECRET
     verify_token = settings.STRAVA_VERIFY_TOKEN
     callback_url = settings.STRAVA_WEBHOOK_CALLBACK_URL
     path_token = settings.STRAVA_WEBHOOK_PATH_TOKEN

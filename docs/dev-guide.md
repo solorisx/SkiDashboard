@@ -1020,6 +1020,17 @@ Lint & format, Dependency audit, Tests, Secret scan and Client are required on `
 **PostgreSQL Version:** 16
 **PostGIS Version:** 3.4
 
+## Changing the Strava app's secret
+
+1. Pick a quiet hour: between steps 2 and 4, sign-ins with Strava and refreshes fail.
+2. Create the new value at Strava (Settings, My API Application).
+3. Set it as `STRAVA_CLIENT_SECRET` on web **and** worker, without quotes around it.
+4. Restart both.
+5. Test a sign-in with Strava, and a sync of a user whose token has expired.
+6. Sync the days missed in between: turn on scheduled sync in Strava Sync Settings, if it is off, until it has run once.
+
+Way back: before step 2, empty the variable on both and restart them; the social application's value is used again. After step 2, only the new value works.
+
 ## Strava webhook setup
 
 The webhook URL is `https://<host>/activities/strava/webhook/<STRAVA_WEBHOOK_PATH_TOKEN>/`. The token is redacted from console logs and the path is excluded from Django Silk; keep it out of other request logs too.

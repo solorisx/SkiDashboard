@@ -9,7 +9,7 @@ from allauth.socialaccount.providers.oauth2.client import OAuth2Error
 from allauth.socialaccount.providers.strava.provider import StravaProvider
 from allauth.socialaccount.providers.strava.views import StravaOAuth2Adapter
 from core.moved import uses_new
-from core.strava_app import fill_from_settings
+from core.strava_app import client_secret
 
 logger = logging.getLogger(__name__)
 logger.info("=" * 80)
@@ -64,6 +64,12 @@ class CustomStravaOAuth2Adapter(StravaOAuth2Adapter):
         # Return our custom provider with the same request and app
         return CustomStravaProvider(self.request, app=provider.app)
 
+    def get_client(self, request, app):
+        """As in allauth, with the value from the environment: every token request of a sign-in uses this client."""
+        client = super().get_client(request, app)
+        client.consumer_secret = client_secret(app)
+        return client
+
     def complete_login(self, request, app, token, **kwargs):
         """
         As in allauth, but a refused profile request (401, 429) ends on the error page: allauth would read the
@@ -112,14 +118,6 @@ class CustomSocialAccountAdapter(DefaultSocialAccountAdapter):
     """
     Custom adapter that modifies Strava scopes based on user preferences.
     """
-
-    def list_apps(self, request, provider=None, client_id=None):
-        """As in allauth, with the Strava app's settings from the environment. Every lookup of an app comes here."""
-        apps = super().list_apps(request, provider=provider, client_id=client_id)
-        for app in apps:
-            if app.provider == "strava":
-                fill_from_settings(app)
-        return apps
 
     def on_authentication_error(self, request, provider, error=None, exception=None, extra_context=None):
         """
