@@ -160,6 +160,46 @@ class SamePlaceTests(TestCase):
         self.assertEqual(len([q for q in queries if "osm_skiarea" in q["sql"]]), 1)
 
 
+class SmallPlaceTests(TestCase):
+    """One or two lifts: the same place only for the lists, and only if the names match."""
+
+    def setUp(self):
+        cache.clear()
+
+    def found(self, lifts, inside, name="Fictive Peak Resort", own="Fictive Peak"):
+        """What ``polygon_of`` and ``cached_polygon_of`` answer: whether the polygon is the same place."""
+        SkiArea.objects.all().delete()
+        Aerialway.objects.all().delete()
+        area, _ = make_relation(lifts)
+        SkiArea.objects.filter(pk=area.pk).update(name=own)
+        polygon = around(inside, name=name)
+        topology.bump_map()
+        answers = polygon_of([area.pk]), cached_polygon_of([area.pk])
+        for answer in answers:
+            self.assertIn(answer, ({}, {area.pk: polygon.pk}))
+        return tuple(bool(answer) for answer in answers)
+
+    def test_all_lifts_inside_and_one_name_in_the_other(self):
+        names = [("Fictive Peak", "Fictive Peak"), ("Skilift Fictive Peak", "Fictive Peak"), ("Peak", "Fictive Peak")]
+        names += [("FICTIVE PEAK RESORT", "fictive peak")]
+        for lifts in (1, 2):
+            for name, own in names:
+                with self.subTest(lifts=lifts, name=name, own=own):
+                    self.assertEqual(self.found(lifts, lifts, name, own), (False, True))
+
+    def test_another_name_or_none_or_a_lift_outside(self):
+        cases = [(1, 1, "Arosa", "Fictive Peak"), (2, 2, "Fictive Peak", ""), (2, 2, "Fictive Peak", None)]
+        cases += [(1, 1, "", "Fictive Peak"), (2, 1, "Fictive Peak", "Fictive Peak")]
+        for case in cases:
+            with self.subTest(case):
+                self.assertEqual(self.found(*case), (False, False))
+
+    def test_from_three_lifts_the_name_does_not_matter_and_half_is_enough(self):
+        for lifts, inside, same in ((3, 3, True), (6, 3, True), (3, 2, False), (7, 3, False)):
+            with self.subTest(lifts=lifts, inside=inside):
+                self.assertEqual(self.found(lifts, inside, name="Arosa"), (same, same))
+
+
 class CachedPolygonTests(TestCase):
     def setUp(self):
         cache.clear()

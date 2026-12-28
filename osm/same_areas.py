@@ -9,6 +9,9 @@ areas, and the polygon is the one that counts: it has the map and the totals. Th
 at least half of the area's living lifts have a station in a named polygon. Lifts of the types that are always
 excluded don't count; as in the parser, user preferences don't apply.
 
+For the lists only (``cached_polygon_of``), an area with fewer living lifts is the same place too if all of them have
+a station in a named polygon and one name contains the other, ignoring case.
+
 A gone outline has a successor by the same rule, with the lifts that have a station inside it. Areas are only led to
 outlines on the map, so nothing can be led back.
 """
@@ -22,7 +25,7 @@ from . import history, topology
 from .models import Aerialway, LiftFilterConfig, Node, SkiArea, Station
 
 MIN_LIFTS = 3
-CACHE_KEY = "zz-polygons-of-ski-areas"  # "zz-": culled last
+CACHE_KEY = "zz-outlines-of-ski-areas"  # "zz-": culled last
 
 # A polygon without a name in OSM is stored as "Unnamed area <osm id>"
 # The estimated cost grows with the tables, so Postgres would compile the query, which takes longer than it (as in
@@ -66,7 +69,13 @@ WITH source AS (
 SELECT DISTINCT ON (inside.area_id) inside.area_id, inside.polygon_id
 FROM inside
 JOIN total ON total.area_id = inside.area_id
-WHERE inside.lifts >= %(min_lifts)s AND inside.lifts * 2 >= total.lifts
+JOIN {area} AS area ON area.id = inside.area_id
+JOIN {area} AS polygon ON polygon.id = inside.polygon_id
+WHERE (inside.lifts >= %(min_lifts)s AND inside.lifts * 2 >= total.lifts)
+    OR (%(small)s AND total.lifts < %(min_lifts)s AND inside.lifts = total.lifts
+        -- strpos finds an empty text everywhere
+        AND area.name <> ''
+        AND (strpos(lower(polygon.name), lower(area.name)) > 0 OR strpos(lower(area.name), lower(polygon.name)) > 0))
 ORDER BY inside.area_id, inside.polygon_id
 """
 
@@ -118,10 +127,10 @@ def is_gone(area):
     return limit is not None and area.geom is not None and (area.verified_on or area.created_on) < limit
 
 
-def polygon_of(area_ids):
+def polygon_of(area_ids, small=False):
     """
     {id of an area: id of the outline on the map that is the same place}, for those of ``area_ids`` that are without
-    a boundary or a gone outline and have one.
+    a boundary or a gone outline and have one. ``small`` also pairs areas with fewer than MIN_LIFTS lifts by name.
     """
     if not area_ids:
         return {}
@@ -140,6 +149,7 @@ def polygon_of(area_ids):
         "gone": history.cutoff(),
         "outline_gone": outline_cutoff(),
         "min_lifts": MIN_LIFTS,
+        "small": small,
     }
     with connection.cursor() as cursor:
         cursor.execute(sql, params)
@@ -148,14 +158,17 @@ def polygon_of(area_ids):
 
 
 def cached_polygon_of(area_ids):
-    """``polygon_of``, with each area looked up once per map version; those without an outline are kept too."""
+    """
+    ``polygon_of`` with ``small``, as the lists show areas: each area is looked up once per map version; those without
+    an outline are kept too.
+    """
     area_ids = set(area_ids)
     version = topology.map_version()  # before the reads: a map that changes meanwhile has another one
     entry = cache.get(CACHE_KEY)
     known = entry[1] if entry and entry[0] == version else {}
     missing = area_ids - known.keys()
     if missing:
-        found = polygon_of(missing)
+        found = polygon_of(missing, small=True)
         known = {**known, **{area_id: found.get(area_id) for area_id in missing}}
         cache.set(CACHE_KEY, (version, known), None)
     return {area_id: known[area_id] for area_id in area_ids if known[area_id] is not None}
