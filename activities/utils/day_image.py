@@ -440,7 +440,17 @@ def _name(ride):
     if "lift_id" in ride:
         return gettext("Unnamed lift")
     ref = one_line(ride["ref"])
-    return gettext("Piste %(ref)s") % {"ref": ref} if ref else gettext("Unnamed piste")
+    if ref:
+        return gettext("Piste %(ref)s") % {"ref": ref}
+    place = ride.get("place")
+    if not place:
+        return gettext("Unnamed piste")
+    text = {
+        "from": gettext("Piste from %(lift)s"),
+        "to": gettext("Piste to %(lift)s"),
+        "near": gettext("Piste near %(lift)s"),
+    }
+    return text[place["kind"]] % {"lift": one_line(place["lift"])}
 
 
 def _lists(picture, columns, y, colours):
@@ -450,7 +460,8 @@ def _lists(picture, columns, y, colours):
     places = [(LEFT, 390), (LEFT + 438, WIDTH - 438)] if len(columns) == 2 else [(LEFT, WIDTH)]
     for (left, width), rows in zip(places, columns):
         middle = y + 26
-        for ride, count, new in rows:
+        names = [_name(ride) for ride, *_ in rows]
+        for name, (ride, count, new) in zip(names, rows):
             sign = _ride_sign(ride, 46, new, colours)
             picture.image.paste(sign, (left, middle - 23), sign)
             right = left + width
@@ -458,7 +469,11 @@ def _lists(picture, columns, y, colours):
                 times = f"{num(count)}×"
                 picture.text(right, middle, times, bold, COLOR_SECONDARY, anchor="rm")
                 right -= picture.width(times, bold) + 16
-            name = _name(ride)
+            # Two that are called the same are told apart by their length
+            length = _km(ride.get("length")) if names.count(name) > 1 else ""
+            if length:
+                picture.text(right, middle, length, get_font(26), COLOR_MUTED, anchor="rm")
+                right -= picture.width(length, get_font(26)) + 12
             font = font_for(name, plain)
             picture.text(left + 62, middle, cut_to_width(picture.draw, name, font, right - left - 62), font)
             middle += ROW_HEIGHT

@@ -1805,6 +1805,70 @@ for (const theme of ["light", "dark"] as const) {
   });
 }
 
+// Pistes without name and number: called after a lift, or after none
+const LONG_LIFT = "Panoramagondelbahn Hintertal–Sonnenkopf II";
+const unnamedPistes = (["from", "to", "near", null] as const).map((kind, i) => ({
+  piste_ids: [i + 1],
+  ride_ids: [i + 1],
+  name: null,
+  ref: null,
+  difficulty: "intermediate",
+  place: kind && { kind, lift: kind === "near" ? "Sonnbahn" : LONG_LIFT },
+  length: 2100 - i * 300,
+  is_new_ever: true,
+  is_new_season: true,
+  listed: true,
+}));
+const placesDay = () => ({ ...busy(16), new: { lifts: 0, pistes: 4 }, runs: [{ started_at: "2026-03-20T08:05:00Z", lifts: [], pistes: unnamedPistes }] });
+const placesMap = {
+  id: 1,
+  name: "Fictive Peak",
+  attribution: "© OpenStreetMap contributors",
+  boundary: { type: "MultiPolygon", coordinates: [[[[7.9, 46.9], [8.1, 46.9], [8.1, 47.1], [7.9, 47.1], [7.9, 46.9]]]] },
+  lifts: { type: "FeatureCollection", features: [] },
+  pistes: {
+    type: "FeatureCollection",
+    features: unnamedPistes.map(({ piste_ids: [id], place, length, difficulty }, i) => ({
+      type: "Feature",
+      id,
+      geometry: { type: "LineString", coordinates: [[7.96 + i * 0.02, 47.04], [7.96 + i * 0.02, 46.97]] },
+      properties: { name: null, ref: null, difficulty, counted: true, piste: id, piste_difficulty: difficulty, osm_way: id, place, length },
+    })),
+  },
+};
+
+for (const theme of ["light", "dark"] as const) {
+  test.describe(`${theme}, pistes called after a lift`, () => {
+    test.use({ theme });
+    test("places: on a day, an area and in the picker, long names wrapping at 320 px and twice the text size", async ({ page, checkScreen }, info) => {
+      await mockDay(page, placesDay());
+      const run = { id: 100, from: "2026-03-20T08:00:00Z", started_at: "2026-03-20T08:14:00Z", until: "2026-03-20T09:00:00Z", add_at: "2026-03-20T08:12:00Z", start: { lat: 47, lon: 8 }, lifts: [], pistes: [] };
+      await page.route("**/api/v1/days/1/rides", (route) => route.fulfill({ json: { revision: "1-0", runs: [run], laps: [] } }));
+      await page.route("**/api/v1/days/1/runs/100/pistes", (route) => route.fulfill({ json: unnamedPistes.map((piste, i) => ({ ...piste, metres: 20 + i * 30 })) }));
+      await page.route("**/api/v1/areas/1/map", (route) => route.fulfill({ json: placesMap }));
+      await page.route("**/api/v1/areas/1/ridden*", (route) => route.fulfill({ json: { lifts: [], pistes: [], excluded_lift_types: [], days: 0, piste_share: 0 } }));
+
+      const shown = async (name: string) => {
+        await expect(page.getByText(`Piste from ${LONG_LIFT}`).first()).toBeVisible();
+        await checkScreen(name);
+        if (info.project.name !== "phone") return;
+        await page.setViewportSize({ width: 320, height: 640 });
+        const large = await page.addStyleTag({ content: "html { font-size: 200% }" });
+        expect(await overflow(page)).toBeLessThanOrEqual(0);
+        await large.evaluate((node: Element) => node.remove());
+        await page.setViewportSize({ width: 360, height: 740 });
+      };
+      await page.goto("/app/days/1");
+      await shown("day-places");
+      await page.goto("/app/areas/1");
+      await shown("area-places");
+      await page.goto("/app/days/1/fix");
+      await page.getByRole("button", { name: "Add a piste" }).click();
+      await shown("fix-places");
+    });
+  });
+}
+
 const FEEDBACK = "**/api/v1/feedback";
 
 for (const theme of ["light", "dark"] as const) {

@@ -125,7 +125,7 @@ export const ownName = ({ name, ref }: Way) => [name, ref].filter(Boolean).join(
 function other(run: Run | undefined, whole: Whole, lists: Lists) {
   const id = run?.beside?.way;
   const found = inOrder(lists).find(({ parts }) => parts.some(({ way }) => way.id === id));
-  return { same: found === whole, name: found && (found.piste.name ?? found.piste.ref) ? pisteName(found.piste) : null };
+  return { same: found === whole, name: found && (found.piste.name ?? found.piste.ref ?? found.piste.place) ? pisteName(found.piste) : null };
 }
 
 /** Why it isn't counted, in a few words. `short`: in a list, where the share stands beside it. */

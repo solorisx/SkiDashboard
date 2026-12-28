@@ -8,7 +8,7 @@ import { t, tn } from "../messages/fix";
 import { distance, Picker, plain } from "./LiftPicker";
 
 type Scheme = ReturnType<typeof schemeOf>;
-export type ShownPiste = { name: string | null; ref: string | null; difficulty: string | null; metres?: number };
+export type ShownPiste = Pick<NearbyPiste, "name" | "ref" | "difficulty" | "place" | "length"> & { metres?: number };
 type Tickable = ShownPiste & { piste_ids: number[] };
 
 const texts = (piste: ShownPiste) => [pisteName(piste), piste.ref ?? ""].map(plain);

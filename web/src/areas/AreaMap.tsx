@@ -3,7 +3,7 @@ import { type Ref, useCallback, useEffect, useImperativeHandle, useRef, useState
 import { Link } from "react-router";
 
 import type { MapConfig } from "../api/days";
-import { LiftSign, pisteName, PisteSign } from "../lines/signs";
+import { beside, LiftSign, pisteName, PisteSign } from "../lines/signs";
 import { MapBox } from "../map/MapBox";
 import { t } from "../messages";
 import type { AreaData, drawArea } from "./drawArea";
@@ -47,7 +47,9 @@ const focusRing = "focus-visible:outline-2 focus-visible:-outline-offset-2 focus
 /** The tapped line, at the foot of the map. */
 function Card({ line, scheme, period, close }: { line: Line; scheme: AreaData["scheme"]; period: Period; close: () => void }) {
   const isLift = "lift" in line;
-  const name = isLift ? line.name || t("day.unnamedLift") : pisteName({ name: line.name, ref: line.piste.ref });
+  const name = isLift ? line.name || t("day.unnamedLift") : pisteName({ ...line.piste, name: line.name });
+  // Only such a piste says its length here
+  const unnamed = !isLift && !line.name && !line.piste.ref;
   return (
     // Where large text leaves no room, the sign and the arrow go: the words stay
     <div className="@container pointer-events-auto flex items-stretch rounded-xl border border-border bg-bg-card shadow-lg">
@@ -57,7 +59,7 @@ function Card({ line, scheme, period, close }: { line: Line; scheme: AreaData["s
         </span>
         <span className="min-w-0 flex-1">
           <span className="line-clamp-2 leading-snug font-semibold">{name}</span>
-          <span className="block text-xs text-text-muted">{status(line, period)}</span>
+          <span className="block text-xs text-text-muted">{[unnamed ? beside("", line.piste) : "", status(line, period)].filter(Boolean).join(" · ")}</span>
         </span>
         {/* Says that the card opens a page */}
         <svg aria-hidden="true" viewBox="0 0 24 24" className="hidden size-4 shrink-0 fill-none stroke-current stroke-2 text-text-muted @[14rem]:block" strokeLinecap="round" strokeLinejoin="round">

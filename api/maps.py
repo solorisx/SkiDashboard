@@ -11,6 +11,7 @@ from core.map_tiles import get_map_tile_config
 from osm import area_map as area_maps
 
 from .base import ScopedRouter, accepts_gzip, shared_data
+from .days import PlaceOut
 
 router = ScopedRouter()
 
@@ -53,6 +54,9 @@ class PisteProperties(Schema):
     piste: int  # the same for all ways of one piste: the lowest way id among them
     piste_difficulty: str | None  # the grade shown for the whole piste; ``difficulty`` is this way's
     osm_way: int | None
+    # Of the whole piste, only if it has no name and number (``osm.piste_places``); absent else
+    place: PlaceOut | None = None
+    length: int | None = None
 
 
 class PisteFeature(Schema):

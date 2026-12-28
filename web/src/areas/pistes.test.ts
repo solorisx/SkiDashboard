@@ -51,6 +51,18 @@ test("an empty name or number is none", () => {
   expect(pistes(map, ridden())[0]).toMatchObject({ name: null, piste: { name: null, ref: null } });
 });
 
+test("a piste without name and number keeps the lift it is called after and its length", () => {
+  const unnamed = { place: { kind: "from" as const, lift: "Sonnbahn" }, length: 2100 };
+  const map = areaMap([], [
+    [11, 11, null, "easy", unnamed],
+    [12, 12, null, "easy"],
+  ]);
+  expect(pistes(map, ridden({}, {})).map((line) => "piste" in line && line.piste)).toEqual([
+    { name: null, ref: null, difficulty: "easy", ...unnamed },
+    { name: null, ref: null, difficulty: "easy" },
+  ]);
+});
+
 test("lifts of the types the user leaves out are left out", () => {
   const map = areaMap(
     [

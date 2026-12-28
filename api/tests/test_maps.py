@@ -46,7 +46,9 @@ class AreaMap(MapTestCase):
         self.assertEqual(response["Cache-Control"], "private, no-cache")
         document = AreaMapOut.model_validate_json(response.content, strict=True)
         self.assertEqual(len(document.lifts.features), 5)
-        self.assertEqual(document.model_dump(mode="json"), response.json())  # nothing outside the schema
+        self.assertEqual(
+            document.model_dump(mode="json", exclude_unset=True), response.json()
+        )  # nothing outside the schema
 
     def test_the_same_for_two_users(self):
         first = self.client.get(self.url)

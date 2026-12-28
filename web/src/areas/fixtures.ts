@@ -2,7 +2,7 @@ import type { Badges } from "../api/badges";
 import type { AreaMap, Ridden } from "../api/areas";
 
 type Lift = [id: number, name: string | null, type: string];
-type Way = [id: number, piste: number, name: string | null, difficulty: string | null, change?: { ref?: string; counted?: boolean; osm_way?: number | null; piste_difficulty?: string | null }];
+type Way = [id: number, piste: number, name: string | null, difficulty: string | null, change?: { ref?: string; counted?: boolean; osm_way?: number | null; piste_difficulty?: string | null; place?: { kind: "from" | "to" | "near"; lift: string }; length?: number }];
 
 const line = (lon: number, lat: number, length = 0.01) => ({
   type: "LineString" as const,
@@ -36,6 +36,8 @@ export const areaMap = (lifts: Lift[], ways: Way[], [lon, lat] = [8, 47]): AreaM
       properties: {
         name,
         ref: change.ref ?? null,
+        ...(change.place && { place: change.place }),
+        ...(change.length !== undefined && { length: change.length }),
         difficulty,
         piste_difficulty: change.piste_difficulty === undefined ? difficulty : change.piste_difficulty,
         counted: change.counted ?? true,

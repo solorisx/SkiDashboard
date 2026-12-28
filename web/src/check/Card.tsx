@@ -86,7 +86,8 @@ export function Card({ focus, choose, ...shown }: Shown & { focus: Ref<HTMLHeadi
   const { way, run, reason } = part;
   const scheme = schemeOf(timeZone);
   const facts = [
-    beside(gradeOf(piste.difficulty, scheme).text, piste),
+    // Without its length: that of the way follows
+    beside(gradeOf(piste.difficulty, scheme).text, { ...piste, length: null }),
     parts.length > 1 ? t("why.partOf", { part: parts.indexOf(part) + 1, count: parts.length }) : "",
     closed(way) ? "" : distance(way.metres),
     run ? t("why.runAt", { time: formatTime(run.started_at, timeZone) }) : "",

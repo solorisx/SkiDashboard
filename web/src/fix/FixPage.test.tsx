@@ -1124,6 +1124,17 @@ test.each([
 });
 
 const typePiste = (value: string) => fireEvent.change(screen.getByRole("searchbox", { name: /^Search \d+ pistes?$/ }), { target: { value } });
+test("the piste picker: a piste without name and number is found by its lift", async () => {
+  const unnamed = { name: null, ref: null, place: { kind: "from" as const, lift: "Sonnbahn" }, length: 2100 };
+  pistes = [nearbyPiste({ piste_ids: [15], ...unnamed }), ...Array.from({ length: 60 }, (_, index) => nearbyPiste({ piste_ids: [100 + index], name: `Run ${index}`, ref: null }))];
+  show();
+  await loaded();
+  press(ADD_PISTE);
+  await vi.waitFor(() => expect(rows()).not.toEqual([]));
+  typePiste("sonnbahn");
+  expect(rows()).toEqual(["Piste from Sonnbahnblue · 2.1 km long · 30 m"]);
+});
+
 test("the piste picker: by name or number, the number itself first", async () => {
   pistes = [
     nearbyPiste({ piste_ids: [15], name: null, ref: "15" }),

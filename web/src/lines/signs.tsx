@@ -1,4 +1,5 @@
 import type { Day } from "../api/days";
+import { formatNumber } from "../format";
 import { t } from "../messages";
 
 export type Run = Day["runs"][number];
@@ -6,7 +7,12 @@ export type Lift = Run["lifts"][number];
 export type Piste = Run["pistes"][number];
 
 export const liftName = (lift: Lift) => lift.name ?? t("day.unnamedLift");
-export const pisteName = ({ name, ref }: Pick<Piste, "name" | "ref">) => name ?? (ref ? t("day.pisteNumber", { ref }) : t("day.unnamedPiste"));
+type Named = Pick<Piste, "name" | "ref" | "place">;
+// Whole sentences, one for each way in which a lift names a piste
+const PLACES = { from: "day.pisteFrom", to: "day.pisteTo", near: "day.pisteNear" } as const;
+/** A piste without name and number is called after a lift, if the server knows one near it. */
+export const pisteName = ({ name, ref, place }: Named) =>
+  name ?? (ref ? t("day.pisteNumber", { ref }) : place ? t(PLACES[place.kind], { lift: place.lift }) : t("day.unnamedPiste"));
 
 /** The colours on the slope. The classes are written out: Tailwind reads them from this file. */
 const COLOURS = {
@@ -73,7 +79,12 @@ export const TRACK = "M15.5 2.5C6 6 17.5 9.5 11.5 13S7 18 10 21.5";
 const numberOf = ({ ref }: Pick<Piste, "ref">) => (ref && ref.length <= 3 ? ref : "");
 /** The number of a named piste that is too long for its sign. An unnamed piste has it as its name. */
 const numberBeside = (piste: Pick<Piste, "name" | "ref">) => (piste.name && piste.ref && !numberOf(piste) ? t("day.pisteNumber", { ref: piste.ref }) : "");
-export const beside = (colour: string, piste: Pick<Piste, "name" | "ref">) => [colour, numberBeside(piste)].filter(Boolean).join(" · ");
+/** The length of a piste without name and number, which tells two apart; "" under 50 m, which would read as zero. */
+const lengthOf = ({ name, ref, length }: Pick<Piste, "name" | "ref" | "length">) =>
+  !name && !ref && length && length >= 50 ? t("day.length", { kilometres: formatNumber(length / 1000, 1) }) : "";
+/** The line beside or below a piste's name: its colour, then what else tells it from others. */
+export const beside = (colour: string, piste: Pick<Piste, "name" | "ref" | "length">) =>
+  [colour, numberBeside(piste), lengthOf(piste)].filter(Boolean).join(" · ");
 
 function Drawing({ path, className }: { path: string; className: string }) {
   return (

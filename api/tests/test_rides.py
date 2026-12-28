@@ -1773,7 +1773,7 @@ class AddedLaps(AddedLapTestCase):
         data = self.get(f"/lifts/{self.lift.pk}/pistes")
         # The lift arrives at its second station, where these start; nearest first
         self.assertIn([self.new_way.pk], [item["piste_ids"] for item in data])
-        self.assertEqual(set(data[0]), {"piste_ids", "name", "ref", "difficulty", "metres"})
+        self.assertEqual(set(data[0]), {"piste_ids", "name", "ref", "difficulty", "place", "length", "metres"})
         self.assertEqual([item["metres"] for item in data], sorted(item["metres"] for item in data))
         self.assertEqual(data[0]["metres"], 0)
         x, y = self.lift.station_nodes.order_by("-pk").first().node.geom.coords
