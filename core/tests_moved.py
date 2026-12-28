@@ -29,6 +29,8 @@ STAYS = {
     *("account_reset_password_from_key account_reset_password_done account_delete data_export strava-unlink".split()),
     *("socialaccount_login_cancelled socialaccount_login_error socialaccount_signup".split()),
     *("social/login/cancelled/ social/login/error/ social/signup/ social/connections/".split()),
+    *("mfa_index mfa_authenticate mfa_reauthenticate mfa_activate_totp mfa_deactivate_totp".split()),
+    *("mfa_view_recovery_codes mfa_generate_recovery_codes mfa_download_recovery_codes".split()),
     "socialaccount_connections",  # closed: it leads to strava-connection
     # Addresses known outside
     *("strava_login strava_callback strava_webhook strava_webhook_retired strava_webhook_subscribe".split()),

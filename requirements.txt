@@ -11,7 +11,10 @@ pydantic==2.14.4
 django-silk==5.6.0
 
 # Auth & user mgmt
-django-allauth==65.23.4
+django-allauth[mfa]==65.23.4
+cryptography==51.0.1
+fido2==2.3.0
+qrcode==8.3.1
 
 # Email
 django-anymail[mailgun]==13.1

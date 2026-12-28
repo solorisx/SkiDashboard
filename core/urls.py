@@ -15,6 +15,7 @@ Including another URLconf
     2. Add a URL to urlpatterns:  path('blog/', include('blog.urls'))
 """
 
+from allauth.account.decorators import secure_admin_login
 from allauth.account.views import PasswordResetView, email, password_set
 from django.conf import settings
 from django.contrib import admin
@@ -31,6 +32,9 @@ from cost.views import SeasonPassAPI, season_pass_calculator
 
 handler400 = "core.error_pages.bad_request"
 handler404 = "core.error_pages.page_not_found"
+
+# The admin has no form of its own: staff sign in where everybody does
+admin.site.login = secure_admin_login(admin.site.login)
 
 # The pages for everybody. They exist in every language: English here, the others below /de/ and /fr/ with the same names
 # (core/public_pages.py). An address that search engines know has to stay

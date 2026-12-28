@@ -26,7 +26,7 @@
     {% endfor %}
   </form>
   {% for way in reauthentication_alternatives %}
-    <a class="more" href="{{ way.url }}">{% trans "Use your password instead" %}</a>
+    <a class="more" href="{{ way.url }}">{% if way.id == "mfa_reauthenticate" %}{{ way.description }}{% else %}{% trans "Use your password instead" %}{% endif %}</a>
   {% endfor %}
   {% cancel_path as came_from %}
   <a class="more" href="{{ came_from }}">{% trans "Cancel" %}</a>

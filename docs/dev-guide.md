@@ -667,6 +667,9 @@ python3 manage.py shell
 - The way back: `SECURE_COOKIES=false`, `SECURE_HSTS_SECONDS=0`. Cookies change at once; browsers forget HSTS after at most the last length sent to them (they learn the `0` sooner if they visit)
 - CI runs `check --deploy` with cloud-like settings and fails on any security warning that `SILENCED_SYSTEM_CHECKS` does not list
 
+**Staff sign-in** (see [Staff sign in with a second factor](#staff-sign-in-with-a-second-factor)):
+- `STAFF_SECOND_FACTOR` — `true` or `false`. Default: `true` on the cloud, else `false`. Empty or misspelt values keep the default. For the web service; restart it after a change
+
 **Strava:**
 - `STRAVA_CLIENT_ID`, `STRAVA_CLIENT_SECRET` — set both for web **and** worker, with the same values, and restart both after a change
 - `STRAVA_CLIENT_SECRET` is read from the environment for sign-in, connecting, refreshing, disconnecting and account deletion (`core/strava_app.py`). The social application's row and its links stay; without the variable the row's value is used, and on the cloud each process logs one warning when it does so
@@ -820,13 +823,29 @@ If a step fails, the run stops with an error and nothing is repaired by itself. 
 
 - **Before** rolling back to a version without `/app/sw.js`: set `NEW_CLIENT_WORKER=off` and leave it on for a while (see `NEW_CLIENT_WORKER` above).
 - The database stays migrated; the older code runs on it.
-- A version that does not know a table pointing at days or users (`activities` 0027, 0029, 0030, 0032) can fail with an `IntegrityError` when one is deleted. The day or account stays. Delete again after promoting.
+- A version that does not know a table pointing at days or users (`activities` 0027, 0029, 0030, 0032, `mfa`) can fail with an `IntegrityError` when one is deleted. The day or account stays. Delete again after promoting.
 - A failed account deletion has already signed the person out and may have disconnected Strava. They asked for it, so it must be repeated.
 - Days imported by a version from before `activities` 0027 have no source row. After promoting again, once the older worker has stopped, run `python3 manage.py backfill_activity_sources --dry-run`, then `python3 manage.py backfill_activity_sources`. A second dry run reports 0.
 - If the backfill stops with `IntegrityError` on `activitysource_unique_external`, the older version imported as a new day a Strava activity that another day already holds. The error names `(user_id, provider, external_id)`. A person should look at both days, as changes made to the new one are lost with it. Then, in `python3 manage.py shell`, run `Activity.objects.get(user_id=<user_id>, strava_id=<external_id>, sources=None).delete()` and the backfill again (it names one such day at a time). Don't delete it in the app: that also records the Strava id as deleted by the user.
 - Days imported meanwhile can hold `root='AlpineSki'` as their type. This is harmless. A new query that filters on `type` needs the type update of migration 0035 again (see `activities/sport_types.py`).
 
 ## Support
+
+### Staff sign in with a second factor
+
+[ADR-0021](adr/0021-staff-second-factor.md). Staff (`is_staff`) need a session confirmed with a code from an authenticator app, or with a recovery code, for every page but `/accounts/`, `/app/`, `/api/v1/` and the few addresses the client also uses. `StaffSecondFactorMiddleware` (`core/middleware.py`) leads them there; the rest is `allauth.mfa`. A new page is covered by itself. The admin has no form of its own: `/admin/` leads to `/accounts/login/`, where the email address must be a confirmed one.
+
+- **Setting up:** open `/admin/`, confirm with the password or a code by email, open the app from the page (or scan, or type the key), enter its code. Download the 10 recovery codes and keep them somewhere else than on the phone. Reloading the page makes a new key: use the one it shows. Later: `/accounts/2fa/`.
+- **Another phone:** `/accounts/2fa/` → Deactivate, then set up again.
+- **Lost phone:** sign in with a recovery code (each works once), then as for another phone.
+- **Lost phone and codes:** another superuser deletes the person's rows under "Authenticators" in the admin. Without one, run this on the database (Railway: Postgres → Data), sign in as usual and set up again. Open sessions no longer reach staff pages after either:
+  ```sql
+  DELETE FROM mfa_authenticator WHERE user_id = (SELECT id FROM auth_user WHERE email = '<address>');
+  ```
+- **"Too many failed login attempts":** 5 wrong codes within 5 minutes; wait 5 minutes. If right codes are refused, check that the phone sets its clock by itself.
+- **Switch:** `STAFF_SECOND_FACTOR=false` opens the staff pages without a code. Who has set one up is still asked at signing in, so it doesn't replace the steps above.
+- **No longer staff:** delete the person's rows too, or signing in keeps asking for a code.
+- **Local copies:** off. After `createsuperuser`, sign in with the email address; the link that confirms it is in a file in `tmp/emails/` (the worker writes it).
 
 ### A user without access to their mailbox
 

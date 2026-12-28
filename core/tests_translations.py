@@ -51,6 +51,14 @@ ENGLISH = {
     "social/login/error/": "only redirects",
     "social/signup/": "only redirects",
     "social/connections/": "only redirects",
+    "mfa_index": "for staff",
+    "mfa_authenticate": "for staff",
+    "mfa_reauthenticate": "for staff",
+    "mfa_activate_totp": "for staff",
+    "mfa_deactivate_totp": "for staff",
+    "mfa_view_recovery_codes": "for staff",
+    "mfa_generate_recovery_codes": "for staff",
+    "mfa_download_recovery_codes": "for staff",
 }
 
 # The mails of allauth we send (core/tests_account_mails.py sends each), and why not the others

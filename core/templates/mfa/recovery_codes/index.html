@@ -1,0 +1,15 @@
+{% extends "base/account.html" %}
+
+{% block title %}Recovery codes - Slopelog{% endblock %}
+{% block heading %}Recovery codes{% endblock %}
+
+{% block card %}
+  <p>Each works once instead of a code from the app, for the day the phone is lost. Keep them somewhere else than on the phone.</p>
+  <p>{{ unused_codes|length }} of {{ total_count }} are left.</p>
+  <ul class="parts">{% for code in unused_codes %}<li><code class="key">{{ code }}</code></li>{% endfor %}</ul>
+  <div class="actions">
+    {% if can_download_codes %}<a class="button" href="{% url 'mfa_download_recovery_codes' %}">Download the codes</a>{% endif %}
+    <a class="button secondary" href="{% url 'mfa_generate_recovery_codes' %}">Make new codes</a>
+    <a class="more" href="{% url 'admin:index' %}">On to the admin</a>
+  </div>
+{% endblock %}

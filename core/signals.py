@@ -1,7 +1,10 @@
 import logging
 from django.dispatch import receiver
+from allauth.account.internal.flows.login import record_authentication
 from allauth.account.signals import user_signed_up
 from allauth.core.exceptions import ImmediateHttpResponse
+from allauth.mfa.models import Authenticator
+from allauth.mfa.signals import authenticator_added
 from allauth.socialaccount.signals import pre_social_login
 from django.contrib import messages
 from django.contrib.auth.models import User
@@ -120,3 +123,10 @@ def ask_before_another_athlete(sender, request, sociallogin, **kwargs):
     ):
         # A fixed address: allauth goes on there after refusing
         sociallogin.state["next"] = "/app/import?strava=other"
+
+
+@receiver(authenticator_added)
+def setting_up_confirms(request, user, authenticator, **kwargs):
+    """A code of the app was just entered to set it up: the recovery codes come next, not the same question again."""
+    if authenticator.type == Authenticator.Type.TOTP:
+        record_authentication(request, user, "mfa", id=authenticator.pk, type=authenticator.type)

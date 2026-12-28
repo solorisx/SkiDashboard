@@ -5,6 +5,7 @@ import os
 import subprocess
 import sys
 
+from allauth.account.models import EmailAddress
 from django.conf import settings
 from django.contrib.auth.models import User
 from django.test import Client, SimpleTestCase, TestCase, override_settings
@@ -142,13 +143,14 @@ class AnswerTests(TestCase):
         cls.local = _load({})
 
     def sign_in(self, **headers):
-        User.objects.create_superuser("invented", "invented@example.com", "invented-password-0123")
+        user = User.objects.create_superuser("invented", "invented@example.com", "invented-password-0123")
+        EmailAddress.objects.create(user=user, email=user.email, verified=True, primary=True)
         client = Client(enforce_csrf_checks=True, headers=headers)
-        page = client.get(reverse("admin:login"))
+        page = client.get(reverse("account_login"))
         token = page.cookies["csrftoken"]
         answer = client.post(
-            reverse("admin:login"),
-            {"username": "invented", "password": "invented-password-0123", "csrfmiddlewaretoken": token.value},
+            reverse("account_login"),
+            {"login": "invented@example.com", "password": "invented-password-0123", "csrfmiddlewaretoken": token.value},
             headers={"origin": "https://testserver"} if headers else {},
         )
         return token, answer

@@ -383,7 +383,9 @@ class PricesToCheck(AdminTestCase):
     def test_staff_with_the_right_only(self):
         url = reverse(self.url)
         self.client.force_login(self.skier)
-        self.assertRedirects(self.client.get(url), f"{reverse('admin:login')}?next={url}")
+        self.assertRedirects(
+            self.client.get(url), f"{reverse('admin:login')}?next={url}", fetch_redirect_response=False
+        )
         staff = User.objects.create_user("helper", is_staff=True)
         self.client.force_login(staff)
         self.assertEqual(self.client.get(url).status_code, 403)

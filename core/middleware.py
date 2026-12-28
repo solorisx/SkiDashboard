@@ -1,7 +1,14 @@
+from urllib.parse import urlencode
+
+from allauth.account.authentication import get_authentication_records
+from allauth.mfa.models import Authenticator
+from allauth.mfa.utils import is_mfa_enabled
 from django.conf import settings
-from django.http import Http404, HttpResponse
+from django.contrib.auth import REDIRECT_FIELD_NAME
+from django.http import Http404, HttpResponse, HttpResponseRedirect
+from django.urls import reverse
 from django.utils import translation
-from django.utils.cache import patch_vary_headers
+from django.utils.cache import add_never_cache_headers, patch_vary_headers
 from django.utils.functional import Promise
 import logging
 
@@ -131,3 +138,61 @@ class ProfileConfirmationMiddleware:
             return
         translation.activate(language)
         request.page_language = request.LANGUAGE_CODE = language
+
+
+def confirmed_with_second_factor(request):
+    """True if a code was entered in this session, from an app or codes that the user still has."""
+    used = [r.get("id") for r in get_authentication_records(request, request.user) if r.get("method") == "mfa"]
+    return bool(used) and Authenticator.objects.filter(user=request.user, pk__in=used).exists()
+
+
+class StaffSecondFactorMiddleware:
+    """
+    Staff need a session confirmed with the second factor for every page but those named here, so a new page is covered
+    by itself. Without one they are led to enter the code, or to set the second factor up. Its pages are for staff only.
+    """
+
+    PAGES = "/accounts/2fa/"
+    # The account's own pages and the new client, which shows staff only their own days
+    OPEN_PATHS = ("/accounts/", "/app/", "/api/v1/")
+    # The rest of what the client and the browser ask for
+    OPEN_VIEWS = frozenset(
+        {
+            "detect_timezone",
+            "generate_season_share_image",
+            "generate_share_image",
+            "service_worker",
+            "web_manifest",
+        }
+    )
+
+    def __init__(self, get_response):
+        self.get_response = get_response
+
+    def __call__(self, request):
+        response = self.get_response(request)
+        if request.path_info.startswith(self.PAGES):
+            add_never_cache_headers(response)  # they show the key and the recovery codes
+        return response
+
+    def process_view(self, request, view_func, view_args, view_kwargs):
+        name = request.resolver_match.view_name
+        pages = request.path_info.startswith(self.PAGES)
+        if not pages and (request.path_info.startswith(self.OPEN_PATHS) or name in self.OPEN_VIEWS):
+            return None
+        user = request.user
+        if not user.is_staff:
+            # Whoever is signing in is still nobody when the code is asked for
+            if pages and not (name == "mfa_authenticate" and user.is_anonymous):
+                raise Http404
+            return None
+        if not settings.STAFF_SECOND_FACTOR or confirmed_with_second_factor(request):
+            return None
+        is_set_up = is_mfa_enabled(user, [Authenticator.Type.TOTP])
+        # Once it is set up, its pages ask for the code too: they show the recovery codes and can remove it
+        if pages and (not is_set_up or name == "mfa_reauthenticate"):
+            return None
+        address = reverse("mfa_reauthenticate" if is_set_up else "mfa_activate_totp")
+        if is_set_up and request.method in ("GET", "HEAD"):
+            address += "?" + urlencode({REDIRECT_FIELD_NAME: request.get_full_path()})
+        return HttpResponseRedirect(address)

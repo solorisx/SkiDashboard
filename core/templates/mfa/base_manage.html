@@ -1,0 +1,10 @@
+{% extends "base/account.html" %}
+{# The rest of allauth's pages for the second factor, inside our own. Only staff see them, in English #}
+
+{% block title %}{% block head_title %}{% endblock %} - Slopelog{% endblock %}
+
+{% block main %}
+  <section class="card second-factor">{% block content %}{% endblock %}</section>
+{% endblock %}
+
+{% block below %}{% endblock %}

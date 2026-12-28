@@ -1,0 +1,17 @@
+{% extends "base/account.html" %}
+
+{% block title %}Enter the code - Slopelog{% endblock %}
+{% block heading %}Enter the code{% endblock %}
+
+{% block card %}
+  <p>The code from your authenticator app, or one of your recovery codes.</p>
+  {{ block.super }}
+{% endblock %}
+{% block button %}Sign in{% endblock %}
+{% block after_form %}
+  <form class="second-factor" method="post" action="{% url 'account_logout' %}">
+    {% csrf_token %}
+    <input type="hidden" name="next" value="{% url 'account_login' %}">
+    <p><button class="button secondary" type="submit">Cancel</button></p>
+  </form>
+{% endblock %}

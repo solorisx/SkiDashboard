@@ -186,3 +186,11 @@ footer a { display: inline-flex; align-items: center; min-height: 2.75rem; color
 .legal h2, .legal h3 { hyphens: auto; }
 .legal h3 { margin: 1rem 0 0.25rem; font-size: 1rem; }
 .legal li + li { margin-top: 0.25rem; }
+
+/* The second factor of staff */
+.key { font-size: 1.125rem; letter-spacing: 0.05em; user-select: all; }
+.qr { display: block; width: 100%; max-width: 14rem; margin: 0 auto; background: var(--sl-on-primary); }
+.second-factor .button { margin-top: 0.5rem; }
+.second-factor button { min-height: 2.75rem; padding: 0.5rem 1rem; font: inherit; font-weight: 700; }
+.second-factor section ul { padding: 0; list-style: none; }
+.second-factor section a { display: inline-flex; align-items: center; min-height: 2.75rem; }
