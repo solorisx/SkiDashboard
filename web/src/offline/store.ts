@@ -407,9 +407,9 @@ const unreachable = (code: string) => new ApiError(0, { code, message: code, fie
 /**
  * A request that nothing is stored for, while the server may be starting. What comes first counts: its own answer, the
  * end of the wait without the server, or the server's answer to another. After that answer a refused request is sent
- * again, and a silent one that stays so is sent a second time, as it may be lost.
+ * once more, and a silent one that stays so is sent a second time, as it may be lost. Never a third time.
  */
-function hold(request: Request, live: Promise<Response>, page: string, heardSince: boolean): Promise<Response> {
+function hold(request: Request, live: Promise<Response>, heardSince: boolean): Promise<Response> {
   const { signal } = request;
   if (signal.aborted) return live;
   return new Promise((resolve, reject) => {
@@ -429,7 +429,8 @@ function hold(request: Request, live: Promise<Response>, page: string, heardSinc
     const resend = () =>
       end(() => {
         sentAt.set(request, Date.now());
-        resolve(answer(request, send(request), page));
+        // Past `answer`, so that it is never held or sent again: what it gets is its own
+        resolve(send(request));
       });
     const refuse = (own: () => void) => {
       if (over) return;
@@ -513,7 +514,7 @@ export async function answer(request: Request, live: Promise<Response>, page: st
     return show(kept, url, page);
   }
   const now = offline.now().down;
-  if (!cut && (now === "waiting" || (first === "silent" && !now))) return hold(request, live, page, answers !== before);
+  if (!cut && (now === "waiting" || (first === "silent" && !now))) return hold(request, live, answers !== before);
   // Its own error, and the first time as ever, so that it is tried again
   if (!wasDown || (alone && first !== "silent")) return live;
   throw unreachable(cut ? "offline" : "server");

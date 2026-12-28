@@ -1,7 +1,9 @@
+import { QueryObserver } from "@tanstack/react-query";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 
 import { api, type ApiError, live, session } from "../api/client";
 import { signedInAs } from "../api/imports";
+import { createQueryClient } from "../app/queryClient";
 import { offline } from "./state";
 import { ASK_MS, dropOlder, keep, LIMIT, MAX_AGE_MS, MOST_OF_SEASONS, SHAPE, stored as lookUp, sweep, WAIT_MS } from "./store";
 import { cacheOf, claim, MARK, wipe } from "./wipe";
@@ -753,6 +755,51 @@ test("D: also where another address had answered meanwhile", async () => {
   await vi.advanceTimersByTimeAsync(WAIT_MS * 2);
   expect(through).toHaveBeenCalledExactlyOnceWith(["live"]);
   expect(offline.now().down).toBeNull();
+});
+
+/** The app's own queries, with their retries and what `back` asks for again. */
+function asApp() {
+  const client = createQueryClient();
+  const real = offline.back;
+  offline.back = () => {
+    back();
+    real();
+  };
+  const watch = (path: typeof DAYS) => {
+    const observer = new QueryObserver(client, { queryKey: [path], queryFn: async () => (await api.GET(path)).data ?? null });
+    observer.subscribe(() => {});
+    return observer;
+  };
+  return { client, watch };
+}
+
+test.each([6000, 12_000, 14_900])("one address alone refuses after %i ms: its error, and no wait after wait", async (after) => {
+  const quick = online(1, "live");
+  server = (request) =>
+    request.url.endsWith("/days") ? new Promise((resolve) => setTimeout(() => resolve(new Response("", { status: 502 })), after)) : quick(request);
+  const { client, watch } = asApp();
+  watch("/api/v1/me" as typeof DAYS);
+  watch("/api/v1/areas" as typeof DAYS);
+  const days = watch(DAYS);
+  await vi.advanceTimersByTimeAsync(600_000);
+  expect(asked.filter((path) => path === DAYS).length).toBeLessThanOrEqual(10);
+  expect(days.getCurrentResult().error).toMatchObject({ status: 502 });
+  expect(offline.now().down).toBeNull();
+  expect(back.mock.calls.length).toBeLessThanOrEqual(3);
+  client.clear();
+});
+
+test("a starting server, 502 to everything for 40 seconds: the page by itself", async () => {
+  server = gateway();
+  const { client, watch } = asApp();
+  watch("/api/v1/me" as typeof DAYS);
+  const days = watch(DAYS);
+  await vi.advanceTimersByTimeAsync(40_000);
+  expect(days.getCurrentResult().status).toBe("pending");
+  server = online(1, "fresh");
+  await vi.advanceTimersByTimeAsync(TICK);
+  expect(days.getCurrentResult().data).toEqual(["fresh"]);
+  client.clear();
 });
 
 test("never two questions open; one without an answer is replaced after 20 seconds", async () => {
