@@ -1,4 +1,5 @@
-"""Django's ``test`` command, with the run kept from reaching other hosts (``core.network_guard``)."""
+"""Django's ``test`` command, with the run kept from reaching other hosts (``core.network_guard``) and the log lines
+of passing tests not shown (``core.test_runner``)."""
 
 from unittest import mock
 
@@ -20,5 +21,6 @@ def run_and_report(runner, suite):
 
 class Command(test.Command):
     def handle(self, *test_labels, **options):
+        options["testrunner"] = options.get("testrunner") or "core.test_runner.QuietRunner"
         with network_guard(), mock.patch.object(RemoteTestRunner, "run", run_and_report):
             super().handle(*test_labels, **options)
