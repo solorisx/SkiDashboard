@@ -69,12 +69,15 @@ def get_season_bounds(start_year, user=None):
     Uses the user's season start (default 1 July) in the user's profile timezone; the end is the last moment
     before the next season starts, so it can be used with ``__lte`` / ``__range``.
     """
-    tz = _user_timezone(user)
     start_month, start_day = _season_start_month_day(user)
-    season_start, season_end = get_season_dates_containing(
-        season_start_datetime(start_year, start_month, start_day).date(), user
-    )
-    return timezone.make_aware(season_start, tz), timezone.make_aware(season_end, tz)
+    limits = get_season_dates_containing(season_start_datetime(start_year, start_month, start_day).date(), user)
+    return aware_limits(*limits, user)
+
+
+def aware_limits(start, end, user=None):
+    """A season's naive start and end in the user's time zone, for filtering on datetime fields."""
+    tz = _user_timezone(user)
+    return timezone.make_aware(start, tz), timezone.make_aware(end, tz)
 
 
 def _user_timezone(user=None):

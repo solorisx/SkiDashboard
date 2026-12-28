@@ -15,7 +15,15 @@ from ..devices import is_garmin
 from ..badges import shown
 from ..models import Activity, ActivityBadge, ActivitySource
 from ..utils.queries import get_filter_query, get_user_activities_base_query
-from ..utils.seasons import count_ski_days, get_seasons, get_season_dates, local_date, parse_season_string, user_today
+from ..utils.seasons import (
+    aware_limits,
+    count_ski_days,
+    get_season_dates,
+    get_seasons,
+    local_date,
+    parse_season_string,
+    user_today,
+)
 from core.languages import language_of
 from core.premium import (
     filter_seasons_for_user,
@@ -38,7 +46,7 @@ def activity_insights(request, season=None):
         season_start, season_end = get_season_dates(current=True, user=request.user)
         activities = get_user_activities_base_query(request.user)
     else:
-        season_start, season_end = parse_season_string(season, user=request.user)
+        season_start, season_end = aware_limits(*parse_season_string(season, user=request.user), request.user)
         filter_query = get_filter_query(request, season)
         activities = get_user_activities_base_query(request.user).filter(filter_query)
     seasons = filter_seasons_for_user(get_seasons(user=request.user), request.user)
@@ -195,7 +203,7 @@ def activity_insights(request, season=None):
         cur = date(season_start.year, season_start.month, 1)
         end_cap = min(season_end.date(), today)
         end_month = date(end_cap.year, end_cap.month, 1)
-    # The season filter uses UTC, so a local month can fall just outside the season: keep it on the chart
+    # A day's own time zone can put it in a month just outside the season: keep it on the chart
     if data_months:
         cur = min(cur, data_months[0])
         end_month = max(end_month, data_months[-1])
