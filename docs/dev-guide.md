@@ -390,7 +390,7 @@ class Migration(migrations.Migration):
     operations = [migrations.RunPython(lambda apps, schema_editor: load(apps), migrations.RunPython.noop)]
 ```
 
-**Before a merge**, on a copy of the production database: `python3 manage.py networks check` (unknown areas, areas without an outline and the outline that is the same place, names that differ, rows that would change) and `python3 manage.py networks report [--user ID]` (loads, compares and rolls back; per user days per pass and without one, pass state, stored costs, areas on a pass and network badges, before and from the first day). The report holds locks: never run it on production. It prints counts only; `--names` adds names and e-mail addresses, for your own terminal. `networks load` does what the migration does.
+**Before a merge**, on a [cleaned copy of the production database](#running-it-on-a-copy-of-the-production-database): `python3 manage.py networks check` (unknown areas, areas without an outline and the outline that is the same place, names that differ, rows that would change) and `python3 manage.py networks report [--user ID]` (loads, compares and rolls back; per user days per pass and without one, pass state, stored costs, areas on a pass and network badges, before and from the first day). The report holds locks: never run it on production. It prints counts only; `--names` adds names and e-mail addresses, for your own terminal. `networks load` does what the migration does.
 
 ## Common Development Tasks
 
@@ -445,8 +445,9 @@ python3 manage.py compare_parse <output> [--user ID] [--since YYYY-MM-DD] [--sou
 
 #### Running it on a copy of the production database
 
-A dump holds personal data and Strava tokens. Work in a **fresh clone** of the repository (`pgdata/` lives inside
-it, so deleting the clone later removes the data), with your usual dev stack stopped.
+Only when real days are needed: otherwise use the synthetic data of `seed_demo_account` ("New client" above). A dump
+holds personal data. Work in a **fresh clone** of the repository (`pgdata/` lives inside it, so deleting the clone
+later removes the data), with your usual dev stack stopped.
 
 0. **Before the restore**, in your own local setup (the one with your Strava connection), cache your Strava days.
    The files hold GPS tracks and go into `strava/` in the output directory, outside the clone:
@@ -467,24 +468,32 @@ it, so deleting the clone later removes the data), with your usual dev stack sto
    `DATABASE_PASSWORD` (same as `POSTGRES_PASSWORD`), `DATABASE_HOST=db`, `DATABASE_PORT=5432`,
    `DATABASE_NAME=compare`, `REDIS_URL=redis://redis:6379/0`. **No `SMTP_*` or `MAILGUN_*`**, no Strava
    credentials. Never start `beat` or `web`, so do not run a plain `docker compose up`.
-2. Restore the `pg_dump` (custom format; use `psql` instead for a plain SQL dump):
+2. Take a dump **for tests**, which leaves out the rows of the tables with sign-ins, tokens and sessions (a backup is
+   complete and is another file), and restore it:
    ```bash
+   pg_dump --format=custom --no-owner --no-privileges --file="$HOME/slopelog-compare/tests.dump" \
+       --exclude-table-data='account_*' --exclude-table-data='socialaccount_*' --exclude-table-data='mfa_*' \
+       --exclude-table-data='django_session' --exclude-table-data='django_admin_log' \
+       --exclude-table-data='django_cache_table' --exclude-table-data='core_datadownload*' \
+       --exclude-table-data='activities_polarconnection' --exclude-table-data='activities_ignoredsource' \
+       --exclude-table-data='activities_stravasyncsettings' "$SOURCE_DATABASE_URL"
    docker compose up -d db redis
    docker compose exec db createdb -U django compare
-   docker compose exec -T db pg_restore --no-owner --no-privileges -U django -d compare < /path/to/prod.dump
+   docker compose exec -T db pg_restore --no-owner --no-privileges -U django -d compare < ~/slopelog-compare/tests.dump
    ```
-3. Scrub it before running anything else: delete Strava tokens and secrets, and turn sync off.
+3. Clean it before running anything else, also before `migrate`. `<id>` is your user id in production:
    ```bash
-   docker compose exec -T db psql -v ON_ERROR_STOP=1 -U django -d compare <<'SQL'
-   DELETE FROM socialaccount_socialtoken;
-   UPDATE socialaccount_socialapp SET secret = '';
-   UPDATE activities_stravasyncsettings SET enable_scheduled_sync = false, enable_webhook_sync = false,
-       webhook_verify_token = '', webhook_signing_secret = '';
-   DELETE FROM django_session;
-   TRUNCATE django_cache_table;
-   SQL
+   docker compose run --rm web python3 manage.py clean_copy compare --keep-user <id>
    docker compose run --rm web python3 manage.py migrate
    ```
+   This deletes every other user with their days, empties the tables above and removes names, e-mail addresses and
+   passwords. `--keep-all-days` instead of `--keep-user` keeps everybody's days, for a rehearsal of all of them. The
+   command refuses on the cloud, with a database host that isn't local, with another database name than the
+   settings', and when it finds a table or a text, JSON or binary column it doesn't know: list that in
+   `core/management/commands/clean_copy.py`. After a refusal nothing has changed.
+
+   The days that are kept are real, so **never share the copy**. To move it to another computer of yours, take a new
+   `pg_dump` of the cleaned copy: the database files (`pgdata/`) and the first dump still hold the old values.
 4. Run A, the current parser on the OSM data in the dump. The output directory is mounted from outside the clone:
    ```bash
    mkdir -p -m 700 ~/slopelog-compare
@@ -512,7 +521,7 @@ it, so deleting the clone later removes the data), with your usual dev stack sto
 ### Baseline of Checked Days (`baseline`)
 
 Days you have checked by eye, frozen in a file. After a parser change, one command says how many of them changed and
-how well lifts and pistes still agree. It runs in a shell on the scrubbed production copy (steps 1–3 above).
+how well lifts and pistes still agree. It runs in a shell on the cleaned production copy (steps 1–3 above).
 
 ```bash
 python3 manage.py baseline freeze <file> --user ID [--days D|D..D ...] [--replace]
