@@ -224,11 +224,11 @@ _LINES_SQL = f"""
 
 # Two ways without a label on the same ground, of which one was gone before the other was drawn: (way, other, how many
 # metres of the way lie on the other), in both directions
+# ST_CoveredBy first: PostGIS with GEOS 3.9.0 finds no intersection at all of a line that lies wholly in the strip
 _REDRAWN_SQL = f"""
     SELECT id, other_id, metres::int FROM (
-        SELECT part.id, other.id AS other_id, part.length * ST_Length(ST_Intersection(part.flat, ST_Buffer(
-            ST_Scale(other.geom, cos(radians(ST_Y(ST_StartPoint(part.geom)))), 1), %(near)s / 111200.0
-        ))) / NULLIF(ST_Length(part.flat), 0) AS metres
+        SELECT part.id, other.id AS other_id, part.length * CASE WHEN ST_CoveredBy(part.flat, strip.geom) THEN 1
+            ELSE ST_Length(ST_Intersection(part.flat, strip.geom)) / NULLIF(ST_Length(part.flat), 0) END AS metres
         FROM (
             SELECT *, ST_Scale(geom, cos(radians(ST_Y(ST_StartPoint(geom)))), 1) AS flat
             FROM osm_piste piste WHERE BARE_PISTE ONLY OFFSET 0
@@ -242,6 +242,11 @@ _REDRAWN_SQL = f"""
             )
             OFFSET 0
         ) other
+        CROSS JOIN LATERAL (
+            SELECT ST_Buffer(
+                ST_Scale(other.geom, cos(radians(ST_Y(ST_StartPoint(part.geom)))), 1), %(near)s / 111200.0
+            ) AS geom OFFSET 0
+        ) strip
     ) pair
     WHERE metres > 50
 """
