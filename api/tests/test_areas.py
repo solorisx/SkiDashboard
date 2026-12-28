@@ -817,7 +817,7 @@ class HalfOfThePiste(AreasTestCase):
         self.assertEqual(counts(self.areas()[0]["pistes"]), {"ridden": 1, "total": 1})
         self.assertEqual(self.get(f"/api/v1/days/{activity.pk}")["new"]["pistes"], 1)
 
-    def test_a_piste_without_a_name_counts_as_ridden_and_is_not_new(self):
+    def test_a_long_piste_without_a_name_counts_as_ridden_and_is_new(self):
         area = self.area()
         inside, far = self.two_ways(area, 600, 400, name=None)
         x, y = _corner(area)
@@ -828,8 +828,8 @@ class HalfOfThePiste(AreasTestCase):
         day = self.get(f"/api/v1/days/{activity.pk}")
         (row,) = self.get("/api/v1/days")["items"]
         for found in (day, row):
-            self.assertEqual(found["new"], {"lifts": 0, "pistes": 0})
-        self.assertEqual(day["new_in_season"], {"lifts": 0, "pistes": 0})
+            self.assertEqual(found["new"], {"lifts": 0, "pistes": 1})
+        self.assertEqual(day["new_in_season"], {"lifts": 0, "pistes": 1})
         self.assertEqual([x["piste_ids"] for x in day["runs"][0]["pistes"]], [[inside.pk]])
 
     def test_an_unlabelled_end_is_part_of_the_piste(self):

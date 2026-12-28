@@ -1,13 +1,18 @@
 """GET /recap: one season or all of them, what was new and where, and the best days."""
 
+import random
 from datetime import date, timedelta
+from unittest import mock
 
+from django.contrib.gis.geos import LineString
 from django.db import connection
 from django.test.utils import CaptureQueriesContext
 
 from core.premium import grant_premium
+from activities.models import Activity
 from cost.models import SeasonPass, TicketPrice
-from osm.models import Piste
+from osm import piste_groups, topology
+from osm.models import Piste, Way
 
 from .test_areas import make_covered_area, make_lift, make_pass, make_piste, ride
 from .test_season import SeasonTestCase, on
@@ -33,7 +38,7 @@ class RecapTestCase(SeasonTestCase):
         return response.json()
 
     def piste(self, area):
-        """A piste with a name of its own: an unnamed one is never new."""
+        """A piste with a name of its own, so that two that touch stay two."""
         piste = make_piste(area)
         Piste.objects.filter(pk=piste.pk).update(name=f"Piste {piste.pk}")
         return piste
@@ -286,7 +291,7 @@ class Best(RecapTestCase):
         pistes = [self.piste(area) for _ in range(4)]
         short = self.piste(area)
         Piste.objects.filter(pk=short.pk).update(length=50)  # doesn't count
-        unnamed = make_piste(area)  # counts, but is never new
+        unnamed = make_piste(area)  # counts, and is new on its first day
         self.skied(area, [lifts[0]], 2024, 12, 1)
         days = [
             self.skied(area, [lifts[0]] * 3 + [pistes[0], short], 2025, 12, 1, total_descent=900),
@@ -314,6 +319,60 @@ class Best(RecapTestCase):
                 with self.subTest(season=season, kind=kind):
                     top = max(sorted(size), key=size.get)
                     self.assertEqual(best[kind], (size[top], top))
+
+
+class UnnamedDrawnAgain(RecapTestCase):
+    def way(self, area, number, gone=False):
+        """A piste without name and number on the line ``number``; a gone one was last on the map in January 2025."""
+        x, y = area.geom.extent[0] + number * 0.005, area.geom.extent[1] + 0.02
+        way = Way.objects.create(osm_id=9_000_000 + Way.objects.count())
+        piste = Piste.objects.create(way=way, geom=LineString((x, y), (x, y + 0.004), srid=4326), piste_type="downhill")
+        if gone:
+            seen = on(2025, 1, 1)
+            Piste.objects.filter(pk=piste.pk).update(created_on=seen - timedelta(days=999), verified_on=seen)
+        return piste
+
+    def test_every_page_gives_the_same_number(self):
+        self.enterContext(mock.patch("osm.history.cutoff", return_value=on(2025, 6, 1)))
+        area = make_covered_area()
+        for seed in range(3):
+            with self.subTest(seed=seed):
+                Activity.objects.all().delete()
+                Piste.objects.all().delete()
+                pick = random.Random(seed)
+                # On each line a gone way and the one drawn in its place
+                lines = [(self.way(area, n, gone=True), self.way(area, n)) for n in range(6)]
+                seen, expected = set(), {}
+                for number in range(12):
+                    when = date(2025, 9, 1) + timedelta(days=number * 7)
+                    chosen = pick.sample(range(6), 2)
+                    ways = [lines[n][pick.randrange(2)] for n in chosen]
+                    activity = self.skied(area, ways, when.year, when.month, when.day)
+                    new = 0
+                    for line, way in zip(chosen, ways):
+                        # Once per line: the gone way and the one in its place are on the same ground
+                        new += not seen & {piste.pk for piste in lines[line]}
+                        seen.add(way.pk)
+                    expected[activity.pk] = new
+
+                topology.bump_map()
+                if seed:  # the first without the kept grouping
+                    piste_groups.build()
+                    self.addCleanup(setattr, piste_groups, "_held", None)  # it outlives the rolled back ways
+                data = self.recap()
+                pages = {pk: self.client.get(f"/api/v1/days/{pk}").json() for pk in expected}
+                listed = self.client.get("/api/v1/days", {"season": SEASON}).json()["items"]
+                total = sum(expected.values())
+                self.assertEqual({pk: page["new"]["pistes"] for pk, page in pages.items()}, expected)
+                self.assertEqual({row["id"]: row["new"]["pistes"] for row in listed}, expected)
+                self.assertEqual({row["day_id"]: row["new"] for row in data["dates"]}, expected)
+                self.assertEqual(data["new"]["pistes"], total)
+                best = {row["kind"]: row["value"] for row in data["best"]}
+                self.assertEqual(best["new"], max(expected.values()))
+                self.assertEqual({row["kind"]: row["value"] for row in self.recap(None)["best"]}["new"], best["new"])
+                self.today(on(2026, 4, 1))
+                self.assertEqual(self.season()["now"]["new"]["pistes"], total)
+                self.today(on(2026, 12, 24, 12))
 
 
 class Dates(RecapTestCase):

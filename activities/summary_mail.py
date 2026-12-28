@@ -13,7 +13,9 @@ from django.utils.translation import gettext
 from activities import days
 from activities.devices import shown_device
 from activities.utils.counts import count_text, count_texts
-from activities.utils.seasons import local_date
+from activities.utils.day_image import _colours as grade_colours, _name as ride_name
+from activities.utils.image_basics import one_line
+from activities.utils.seasons import activity_timezone, local_date
 from core.languages import language_of
 from core.new_client import client_enabled_for, day_path
 from core.templatetags.sl_format import num, sl_long_date
@@ -22,25 +24,22 @@ from core.unsubscribe import make_token
 MAX_NAMES = 8
 
 
-def _one_line(text):
-    """A name from the map without line breaks, which a subject must not have. None gives ""."""
-    return " ".join((text or "").split())
+def _piste_name(piste, colours):
+    """As in the picture of the day; of one called after a lift also the colour, which a sign shows there."""
+    name = ride_name(piste)
+    colour = colours.get(piste["difficulty"])
+    if piste["name"] or piste["ref"] or not (piste["place"] and colour):
+        return name
+    colour = {"green": gettext("green"), "blue": gettext("blue"), "red": gettext("red"), "black": gettext("black")}[
+        colour
+    ]
+    return f"{name} ({colour})"  # the same in every language of ours
 
 
-def _new_names(laps):
-    """Names of what was new ever, pistes first."""
-    pistes = [
-        _one_line(piste["name"]) or gettext("Piste %(ref)s") % {"ref": _one_line(piste["ref"])}
-        for lap in laps
-        for piste in lap["pistes"]
-        if piste["is_new_ever"]
-    ]
-    lifts = [
-        _one_line(lift["name"]) or gettext("Unnamed lift")
-        for lap in laps
-        for lift in lap["lifts"]
-        if lift["is_new_ever"]
-    ]
+def _new_names(laps, colours):
+    """Names of what was new ever, pistes first. ``colours`` are those of the grades where the day was."""
+    pistes = [_piste_name(piste, colours) for lap in laps for piste in lap["pistes"] if piste["is_new_ever"]]
+    lifts = [ride_name(lift) for lap in laps for lift in lap["lifts"] if lift["is_new_ever"]]
     return pistes + lifts
 
 
@@ -68,8 +67,8 @@ def _context(activity):
     user = activity.user
     scope = Scope(user)
     bounds = days.season_of(activity)[1]
-    laps = list(days.day_rides(scope, user, [activity.pk], bounds)[activity.pk].values())
-    area = _one_line(activity.ski_area.name) if activity.ski_area else ""
+    laps = list(days.day_rides(scope, user, [activity.pk], bounds, place_names=True)[activity.pk].values())
+    area = one_line(activity.ski_area.name) if activity.ski_area else ""
     date = sl_long_date(local_date(activity))
 
     descent = round(activity.total_descent or 0)
@@ -79,7 +78,7 @@ def _context(activity):
         count_text("lift rides", lift_rides) if lift_rides else "",
         gettext("day %(day)s of your season") % {"day": days.season_day(scope, activity, bounds)},
     ]
-    names = _new_names(laps)
+    names = _new_names(laps, grade_colours(str(activity_timezone(activity))))
     headline = _headline(laps, area, date)
 
     site_url = getattr(settings, "SITE_URL", None)

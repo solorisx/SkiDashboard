@@ -859,6 +859,15 @@ msgstr "Piste vers %(lift)s"
 msgid "Piste near %(lift)s"
 msgstr "Piste près de %(lift)s"
 
+msgid "green"
+msgstr "verte"
+
+msgid "blue"
+msgstr "bleue"
+
+msgid "black"
+msgstr "noire"
+
 msgid "Map data © OpenStreetMap"
 msgstr "Données de la carte © OpenStreetMap"
 

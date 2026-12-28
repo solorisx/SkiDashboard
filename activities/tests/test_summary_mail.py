@@ -16,7 +16,7 @@ from activities.models import Activity, LiftRide
 from api.tests.support import make_activity, make_lap
 from core.models import UserProfile
 from core.tests_languages import live_languages
-from osm.models import Aerialway, SkiArea
+from osm.models import Aerialway, Piste, SkiArea, Station
 
 from .test_days import DayRidesTestCase, at, make_lift, make_piste
 from .test_process_track import make_track
@@ -66,18 +66,35 @@ class Headlines(SummaryMailTestCase):
         )
         self.assert_headline(self.in_area(self.ride(at(2026, 1, 11), other)), "First this season: 1 lift at Test Area")
 
-    def test_only_unlabelled_pistes_are_new(self):
-        lift = make_lift()
+    def test_an_unnamed_piste_is_new_on_its_first_day(self):
+        lift, piste = make_lift(), make_piste()
         self.ride(at(2025, 1, 10), lift)
-        self.ride(at(2026, 1, 9), lift)
-        activity = self.in_area(self.ride(at(2026, 1, 10), lift, make_piste()))
-        self.assert_headline(activity, "1 run, 1 lift at Test Area")
-        _, text, html = self.send(activity)
-        self.assertNotIn("new", self.send(activity)[0])
-        self.assertNotIn("Unnamed piste", text + html)
+        first = self.in_area(self.ride(at(2026, 1, 10), lift, piste))
+        self.assert_headline(first, "1 new piste at Test Area")
+        self.assertIn("- Unnamed piste\n", self.send(first)[1])
+        second = self.in_area(self.ride(at(2026, 1, 11), lift, piste))
+        self.assert_headline(second, "1 run, 1 lift at Test Area")
+        self.assertNotIn("Unnamed piste", self.send(second)[1])
+
+    def test_an_unnamed_piste_is_called_after_its_lift_with_its_colour(self):
+        lift = make_lift("Sonnbahn")
+        for node in lift.way.nodes.all():
+            lift.station_nodes.add(Station.objects.create(node=node))
+        self.ride(at(2025, 1, 10), lift)
+        # From the top of the lift
+        piste = make_piste(difficulty="intermediate", line=((7.0, 46.01), (7.001, 46.005)))
+        activity = self.ride(at(2026, 1, 10), lift, piste)
+        self.assertIn("- Piste from Sonnbahn (red)\n", self.send(self.in_area(activity))[1])
+        for language, name in (("de", "Piste ab Sonnbahn (rot)"), ("fr", "Piste depuis Sonnbahn (rouge)")):
+            with self.subTest(language), live_languages("de,fr"):
+                UserProfile.objects.filter(user=self.user).update(language=language)
+                self.assertIn(f"- {name}\n", self.send(Activity.objects.get(pk=activity.pk))[1])
+        Piste.objects.filter(pk=piste.pk).update(piste_difficulty=None)
+        UserProfile.objects.filter(user=self.user).update(language="en")
+        self.assertIn("- Piste from Sonnbahn\n", self.send(Activity.objects.get(pk=activity.pk))[1])
 
     def test_an_unnamed_new_lift_is_still_listed(self):
-        activity = self.in_area(self.ride(at(2026, 1, 10), make_lift("Unnamed aerialway 1"), make_piste()))
+        activity = self.in_area(self.ride(at(2026, 1, 10), make_lift("Unnamed aerialway 1"), make_piste(length=200)))
         subject, text, _ = self.send(activity)
         self.assertEqual(subject, "1 new lift at Test Area")
         self.assertIn("- Unnamed lift\n", text)

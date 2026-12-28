@@ -178,7 +178,7 @@ class Entry(Base):
             with patch.object(piste_groups.zlib, "decompress", wraps=zlib.decompress) as unpack:
                 for _ in range(2):
                     self.assertEqual(self.answer([upper.pk]), ({frozenset((upper.pk, lower.pk))}, 0))
-            unpack.assert_called_once()
+            self.assertEqual(unpack.call_count, 2)  # the pistes and the shared ground, each once
 
     def test_a_map_that_changes_during_a_build_leaves_an_unused_entry(self):
         upper, _ = self.two_parts()
@@ -245,6 +245,14 @@ class Entry(Base):
             piste_groups._held = None
             self.assertIsNone(piste_groups.kept())
 
+    def test_an_entry_of_rule_3_is_not_used(self):
+        """It was built without the shared ground."""
+        self.two_parts()
+        piste_groups.build()
+        cache.set(piste_groups.KEY, {**cache.get(piste_groups.KEY), "rule": 3}, None)
+        piste_groups._held = None
+        self.assertIsNone(piste_groups.kept())
+
     def test_a_damaged_entry_counts_as_missing(self):
         upper, lower = self.two_parts()
         piste_groups.build()
@@ -258,6 +266,10 @@ class Entry(Base):
             {**good, "ways": zlib.compress(b"123")},
             {**good, "ways": zlib.compress(bytes(24))},  # not pairs
             {name: value for name, value in good.items() if name != "version"},
+            {name: value for name, value in good.items() if name != "redrawn"},
+            {**good, "redrawn": None},
+            {**good, "redrawn": good["redrawn"][:-3]},
+            {**good, "redrawn": zlib.compress(bytes(32))},  # not triples
         )
         for number, entry in enumerate(damaged):
             with self.subTest(number):
@@ -271,7 +283,7 @@ class Entry(Base):
         upper, lower = self.two_parts()
         alone = self.piste(self.make_area(longitude=8.0), 0, 200, "Alone")
         piste_groups.build()
-        *_, piste_of, _ = piste_groups.kept()
+        piste_of = piste_groups.kept()[2]
         self.assertEqual(set(piste_of), {upper.pk, lower.pk})
         self.assertEqual(self.answer([alone.pk]), ({frozenset((alone.pk,))}, 0))
 
@@ -319,6 +331,49 @@ class Gone(Base):
                     piste_groups.build()
                 found, _ = self.answer([upper.pk, old.pk], CUTOFF)
                 self.assertEqual(found, {frozenset((upper.pk, lower.pk, old.pk))})
+
+
+class Redrawn(Base):
+    def ways(self):
+        """(a gone way, one on its ground, others that are on it in vain), all without a label."""
+        area = self.make_area()
+        old = line_piste(area, [(0, 0), (0, 400)])
+        new = line_piste(area, [(5, 100), (5, 700)])
+        other = [
+            line_piste(area, [(0, 0), (0, 400)], "Run"),
+            line_piste(area, [(0, 0), (0, 400)], ref="7"),
+            line_piste(area, [(0, 0), (0, 400)], piste_type="connection"),
+            line_piste(area, [(0, 0), (0, 400)], piste_difficulty="freeride"),
+            line_piste(area, [(0, 0), (0, 400)], piste_grooming="backcountry"),
+            line_piste(area, [(40, 0), (40, 400)]),
+            line_piste(area, [(-100, 200), (100, 200)]),  # it only crosses
+        ]
+        gone(old)
+        Piste.objects.filter(pk=old.pk).update(created_on=GONE - timedelta(days=900))
+        return old, new, other
+
+    def test_the_entry_and_the_asked_ways_give_the_metres_of_each_on_the_other(self):
+        old, new, other = self.ways()
+        ids = [old.pk, new.pk, *(way.pk for way in other)]
+        with cutoff_at():
+            asked = piste_groups.redrawn(ids, CUTOFF)
+            piste_groups.build()
+            with CaptureQueriesContext(connection) as queries:
+                kept = piste_groups.redrawn(ids, CUTOFF)
+        self.assertEqual(kept, asked)
+        self.assertFalse([q for q in queries if "ST_Intersection" in q["sql"]])
+        self.assertEqual(set(asked), {old.pk, new.pk})
+        ((on_new, of_old),) = asked[old.pk]
+        ((on_old, of_new),) = asked[new.pk]
+        self.assertEqual((on_new, on_old), (new.pk, old.pk))
+        # The two share 300 m, and up to 15 m more where one goes on
+        for metres in (of_old, of_new):
+            self.assertTrue(300 <= metres <= 315, metres)
+
+    def test_none_without_a_gone_way(self):
+        self.ways()
+        with self.assertNumQueries(0):
+            self.assertEqual(piste_groups.redrawn([1], None), {})
 
 
 class RiddenDays(Base):
