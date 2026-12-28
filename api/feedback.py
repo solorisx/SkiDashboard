@@ -5,7 +5,6 @@ The text travels in the body only, under the lines that the server writes itself
 """
 
 import logging
-import os
 import threading
 from typing import Annotated
 
@@ -21,6 +20,7 @@ from ninja import Field, Schema, Status
 from pydantic import ConfigDict, StringConstraints
 
 from core.ratelimit import hit
+from core.version import version
 
 from .base import ScopedRouter, user_agent
 from .errors import ApiError, ErrorOut
@@ -139,7 +139,7 @@ def _mail(request, body, exchange):
     lines = [
         f"User: {user.pk}",
         f"Page: {body.page or '-'}",
-        f"Commit: {os.getenv('RAILWAY_GIT_COMMIT_SHA', '-')}",
+        f"Commit: {version() or '-'}",
         f"Browser: {user_agent(request) or '-'}",
         "-" * 40,
         body.text,

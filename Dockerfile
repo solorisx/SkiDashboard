@@ -8,6 +8,14 @@ COPY static/css/design-tokens.css /src/static/css/design-tokens.css
 COPY web/ ./
 RUN node scripts/generate.mjs && node scripts/build.mjs
 
+# --- Release number: git exists only in this stage. Nothing here may fail the build ---
+FROM python:3.12-slim-trixie@sha256:df5f432ededef71dda688441d1e57f631b2427541ac6cce5cf65da41745d3f76 AS release
+COPY scripts/release-number.sh /release-number.sh
+ARG RAILWAY_GIT_COMMIT_SHA
+# One step after the ARG: a failed install is not kept in the cache for the next commit
+RUN { apt-get update && apt-get install -y --no-install-recommends git ca-certificates; } || true; \
+    sh /release-number.sh "$RAILWAY_GIT_COMMIT_SHA" > /release.txt || true
+
 # Pinned to Debian trixie for GDAL 3.10 (bookworm ships 3.6, too old for Django's GIS fixes)
 FROM python:3.12-slim-trixie@sha256:df5f432ededef71dda688441d1e57f631b2427541ac6cce5cf65da41745d3f76
 
@@ -52,6 +60,9 @@ ENV DJANGO_SETTINGS_MODULE=core.settings \
 
 # Expose app port (for local compose)
 EXPOSE 8000
+
+# The release's number, for core/version.py; empty without a tag or an answer. Last, so the layers above stay cached
+COPY --from=release /release.txt /app/release.txt
 
 # Use the startup script instead of direct gunicorn
 CMD ["/app/start.sh"]
