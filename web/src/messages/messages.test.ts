@@ -60,7 +60,7 @@ const SAME: Record<(typeof TRANSLATED)[number], string[]> = {
     "fix.metres", "fix.kilometres", "recap.metres", "stat.kilometres", "trip.metres",
     // Words that are the same in German
     "areas.order.name", "bulk.ski", "bulk.snowboard", "day.pisteNumber", "feedback.browser", "group.freeride",
-    "more.version", "offline.offline", "rarity.bronze", "rarity.gold", "settings.mails",
+    "more.admin", "more.version", "offline.offline", "rarity.bronze", "rarity.gold", "settings.mails",
   ],
   fr: [
     // By file, in the order of the file

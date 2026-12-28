@@ -121,6 +121,7 @@ export const app: Texts<typeof english> = {
   "more.import": "Skitage importieren",
   "more.settings": "Einstellungen",
   "deleted.title": "Gelöschte Tage",
+  "more.admin": "Admin",
   "more.signOut": "Abmelden",
   "more.coverage": "Erfasste Gebiete",
   "more.passes": "Saisonabos",

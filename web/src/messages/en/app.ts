@@ -123,6 +123,7 @@ export const app = {
   "more.import": "Import ski days",
   "more.settings": "Settings",
   "deleted.title": "Deleted days",
+  "more.admin": "Admin",
   "more.signOut": "Sign out",
   "more.coverage": "Covered areas",
   "more.passes": "Season passes",

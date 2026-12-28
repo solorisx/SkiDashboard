@@ -1,7 +1,9 @@
+import { useQuery } from "@tanstack/react-query";
 import { type MouseEvent, type ReactNode, useEffect, useState } from "react";
 import { Link } from "react-router";
 
 import { navigation } from "../api/client";
+import { meQuery } from "../api/me";
 import { deviceZone, formatDateTime } from "../format";
 import { InstallEntry } from "../install/prompt";
 import { t } from "../messages";
@@ -64,6 +66,8 @@ export function MorePage() {
   // Written into the page by the server, so it is the loaded version's, also from the worker's copy
   const commit = document.querySelector<HTMLMetaElement>('meta[name="app-commit"]')?.content;
   const width = lastWidth();
+  // Asked for by the app itself
+  const staff = useQuery({ ...meQuery, enabled: false }).data?.flags.staff;
   return (
     <Page>
       <Lead>
@@ -102,6 +106,17 @@ export function MorePage() {
           </li>
         ))}
         <InstallEntry />
+        {staff && (
+          <li className="border-b border-border">
+            {/* A page of the site */}
+            <a className={row} href="/admin/">
+              <Sign>
+                <path d="M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6Z" />
+              </Sign>
+              {t("more.admin")}
+            </a>
+          </li>
+        )}
         <li>
           <SignOut />
         </li>
