@@ -4,6 +4,7 @@ from stravalib import Client
 from stravalib.exc import Fault
 
 from .strava_quota import RecordingRateLimiter
+from core.strava_app import client_secret
 from allauth.socialaccount.models import SocialAccount, SocialToken
 from datetime import datetime, timedelta
 from pytz import UTC
@@ -101,7 +102,7 @@ def refresh_strava_token(user, token, app, timeout=None):
     client = _client(requests_session=_TimeoutSession(timeout) if timeout else _TokenRefreshSession())
     try:
         refresh_response = client.refresh_access_token(
-            client_id=app.client_id, client_secret=app.secret, refresh_token=token.token_secret
+            client_id=app.client_id, client_secret=client_secret(app), refresh_token=token.token_secret
         )
         access_token, refresh_token, expires_at = _token_fields(refresh_response)
     except Exception as e:

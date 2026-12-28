@@ -499,8 +499,10 @@ def handle_strava_deauthorization_task(self, user_id, owner_id, _deferrals=0, _e
             try:
                 access_token = get_access_token(account.user)
             except Fault as exc:
-                # Only a rejected refresh token (400/401) means the grant is gone; 5xx, 403 etc. are retried.
-                if getattr(getattr(exc, "response", None), "status_code", None) not in (400, 401):
+                # Only a rejected refresh token (400/401) means the grant is gone; 5xx, 403 etc. are retried, and so is
+                # an answer that names the app: that is our set-up
+                response = getattr(exc, "response", None)
+                if getattr(response, "status_code", None) not in (400, 401) or _names_application(response):
                     raise
                 return revoked(account, token_pk, original_token)
             try:

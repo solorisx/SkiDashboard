@@ -531,6 +531,11 @@ BUYMEACOFFEE_WEBHOOK_SECRET = os.getenv("BUYMEACOFFEE_WEBHOOK_SECRET", "")
 BUYMEACOFFEE_PREMIUM_THRESHOLD_USD = float(os.getenv("BUYMEACOFFEE_PREMIUM_THRESHOLD_USD", 20))
 
 
+# --- Strava ---
+# Empty: the value of the social application's row is used (core.strava_app). Set it for web and worker alike
+STRAVA_CLIENT_SECRET = os.getenv("STRAVA_CLIENT_SECRET", "").strip()
+
+
 # --- Strava webhook ---
 def _fraction_setting(name, default):
     """Read a 0 < f <= 1 fraction from the environment, refusing to start on anything else."""

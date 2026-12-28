@@ -96,6 +96,23 @@ class DeauthorizationTaskTests(TestCase):
                     app=self.app, account=self.account, token="access-1", token_secret="refresh-1"
                 )
 
+    def test_refresh_answer_decides_between_the_link_and_our_app(self):
+        def fault(status, resource):
+            errors = [{"resource": resource, "field": "x", "code": "invalid"}]
+            return Fault("refused", response=SimpleNamespace(status_code=status, json=lambda: {"errors": errors}))
+
+        for status in (400, 401):
+            with self.subTest(status=status):
+                self.get_token.side_effect = fault(status, "Application")
+                with mock.patch.object(handle_strava_deauthorization_task, "retry", side_effect=Retry()) as retry:
+                    with self.assertRaises(Retry):
+                        self.run_task()
+                self.assertEqual(retry.call_args.kwargs["kwargs"]["_errors"], 1)
+                self.assert_link_kept()
+        self.get_token.side_effect = fault(400, "RefreshToken")
+        self.run_task()
+        self.assertFalse(SocialAccount.objects.filter(pk=self.account.pk).exists())
+
     def test_refresh_server_error_or_forbidden_keeps_the_link_and_retries(self):
         for status in (500, 403, None):
             with self.subTest(status=status):

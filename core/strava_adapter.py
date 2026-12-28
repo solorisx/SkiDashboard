@@ -9,6 +9,7 @@ from allauth.socialaccount.providers.oauth2.client import OAuth2Error
 from allauth.socialaccount.providers.strava.provider import StravaProvider
 from allauth.socialaccount.providers.strava.views import StravaOAuth2Adapter
 from core.moved import uses_new
+from core.strava_app import client_secret
 
 logger = logging.getLogger(__name__)
 logger.info("=" * 80)
@@ -62,6 +63,12 @@ class CustomStravaOAuth2Adapter(StravaOAuth2Adapter):
         provider = super().get_provider()
         # Return our custom provider with the same request and app
         return CustomStravaProvider(self.request, app=provider.app)
+
+    def get_client(self, request, app):
+        """As in allauth, with the value from the environment: every token request of a sign-in uses this client."""
+        client = super().get_client(request, app)
+        client.consumer_secret = client_secret(app)
+        return client
 
     def complete_login(self, request, app, token, **kwargs):
         """

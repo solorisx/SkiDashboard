@@ -131,6 +131,7 @@ SkiDashboard/
 │   ├── buymeacoffee.py         # Buy Me a Coffee webhook handling
 │   ├── settings.py             # Django configuration
 │   ├── strava_adapter.py       # Custom Strava OAuth adapter
+│   ├── strava_app.py           # The Strava app's settings from the environment
 │   ├── account_adapter.py      # Async email adapter
 │   ├── signals.py              # User signup signals
 │   └── tasks.py                # Core Celery tasks
@@ -667,8 +668,8 @@ python3 manage.py shell
 - CI runs `check --deploy` with cloud-like settings and fails on any security warning that `SILENCED_SYSTEM_CHECKS` does not list
 
 **Strava:**
-- `STRAVA_CLIENT_ID`
-- `STRAVA_CLIENT_SECRET`
+- `STRAVA_CLIENT_ID`, `STRAVA_CLIENT_SECRET` — set both for web **and** worker, with the same values, and restart both after a change
+- `STRAVA_CLIENT_SECRET` is read from the environment for sign-in, connecting, refreshing, disconnecting and account deletion (`core/strava_app.py`). The social application's row and its links stay; without the variable the row's value is used, and on the cloud each process logs one warning when it does so
 
 **Polar** (see [Polar](#polar)):
 - `POLAR_CLIENT_ID`, `POLAR_CLIENT_SECRET` (default empty: off) — set both for web, worker and beat, and restart all three. Empty them only before the first connection or after `remove_source_data polar --apply` ([If Polar's agreement ends](#if-polars-agreement-ends)): without them the privacy page says nothing about Polar, while its data stays stored
@@ -1018,6 +1019,17 @@ Lint & format, Dependency audit, Tests, Secret scan and Client are required on `
 **Python Version:** 3.12
 **PostgreSQL Version:** 16
 **PostGIS Version:** 3.4
+
+## Changing the Strava app's secret
+
+1. Pick a quiet hour: between steps 2 and 4, sign-ins with Strava and refreshes fail.
+2. Create the new value at Strava (Settings, My API Application).
+3. Set it as `STRAVA_CLIENT_SECRET` on web **and** worker, without quotes around it.
+4. Restart both.
+5. Test a sign-in with Strava, and a sync of a user whose token has expired.
+6. Sync the days missed in between: turn on scheduled sync in Strava Sync Settings, if it is off, until it has run once.
+
+Way back: before step 2, empty the variable on both and restart them; the social application's value is used again. After step 2, only the new value works.
 
 ## Strava webhook setup
 

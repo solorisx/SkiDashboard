@@ -10,6 +10,7 @@ from django.db import DatabaseError, IntegrityError
 _DATABASE_ERRORS = (DatabaseError, psycopg.Error)
 REDACTED = "[redacted]"
 _SECRET_SETTINGS = (
+    "STRAVA_CLIENT_SECRET",
     "STRAVA_WEBHOOK_PATH_TOKEN",
     "STRAVA_VERIFY_TOKEN",
     "STRAVA_WEBHOOK_SIGNING_SECRET",
