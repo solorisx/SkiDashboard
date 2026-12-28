@@ -549,7 +549,7 @@ class EpicAndIkon(TestCase):
         add(network, gone)
         add(network, SkiArea.objects.get(osm_id=391762114))  # never on the pass
 
-        migrate = import_module("osm.migrations.0031_load_epic_ikon").forward
+        migrate = import_module("osm.migrations.0030_load_pass_networks").forward
 
         migrate(apps, None)
 

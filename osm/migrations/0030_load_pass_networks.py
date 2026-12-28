@@ -1,10 +1,10 @@
-"""Load the pass networks kept in ``osm/networks/``: TopCard, Magic Pass and Tirol Snowcard 2026/27."""
+"""Load the pass networks kept in ``osm/networks/``: the five pass networks 2026/27."""
 
 from django.db import migrations
 
 from osm.network_files import load
 
-NETWORK_FILES_DIGEST = "989bacfa95445f09c296914f52e949ce787e7666c452ffd2a4c853b09dae1d1a"
+NETWORK_FILES_DIGEST = "26b6f893d9282615f3d5fb437d4c17d255dce9f024ddcfb0d9adb6307ac0ddc8"
 
 
 def forward(apps, schema_editor):
