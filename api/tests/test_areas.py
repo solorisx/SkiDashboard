@@ -1044,6 +1044,18 @@ class Next(AreasTestCase):
                 found = self.next()
                 self.assertEqual(([a["name"] for a in found["areas"]], found["unmapped"]), (["Listed"], 1))
 
+    def test_unmapped_after_a_listed_outline_that_is_gone(self):
+        former = self.area("Former")
+        twin = make_twin(former)
+        outline = SkiArea.objects.create(osm_id=next(_ids), name="Outline", geom=former.geom)
+        for area, when in ((former, at(2025, 1, 1)), (outline, at(2025, 12, 1))):
+            SkiArea.objects.filter(pk=area.pk).update(verified_on=when)
+        topology.bump_map()
+        make_pass(self.user, skiarea_network=self.network("Net", former, twin))
+        found = self.next()
+        # The listed one is the same place as the twin
+        self.assertEqual(([a["name"] for a in found["areas"]], found["unmapped"]), (["Former"], 0))
+
     def test_figures_match_the_areas_list(self):
         area, other = self.area(), self.area("Beta")
         lines = [make_lift(area), make_piste(area), make_piste(area), make_lift(other)]
