@@ -1,6 +1,6 @@
 # ADR-0021: A second factor for staff, with django-allauth
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-28
 - **Milestone:** 2.0
 - **Issues:** solorisx/slopelog-planning#690
