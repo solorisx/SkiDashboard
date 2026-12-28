@@ -1,6 +1,6 @@
 from django.db.models import Count, IntegerField, OuterRef, Prefetch, Q, Subquery
 from django.db.models.functions import Coalesce
-from .seasons import parse_season_string
+from .seasons import aware_limits, parse_season_string
 
 
 def get_filter_query(request, season):
@@ -8,7 +8,7 @@ def get_filter_query(request, season):
     filter_query = Q()
 
     if season:
-        start_date, end_date = parse_season_string(season, request.user)
+        start_date, end_date = aware_limits(*parse_season_string(season, request.user), request.user)
         filter_query = Q(timestamp__range=(start_date, end_date))
 
     return filter_query

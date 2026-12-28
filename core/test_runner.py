@@ -1,4 +1,6 @@
-"""Log lines of a test are shown only if it fails, below its traceback, also with ``--parallel``.
+"""A naive datetime in a query or a model fails its test.
+
+Log lines of a test are shown only if it fails, below its traceback, also with ``--parallel``.
 
 The console handler writes into a buffer during the run. Its formatter and filters stay, so the lines are redacted.
 """
@@ -6,8 +8,11 @@ The console handler writes into a buffer during the run. Its formatter and filte
 import io
 import logging
 import unittest
+import warnings
 
 from django.test.runner import DiscoverRunner, ParallelTestSuite, RemoteTestResult, RemoteTestRunner
+
+NAIVE = "DateTimeField .* received a naive datetime"
 
 
 def console():
@@ -21,6 +26,12 @@ class LogsOfFailures:
         # unittest calls it before each test and before each fixture of a class or module
         super()._setupStdout()
         console().setStream(io.StringIO())
+        # Set here: unittest's own "default" filter, set around the run, would hide one set earlier. Only if it isn't
+        # there: each change of the filters makes Python repeat warnings it has shown already
+        if not any(
+            action == "error" and pattern and pattern.pattern == NAIVE for action, pattern, *_ in warnings.filters
+        ):
+            warnings.filterwarnings("error", NAIVE, RuntimeWarning)
 
     def _with_log(self, err):
         stream = console().stream

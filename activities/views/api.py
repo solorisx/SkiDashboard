@@ -29,6 +29,8 @@ from ..models import Activity, Lap, LiftRide, PisteRide
 from ..utils.queries import get_user_activities_base_query
 from ..utils.seasons import (
     count_ski_days,
+    _user_timezone,
+    aware_limits,
     get_season_dates,
     get_season_dates_containing,
     last_season_until,
@@ -54,7 +56,7 @@ def season_stats(request):
         return JsonResponse({"error": "Premium required for past seasons"}, status=403)
 
     # Calculate season dates
-    season_start, season_end = get_season_dates(current, user=request.user)
+    season_start, season_end = aware_limits(*get_season_dates(current, user=request.user), request.user)
 
     logger.debug(f"Season: {season_start} to {season_end}")
 
@@ -151,7 +153,7 @@ def _totals(activities):
 def home_stats(request):
     """Generate statistics for the home page including YoY comparison and chart data."""
 
-    season_start, season_end = get_season_dates(current=True, user=request.user)
+    season_start, season_end = aware_limits(*get_season_dates(current=True, user=request.user), request.user)
 
     # Between seasons the current one is still empty, so show the latest season with activities instead
     showing_latest_season = False
@@ -163,10 +165,15 @@ def home_stats(request):
             .first()
         )
         if latest is not None:
-            season_start, season_end = get_season_dates_containing(timezone.localtime(latest).date(), request.user)
+            latest_day = timezone.localtime(latest, _user_timezone(request.user)).date()
+            season_start, season_end = aware_limits(
+                *get_season_dates_containing(latest_day, request.user), request.user
+            )
             showing_latest_season = True
 
-    prev_start, prev_end = get_season_dates_containing(season_start.date() - timedelta(days=1), request.user)
+    prev_start, prev_end = aware_limits(
+        *get_season_dates_containing(season_start.date() - timedelta(days=1), request.user), request.user
+    )
 
     activities = get_user_activities_base_query(request.user).filter(
         timestamp__gte=season_start, timestamp__lte=season_end
@@ -244,7 +251,7 @@ def home_stats(request):
 
     # Season pass statistics
     season_passes = SeasonPass.objects.filter(
-        user=request.user, valid_from__lte=season_end, valid_until__gte=season_start
+        user=request.user, valid_from__lte=season_end.date(), valid_until__gte=season_start.date()
     )
     season_pass_stats = {}
     ski_days_with_pass = set()

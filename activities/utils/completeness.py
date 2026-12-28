@@ -227,13 +227,12 @@ def calculate_ski_area_completeness(user, ski_area, force_calc=False, season=Non
 
     # Apply season filtering if specified
     if season:
-        from ..utils.seasons import parse_season_string
+        from ..utils.seasons import aware_limits, parse_season_string
 
-        season_start, season_end = parse_season_string(season, user=user)
-        if season_start and season_end:
-            user_lift_rides_query = user_lift_rides_query.filter(
-                lap__activity__start_time__gte=season_start, lap__activity__start_time__lte=season_end
-            )
+        season_start, season_end = aware_limits(*parse_season_string(season, user=user), user)
+        user_lift_rides_query = user_lift_rides_query.filter(
+            lap__activity__start_time__gte=season_start, lap__activity__start_time__lte=season_end
+        )
 
     user_lift_rides = user_lift_rides_query.values_list("aerialway", flat=True).distinct()
 
@@ -737,13 +736,12 @@ def calculate_ski_area_piste_completeness(user, ski_area, force_calc=False, seas
 
     # Apply season filtering
     if season:
-        from activities.utils.seasons import parse_season_string
+        from activities.utils.seasons import aware_limits, parse_season_string
 
-        season_start, season_end = parse_season_string(season, user=user)
-        if season_start and season_end:
-            user_piste_rides_query = user_piste_rides_query.filter(
-                lap__activity__start_time__gte=season_start, lap__activity__start_time__lte=season_end
-            )
+        season_start, season_end = aware_limits(*parse_season_string(season, user=user), user)
+        user_piste_rides_query = user_piste_rides_query.filter(
+            lap__activity__start_time__gte=season_start, lap__activity__start_time__lte=season_end
+        )
 
     # Get unique pistes ridden
     ridden_piste_ids = user_piste_rides_query.values_list("piste", flat=True).distinct()

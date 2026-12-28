@@ -75,11 +75,13 @@ class ClientErrorTestCase(TestCase):
 
     @contextmanager
     def logged(self):
-        """Every record of any logger, formatted."""
+        """Every record of any logger, formatted. Without Python's warnings: the first request of a process has one if
+        there are no collected static files."""
         records = []
 
         def handle(logger, record):
-            records.append(f"{record.levelname} {record.name} {record.getMessage()} {record.__dict__}")
+            if record.name != "py.warnings":
+                records.append(f"{record.levelname} {record.name} {record.getMessage()} {record.__dict__}")
 
         with patch.object(logging.Logger, "handle", handle):
             yield records

@@ -49,7 +49,7 @@ from ..badges import shown
 from ..delete_day import delete_day
 from ..ride_edits import Busy
 from ..utils.queries import get_user_activities_base_query
-from ..utils.seasons import get_seasons, local_date, parse_season_string
+from ..utils.seasons import aware_limits, get_seasons, local_date, parse_season_string
 
 logger = logging.getLogger(__name__)
 
@@ -98,9 +98,8 @@ def activity_list(request):
     # Apply season filter if specified
     if effective_season:
         try:
-            start_date, end_date = parse_season_string(effective_season, request.user)
-            if start_date and end_date:
-                activities = activities.filter(timestamp__range=[start_date, end_date])
+            start_date, end_date = aware_limits(*parse_season_string(effective_season, request.user), request.user)
+            activities = activities.filter(timestamp__range=[start_date, end_date])
         except (ValueError, TypeError):
             # Invalid season parameter, ignore it
             pass

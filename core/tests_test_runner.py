@@ -1,8 +1,10 @@
-"""``manage.py test`` shows the log lines of a failed test and no others (``core.test_runner``)."""
+"""``manage.py test`` shows the log lines of a failed test only, and fails on a naive datetime (``core.test_runner``)."""
 
 import importlib.util
 import re
+from datetime import datetime
 
+from django.contrib.auth.models import User
 from django.test import SimpleTestCase
 from django.test.runner import DebugSQLTextTestResult, PDBDebugResult
 from django.utils.crypto import get_random_string
@@ -144,6 +146,12 @@ class FailedRunTests(SimpleTestCase):
         else:  # Django can't send a traceback out of a worker: it names the test and stops
             run = run_sample("--parallel", "2", source=FAILING, SAMPLE_TOKEN=get_random_string(32))
             self.assertNotEqual(run.returncode, 0)
+
+
+class NaiveDatetimeTests(SimpleTestCase):
+    def test_a_naive_datetime_in_a_filter_raises(self):
+        with self.assertRaisesRegex(RuntimeWarning, "received a naive datetime"):
+            User.objects.filter(date_joined__gte=datetime(2026, 1, 1))
 
 
 class ResultClassTests(SimpleTestCase):
