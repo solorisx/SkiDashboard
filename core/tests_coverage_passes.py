@@ -13,7 +13,8 @@ from core.tests_account_pages import Page
 from core.tests_coverage import CoverageTestCase, make_area, make_lift, make_piste, square
 from core.tests_heading_order import heading_levels
 from core.tests_layout import old_page
-from osm.models import SkiAreaNetwork, SkiAreaNetworkMember
+from osm import topology
+from osm.models import SkiArea, SkiAreaNetwork, SkiAreaNetworkMember, Way
 
 DAY = timedelta(days=1)
 
@@ -133,6 +134,100 @@ class MemberTests(PassesTestCase):
         self.assertEqual(["open" in attrs for tag, attrs in page.elements if tag == "details"], [True, False])
         main = self.get().content.decode().split("<main>")[1].split("</main>")[0]
         self.assertEqual(heading_levels(main), [1, 2, 3, 3, 3, 2, 3])
+
+
+class SamePlaceTests(PassesTestCase):
+    """OSM holds an area twice: "Gentian" without a boundary and an outline around its lifts."""
+
+    def outline(self, kind="chair_lift", name="Gentian Outline"):
+        """An outline with three lifts, and a way to make relations of them."""
+        lifts = [make_lift(600 + n, 30.0, 46.0, kind) for n in range(3)]
+        for n, lift in enumerate(lifts):
+            lift.way = Way.objects.create(osm_id=900 + n)
+            lift.save()
+        self.ways = [lift.way for lift in lifts]
+        return make_area(30, name, "AT", square(30.0, 46.0))
+
+    def relation(self, osm_id=31, name="Gentian"):
+        area = make_area(osm_id, name, "CH")
+        area.ways.add(*self.ways)
+        return area
+
+    def rows(self):
+        return self.passes()["Larch Pass"]
+
+    def test_a_relation_and_its_outline_are_one_row(self):
+        outline = self.outline()
+        make_pass("Larch Pass", self.relation(), outline)
+        self.assertEqual(self.rows(), [("Gentian Outline", 3, None)])
+        response = self.get()
+        [(country, [area])] = response.context["passes"][0]["countries"]
+        self.assertEqual((country, area["id"]), ("Austria", outline.pk))
+        self.assertIn('<span class="aside-count">1 area</span>', response.content.decode())
+        links = [link for link in Page(response).links() if "#area-" in link]
+        self.assertEqual(links, [f"{reverse('coverage')}#area-{outline.pk}"])
+
+    def test_the_relation_alone_shows_the_outline_with_its_own_limit(self):
+        self.outline()
+        add(make_pass("Larch Pass"), self.relation(), max_days=4)
+        self.assertEqual(self.rows(), [("Gentian Outline", 3, 4)])
+
+    def test_the_limit_of_the_outline_counts_whichever_period_is_later(self):
+        start, _ = season()
+        outline, relation = self.outline(), self.relation()
+        network = make_pass("Larch Pass")
+        first, later = {"valid_to": start + 9 * DAY}, {"valid_from": start + 10 * DAY}
+        for of_outline, of_relation in ((first, later), (later, first)):
+            for limit, shown in ((4, 4), (0, None)):
+                with self.subTest(outline=of_outline, limit=limit):
+                    network.members.all().delete()
+                    add(network, outline, max_days=limit, **of_outline)
+                    add(network, relation, max_days=6, **of_relation)
+                    self.assertEqual(self.rows(), [("Gentian Outline", 3, shown)])
+
+    def test_an_outline_outside_the_season_gives_no_limit(self):
+        start, _ = season()
+        network = make_pass("Larch Pass")
+        add(network, self.outline(), valid_to=start - DAY, max_days=4)
+        add(network, self.relation(), max_days=6)
+        self.assertEqual(self.rows(), [("Gentian Outline", 3, 6)])
+
+    def test_two_relations_of_one_outline_are_one_row_with_the_later_limit(self):
+        start, _ = season()
+        self.outline()
+        network = make_pass("Larch Pass")
+        add(network, self.relation(32, "Alp"), valid_from=start + 10 * DAY, max_days=6)
+        add(network, self.relation(), valid_to=start + 9 * DAY, max_days=4)
+        self.assertEqual(self.rows(), [("Gentian Outline", 3, 6)])
+
+    def test_an_outline_that_is_not_in_the_list_of_areas_changes_nothing(self):
+        # Left out of the list by default, but a lift for telling that both are one place
+        self.outline("magic_carpet")
+        make_pass("Larch Pass", self.relation())
+        self.assertEqual(self.rows(), [("Gentian", None, None)])
+        response = self.get()
+        self.assertIn("no lifts on our map", response.content.decode())
+        self.assertEqual([link for link in Page(response).links() if "#area-" in link], [])
+
+    def test_a_new_member_and_a_new_map_are_looked_up_with_the_cache_kept(self):
+        outline = self.outline(name="")  # without a name it is no outline to lead to
+        relation = self.relation()
+        network = make_pass("Larch Pass", self.area)
+        self.get()
+        add(network, relation)
+        self.assertEqual(self.rows(), [("Gentian", None, None), ("Verbier", 2, None)])
+        with self.assertNumQueries(1):
+            self.get()
+
+        SkiArea.objects.filter(pk=outline.pk).update(name="Gentian Outline")
+        topology.bump_map()
+        self.assertEqual(self.rows(), [("Gentian Outline", 3, None), ("Verbier", 2, None)])
+
+        later = self.relation(32, "Alp")
+        add(network, later)
+        self.assertEqual(self.rows(), [("Gentian Outline", 3, None), ("Verbier", 2, None)])
+        with self.assertNumQueries(1):
+            self.get()
 
 
 class EmptyTests(PassesTestCase):

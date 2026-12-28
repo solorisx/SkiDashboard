@@ -11,7 +11,8 @@ from core.cache_lock import add_if_free
 from osm.osm_downloader import load_osm
 from . import area_map, import_status, piste_groups, places, topology
 from .osm_parser import parse_osm_file, create_stations_from_way_endpoints
-from .models import Aerialway, Piste
+from .models import Aerialway, Piste, SkiAreaNetworkMember
+from .same_areas import cached_polygon_of
 import os
 
 logger = logging.getLogger(__name__)
@@ -259,7 +260,7 @@ def _warm_grouping():
 @shared_task(soft_time_limit=WARM_UP_SECONDS - 60, time_limit=WARM_UP_SECONDS, ignore_result=True)
 def warm_up_maps_task(retries=0):
     """Keep what pages would otherwise build first: the grouping of pistes, the lines of the visited areas, which
-    areas have nothing to ride and the public list of the areas.
+    areas have nothing to ride, the public list of the areas and the outlines of the pass members.
 
     Only what is missing for this map version and these formats is built, so it may be queued at any time. One run at
     a time: a run that finds another does nothing, and that one looks again if the map has changed since it began.
@@ -275,6 +276,8 @@ def warm_up_maps_task(retries=0):
             for start in range(0, len(areas), WARM_UP_BATCH):
                 area_map.members(areas[start : start + WARM_UP_BATCH])
             _covered_areas()  # works out ``area_map.without_lines`` on the way
+            # For the list of the passes: which members are shown as their outline
+            cached_polygon_of(SkiAreaNetworkMember.objects.values_list("member_id", flat=True))
         finally:
             cache.delete(WARM_UP_LOCK_KEY)
         logger.info(f"Warmed up the maps of {len(areas)} areas ({monotonic() - started:.0f}s)")

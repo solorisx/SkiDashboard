@@ -1,6 +1,7 @@
 """An area without a boundary is the same place as a named polygon around enough of its lifts. Invented rows."""
 
 from datetime import datetime, timedelta, timezone
+from unittest.mock import patch
 
 from django.contrib.gis.geos import MultiPolygon, Point, Polygon
 from django.core.cache import cache
@@ -9,9 +10,9 @@ from django.test import TestCase
 from django.test.utils import CaptureQueriesContext
 
 from activities.tests.regression.resort import lonlat
-from osm import history, topology
-from osm.models import Aerialway, SkiArea
-from osm.same_areas import outline_cutoff, outlines_at, polygon_of
+from osm import history, same_areas, tasks, topology
+from osm.models import Aerialway, SkiArea, SkiAreaNetwork, SkiAreaNetworkMember
+from osm.same_areas import cached_polygon_of, outline_cutoff, outlines_at, polygon_of
 from osm.tests_area_map import make_lift
 
 IMPORT = datetime(2026, 6, 1, tzinfo=timezone.utc)
@@ -157,6 +158,45 @@ class SamePlaceTests(TestCase):
 
         self.assertEqual(found, {first.pk: polygon.pk})
         self.assertEqual(len([q for q in queries if "osm_skiarea" in q["sql"]]), 1)
+
+
+class CachedPolygonTests(TestCase):
+    def setUp(self):
+        cache.clear()
+        self.relation, _ = make_relation(3)
+        self.polygon = around(3)
+        self.other = SkiArea.objects.create(osm_id=2, name="Other")
+        topology.bump()
+
+    def asked(self, area_ids):
+        """What ``cached_polygon_of`` answers, and the areas it has to look up."""
+        with patch.object(same_areas, "polygon_of", side_effect=polygon_of) as looked_up:
+            found = cached_polygon_of(area_ids)
+        return found, [set(call.args[0]) for call in looked_up.call_args_list]
+
+    def test_only_areas_not_asked_before_are_looked_up(self):
+        relation, other = self.relation.pk, self.other.pk
+        self.assertEqual(self.asked([other]), ({}, [{other}]))
+        self.assertEqual(self.asked([other]), ({}, []))
+        self.assertEqual(self.asked([relation, other]), ({relation: self.polygon.pk}, [{relation}]))
+        self.assertEqual(self.asked(iter([relation])), ({relation: self.polygon.pk}, []))
+
+    def test_a_new_map_is_looked_up_again(self):
+        cached_polygon_of([self.relation.pk])
+        self.polygon.delete()
+        topology.bump_map()
+
+        self.assertEqual(self.asked([self.relation.pk]), ({}, [{self.relation.pk}]))
+
+    def test_the_warm_up_asks_for_all_members(self):
+        network = SkiAreaNetwork.objects.create(name="Fictive Card")
+        for area in (self.relation, self.other):
+            SkiAreaNetworkMember.objects.create(ski_area_network=network, member=area)
+
+        with patch.object(tasks, "_warm_grouping", return_value=True):
+            tasks.warm_up_maps_task()
+
+        self.assertEqual(self.asked([self.relation.pk, self.other.pk]), ({self.relation.pk: self.polygon.pk}, []))
 
 
 class GoneOutlineTests(TestCase):
