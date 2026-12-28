@@ -645,7 +645,7 @@ ownSession("the session changes while the page loads: it starts again once, and 
   expect(await page.evaluate(() => localStorage.getItem("slopelog-owner"))).toBe(String(next));
 });
 
-const offlineLine = (page: Page) => page.locator("p", { has: page.getByRole("status") }).filter({ hasText: /^(Offline|Can't reach Slopelog)/ });
+const offlineLine = (page: Page) => page.locator("p", { has: page.getByRole("status") }).filter({ hasText: /^(Offline|Can't reach Slopelog|Connecting to Slopelog)/ });
 /** The addresses of the answers stored for `user`, or for anybody. */
 const answers = (page: Page, user = "\\d+") =>
   page.evaluate(async (pattern) => {
@@ -847,9 +847,36 @@ ownSession("a silent server: the stored days after 5 seconds, the next page at o
   await page.waitForTimeout(3000);
   await expect(page.getByText(DAY)).toHaveCount(0);
   await expect(page.getByRole("link", { name: DAY })).toBeVisible({ timeout: 4000 });
-  await expect(offlineLine(page)).toHaveText(/^Can't reach Slopelog · data from \d\d:\d\d$/);
+  await expect(offlineLine(page)).toHaveText(/^Connecting to Slopelog… · data from \d\d:\d\d$/);
   await page.getByRole("navigation", { name: "Main" }).getByRole("link", { name: "Areas" }).click();
   await expect(page.locator('main li a[href^="/app/areas/"]').first()).toBeVisible({ timeout: 1500 });
+});
+
+ownSession("a starting server, with nothing stored: connecting and loading, then the days by themselves", async ({ page, owner }) => {
+  // Three refused questions, five seconds apart
+  ownSession.setTimeout(60_000);
+  await expect.poll(() => answers(page, owner)).toContain("/api/v1/days");
+  let refused = 0;
+  await page.route("**/api/v1/**", (route) => {
+    if (refused >= 3) return route.continue();
+    if (new URL(route.request().url()).pathname === "/api/v1/me") refused++;
+    return route.fulfill({ status: 502, contentType: "text/html", body: "<h1>Bad gateway</h1>" });
+  });
+  await page.evaluate(async () => {
+    for (const name of await caches.keys()) if (name.startsWith("slopelog-data-")) await caches.delete(name);
+  });
+  await page.goto("/app/");
+  await expect(page.getByText("Connecting to Slopelog…")).toBeVisible();
+  await expect(page.getByText("Loading…")).toBeVisible();
+  await expect(page.getByRole("alert")).toHaveCount(0);
+  // Seen on the way, as any alert would be gone again by the end
+  await page.evaluate(() => {
+    new MutationObserver(() => document.querySelector("[role=alert]") && document.body.setAttribute("data-alerted", "")).observe(document.body, { childList: true, subtree: true });
+  });
+  await expect(page.getByRole("link", { name: DAY })).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByText("Connecting to Slopelog…")).toHaveCount(0);
+  await expect(page.locator("body[data-alerted]")).toHaveCount(0);
+  expect(refused).toBe(3);
 });
 
 ownSession("the offline line: accessible, on every width and with large text", async ({ page, context, owner }) => {
