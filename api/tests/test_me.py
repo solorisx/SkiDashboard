@@ -6,7 +6,9 @@ from django.contrib.auth.models import User
 from django.db import connection
 from django.test import Client, TestCase, override_settings
 from django.test.utils import CaptureQueriesContext
+from django.utils import timezone
 
+from activities.models import PolarConnection
 from core.models import UserProfile
 
 from .support import make_activity
@@ -33,6 +35,7 @@ class Me(TestCase):
             "theme": "dark",
             "time_zone": "Europe/Zurich",
             "flags": {"beta_tester": True, "staff": True},
+            "polar": "off",
             "current_season": "2025-2026",
             "read_again": False,
         }
@@ -42,6 +45,7 @@ class Me(TestCase):
             "theme": "light",
             "time_zone": "UTC",
             "flags": {"beta_tester": False, "staff": False},
+            "polar": "off",
             "current_season": "2025-2026",
             "read_again": False,
         }
@@ -104,3 +108,28 @@ class Me(TestCase):
     def months(self, zone):
         """The months of the days listed: Auckland's new season holds only the July day."""
         return {"2026-07"} if zone == "Pacific/Auckland" else {"2026-05", "2026-06"}
+
+
+@override_settings(NEW_CLIENT_ENABLED=True, POLAR_CLIENT_ID="invented", POLAR_CLIENT_SECRET="invented-secret")
+class PolarStateTests(TestCase):
+    def setUp(self):
+        self.user, other = User.objects.create_user("u"), User.objects.create_user("o")
+        self.enterContext(override_settings(NEW_CLIENT_USER_IDS=frozenset({self.user.pk})))
+        self.client.force_login(self.user)
+        PolarConnection.objects.create(user=other, access_token="a", refresh_token="r", expires_at=timezone.now())
+
+    def state(self):
+        return self.client.get("/api/v1/me").json()["polar"]
+
+    def test_polar(self):
+        self.assertEqual(self.state(), "available")  # somebody else's connection
+        row = PolarConnection.objects.create(
+            user=self.user, access_token="a", refresh_token="r", expires_at=timezone.now()
+        )
+        self.assertEqual(self.state(), "connected")
+        row.reconnect = True
+        row.save(update_fields=["reconnect"])
+        self.assertEqual(self.state(), "connected")
+        for settings in ({"POLAR_CLIENT_ID": ""}, {"POLAR_CLIENT_SECRET": ""}):
+            with self.subTest(settings), override_settings(**settings):
+                self.assertEqual(self.state(), "off")

@@ -78,7 +78,7 @@ function show(body: unknown, status = 200, path = "/days/7", staff?: boolean) {
   // As the app has asked for it
   if (staff !== undefined) {
     const flags = { beta_tester: false, staff };
-    client.setQueryData(meQuery.queryKey, { id: 1, display_name: "Lea", theme: "light", time_zone: "Europe/Zurich", current_season: "2025-2026", read_again: false, flags });
+    client.setQueryData(meQuery.queryKey, { id: 1, display_name: "Lea", theme: "light", time_zone: "Europe/Zurich", current_season: "2025-2026", read_again: false, polar: "off", flags });
   }
   render(
     <QueryClientProvider client={client}>

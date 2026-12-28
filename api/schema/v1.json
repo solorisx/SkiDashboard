@@ -957,6 +957,7 @@
               "/settings",
               "/settings/deleted-days",
               "/settings/strava",
+              "/settings/polar",
               "*"
             ],
             "title": "Route",
@@ -2643,6 +2644,15 @@
             "title": "Id",
             "type": "integer"
           },
+          "polar": {
+            "enum": [
+              "off",
+              "available",
+              "connected"
+            ],
+            "title": "Polar",
+            "type": "string"
+          },
           "read_again": {
             "title": "Read Again",
             "type": "boolean"
@@ -2667,7 +2677,8 @@
           "time_zone",
           "current_season",
           "flags",
-          "read_again"
+          "read_again",
+          "polar"
         ],
         "title": "MeOut",
         "type": "object"
@@ -11453,7 +11464,7 @@
     },
     "/api/v1/polar/connect": {
       "post": {
-        "description": "The address at Polar to send the browser to. It comes back to ``/app/settings?polar=``: ``connected``,\n``cancelled`` or ``failed``.",
+        "description": "The address at Polar to send the browser to. It comes back to ``/app/settings/polar?polar=``: ``connected``,\n``cancelled`` or ``failed``.",
         "operationId": "connect_polar",
         "parameters": [],
         "responses": {

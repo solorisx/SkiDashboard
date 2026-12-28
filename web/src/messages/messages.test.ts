@@ -54,7 +54,7 @@ const textsOf = (language: string): Catalogue =>
 const SAME: Record<(typeof TRANSLATED)[number], string[]> = {
   de: [
     // Names
-    "app.name", "app.title", "strava.title",
+    "app.name", "app.title", "strava.title", "polar.title",
     "help.garmin", "help.apple", "help.polar", "help.suunto", "help.coros", "help.strava",
     // Units
     "fix.metres", "fix.kilometres", "recap.metres", "stat.kilometres", "trip.metres",
@@ -79,6 +79,7 @@ const SAME: Record<(typeof TRANSLATED)[number], string[]> = {
     "group.freeride",
     "rarity.bronze",
     "strava.title",
+    "polar.title",
     "badges.licence",
     "feedback.page",
     "fix.metres",

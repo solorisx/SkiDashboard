@@ -286,7 +286,7 @@ SkiDashboard/
 - `POST /api/update-strava-description/<id>/` — Update Strava description
 
 `/api/v1/`, for the new client only:
-- `GET /api/v1/me` — the signed-in user, with `current_season` by the profile's season start
+- `GET /api/v1/me` — the signed-in user, with `current_season` by the profile's season start and `polar`: `off` (not set up), `available` or `connected`
 - `POST /api/v1/feedback` `{text, page}` — mails the text (1–4000 characters) and `page` (a client path or null) to the owner within the request, with the user's number, commit and browser and the user's address as Reply-To. 204 once the mail backend took it; else 503 `mail_failed` where it can't have gone out, `mail_unclear` where it may have (only the error's type is logged); 5 an hour and 20 a day, failed sends included, staff exempt. A mail server holds the worker for 5 s per step and 10 s in all
 - `GET /api/v1/areas/<id>/map` — boundary, lifts and pistes of a covered area, the same for every user; cached per area until the OSM data or an admin edit changes it (direct SQL: up to 24 h), with an ETag. A piste has `piste`, the same for all ways of one whole piste; the importer's placeholder lift name is `null`
 - `GET /api/v1/map-config` — base layer (`MAP_TILE_*`)
@@ -891,10 +891,10 @@ A finding is an `ERROR`, so it is mailed with its class name, on the first day, 
 
 ### Polar
 
-`activities/polar_link.py` (connection), `activities/polar_sync.py` (new days), `activities/polar_history.py` (older days) and `activities/ingest/polar.py` (Polar's answers) (ADR-0019). The app doesn't offer it yet. With both settings the privacy page describes it. The season picture and the README of the download name Polar for a day that comes from there, the README also for a connection.
+`activities/polar_link.py` (connection), `activities/polar_sync.py` (new days), `activities/polar_history.py` (older days) and `activities/ingest/polar.py` (Polar's answers) (ADR-0019). With both settings the privacy page describes it. The season picture and the README of the download name Polar for a day that comes from there, the README also for a connection.
 
 - While `POLAR_CLIENT_ID` or `POLAR_CLIENT_SECRET` is empty, its addresses answer 404 and nothing is sent to Polar
-- Register `https://<host>/accounts/polar/callback/` as redirect address at Polar, for each host that users sign in on. It ends at `/app/settings?polar=` with `connected`, `cancelled` or `failed`
+- Register `https://<host>/accounts/polar/callback/` as redirect address at Polar, for each host that users sign in on. It ends at `/app/settings/polar?polar=` with `connected`, `cancelled` or `failed`
 - `access_token(user)` refreshes under a lock on the row, in a transaction of its own: call it outside any other. It raises `NoAccess`; `reconnect` on the row says that the user has to connect again
 - `refused` in an ERROR of `activities.polar_link`: Polar doesn't take the client id or secret, for anybody
 - **Polar's answers:** what is known about them stands at the top of `activities/ingest/polar.py`, the sport ids in `SPORTS`. A session without a time offset is left out, as its time is unknown

@@ -50,6 +50,13 @@ export function App() {
   useEffect(() => void (season && import("../offline/ahead").then((ahead) => ahead.start(season)).catch(() => {})), [season]);
   const unset = me.data?.time_zone === "UTC";
   useEffect(() => void (unset && import("./detectZone").then((zone) => zone.detect(client)).catch(() => {})), [unset, client]);
+  const polar = me.data?.polar === "connected";
+  useEffect(() => {
+    if (!polar) return;
+    const watching = import("./polarLook").then((look) => look.watch());
+    watching.catch(() => {});
+    return () => void watching.then((stop) => stop(), () => {});
+  }, [polar]);
   const location = useLocation();
   const { pathname } = location;
   // For the link one level up: what the history holds. Each entry, also one with the same path

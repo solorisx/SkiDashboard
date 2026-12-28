@@ -106,7 +106,7 @@ class ConnectTests(PolarMixin, TestCase):
         response = (client or self.client).get(CALLBACK, query)
         self.assertEqual(response.status_code, 302)
         address, _, result = response["Location"].partition("?polar=")
-        self.assertEqual(address, "/app/settings")
+        self.assertEqual(address, "/app/settings/polar")
         return result
 
     def assert_nothing_happened(self):

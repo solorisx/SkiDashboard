@@ -1241,6 +1241,118 @@ for (const width of [320, 360]) {
   });
 }
 
+// Polar's answers are made up, and no test follows a link to Polar
+const polarAnswer = (change = {}) => ({
+  connected: true,
+  connected_on: "2026-03-01T10:00:00Z",
+  last_looked_on: "2026-03-20T10:05:00Z",
+  reconnect: false,
+  history_running: false,
+  history_from: "2016-03-01",
+  days: 42,
+  removing: false,
+  first_import_days: null,
+  ...change,
+});
+
+/** `/me` of the server says Polar is off: here it offers it, to one who is connected as `answer` says. */
+async function mockPolar(page: Page, theme: string, answer: () => ReturnType<typeof polarAnswer>) {
+  await page.route("**/api/v1/me", async (route) => {
+    // Playwright's error would print the request headers, the session cookie among them
+    const response = await route.fetch().catch(() => {
+      throw new Error("could not fetch /api/v1/me");
+    });
+    await route.fulfill({ response, json: { ...(await response.json()), theme, polar: answer().connected ? "connected" : "available" } });
+  });
+  await page.route("**/api/v1/polar", (route) => route.fulfill({ json: answer() }));
+  await page.route("**/api/v1/polar/look", (route) => route.fulfill({ status: 204 }));
+}
+
+const polarPages = {
+  "settings-polar-off": polarAnswer({ connected: false, last_looked_on: null, days: 0 }),
+  "settings-polar": polarAnswer(),
+  "settings-polar-ended": polarAnswer({ reconnect: true }),
+  "settings-polar-removing": polarAnswer({ connected: false, removing: true }),
+};
+const polarCards = {
+  "import-polar-off": polarAnswer({ connected: false, last_looked_on: null, days: 0 }),
+  "import-polar-history": polarAnswer({ history_running: true, history_from: "2024-12-03" }),
+  "import-polar-ended": polarAnswer({ reconnect: true }),
+};
+
+for (const theme of ["light", "dark"] as const) {
+  test.describe(`${theme}, Polar`, () => {
+    test.use({ theme });
+    for (const [name, json] of Object.entries(polarPages)) {
+      test(name, async ({ page, checkScreen }) => {
+        await mockPolar(page, theme, () => json);
+        await page.goto("/app/settings/polar");
+        await expect(page.getByRole("heading", { level: 1, name: "Polar" })).toBeFocused();
+        await expect(page.locator("main section, main output").first()).toBeVisible();
+        await checkScreen(name);
+      });
+    }
+    for (const [name, json] of Object.entries(polarCards)) {
+      test(name, async ({ page, checkScreen }) => {
+        await mockPolar(page, theme, () => json);
+        await page.goto("/app/import");
+        await expect(page.locator("[data-polar]")).toBeVisible();
+        await checkScreen(name);
+      });
+    }
+    test("settings-polar-row", async ({ page, checkScreen }) => {
+      await mockPolar(page, theme, () => polarAnswer());
+      await page.goto("/app/settings");
+      await expect(page.getByRole("link", { name: "Polar Connected" })).toBeVisible();
+      await checkScreen("settings-polar-row");
+    });
+    test("import-polar-looking", async ({ page, checkScreen }) => {
+      await mockPolar(page, theme, () => polarAnswer());
+      await page.goto("/app/import");
+      await page.getByRole("button", { name: "Look for new days" }).press("Enter");
+      await expect(page.getByText("Looking. New days appear")).toBeVisible();
+      await checkScreen("import-polar-looking");
+    });
+    test("settings-polar-disconnect", async ({ page, checkScreen }) => {
+      let gone = false;
+      await mockPolar(page, theme, () => polarAnswer(gone ? { connected: false, days: 0 } : {}));
+      await page.route("**/api/v1/polar?days=true", (route) => {
+        gone = true;
+        return route.fulfill({ status: 204 });
+      });
+      await page.goto("/app/settings/polar");
+      await page.getByRole("button", { name: "Disconnect Polar" }).press("Enter");
+      await expect(page.getByRole("button", { name: "Keep connected" })).toBeFocused();
+      await checkScreen("settings-polar-disconnect");
+      await page.getByRole("button", { name: "Disconnect", exact: true }).press("Enter");
+      await expect(page.getByRole("link", { name: "Polar account" })).toBeVisible();
+      await checkScreen("settings-polar-disconnected");
+    });
+  });
+}
+
+for (const width of [320, 360]) {
+  test(`Polar: at ${width} px and twice the text size nothing scrolls sideways`, async ({ page }, info) => {
+    test.skip(info.project.name !== "phone", "sets its own window size");
+    await page.setViewportSize({ width, height: 740 });
+    await mockPolar(page, "light", () => polarAnswer({ history_running: true }));
+    for (const [path, open, targets] of [
+      ["/app/settings/polar", "Disconnect Polar", "main button, main a"],
+      ["/app/import", "Look for new days", "[data-polar] button, [data-polar] a"],
+    ] as const) {
+      await page.goto(path);
+      await page.getByRole("button", { name: open }).click();
+      for (const size of ["100%", "200%"]) {
+        await page.addStyleTag({ content: `html { font-size: ${size} }` });
+        expect(await overflow(page), `${path} ${size}`).toBeLessThanOrEqual(0);
+        for (const target of await page.locator(targets).all()) {
+          expect((await target.boundingBox())!.height, `${path} ${size}`).toBeGreaterThanOrEqual(43.5);
+        }
+      }
+    }
+  });
+}
+
 // The real server, by keyboard. Each project its own switch and put back, as they share the account. A season that
 // starts a day later moves none of the seeded days
 test("settings are stored by the server", async ({ page }, info) => {

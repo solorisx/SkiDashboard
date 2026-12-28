@@ -199,6 +199,7 @@ test.each([
   ["/settings", "/more", "nav.more"],
   ["/feedback/", "/more", "nav.more"],
   ["/settings/strava", "/settings", "more.settings"],
+  ["/settings/polar", "/settings", "more.settings"],
   ["/settings/deleted-days", "/settings", "more.settings"],
 ] as const)("the parent of %s is %s", (path, to, label) => {
   expect(parentOf(path)).toMatchObject({ to, label: t(label) });
