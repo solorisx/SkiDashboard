@@ -27,6 +27,7 @@
     <form method="post" action="{% url 'account_email_verification_sent' %}">
       {% csrf_token %}
       <input type="hidden" name="action" value="restart">
+      {% if redirect_field_value %}<input type="hidden" name="{{ redirect_field_name }}" value="{{ redirect_field_value }}">{% endif %}
       <p><button class="button secondary" type="submit">{% trans "Use a different address" %}</button></p>
     </form>
   {% endif %}

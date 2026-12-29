@@ -17,6 +17,8 @@ Including another URLconf
 
 from allauth.account.decorators import secure_admin_login
 from allauth.account.views import PasswordResetView, email, password_set
+from allauth.decorators import rate_limit
+from allauth.socialaccount.views import signup as social_signup
 from django.conf import settings
 from django.contrib import admin
 from django.urls import include, path, re_path
@@ -89,6 +91,9 @@ urlpatterns = [
     ),
     path(  # before allauth's
         "accounts/confirm-email/", views.ConfirmCodeView.as_view(), name="account_email_verification_sent"
+    ),
+    path(  # before allauth's: the form after Strava counts as a sign-up, like the one for an email address
+        "accounts/3rdparty/signup/", rate_limit(action="signup")(social_signup), name="socialaccount_signup"
     ),
     path("accounts/3rdparty/", closed_connections, name="socialaccount_connections"),  # before allauth's
     path("accounts/", include("allauth.urls")),

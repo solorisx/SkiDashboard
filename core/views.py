@@ -282,7 +282,7 @@ class ConfirmCodeView(ConfirmEmailVerificationCodeView):
         if self._process.user:
             _delete_unused_sign_up(self._process.user.pk)
         request.session.flush()
-        return redirect("account_signup")
+        return redirect(self.passthrough_next_url(reverse("account_signup")))
 
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)

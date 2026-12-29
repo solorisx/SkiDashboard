@@ -225,6 +225,38 @@ class AnotherAddressTests(SignUpCodeTestCase):
                 self.assertTrue(User.objects.filter(pk=user.pk).exists())
                 self.assertEqual(self.client.get(reverse("account_signup")).status_code, 200)
 
+    def test_the_form_after_strava_counts_as_a_sign_up(self):
+        """Five an hour, together with the form for an email address. A mistyped address takes two of them."""
+
+        def post(email):
+            self.back(READ, process="login")
+            return self.client.post(reverse("socialaccount_signup"), {"email": email})
+
+        self.assertEqual(post("not-an-address").status_code, 200)
+        self.assertEqual(post(WRONG).status_code, 302)
+        self.restart()
+        self.assertEqual(post(FIRST).status_code, 302)
+        self.restart()
+        form = {"email": SECOND, "password1": self.password, "password2": self.password}
+        self.assertEqual(self.client.post(reverse("account_signup"), form).status_code, 302)
+        self.restart()
+        self.assertEqual(post("fifth@example.test").status_code, 302)
+        self.restart()
+        sent = self.mail.call_count
+
+        response = post("sixth@example.test")
+
+        self.assertContains(response, "Too many tries", status_code=429)
+        self.assertEqual(self.mail.call_count, sent)
+
+    def test_the_way_on_is_kept(self):
+        form = {"email": FIRST, "password1": self.password, "password2": self.password, "next": "/app/import"}
+        self.client.post(reverse("account_signup"), form)
+
+        response = self.client.post(reverse(PAGE), {"action": "restart", "next": "/app/import"})
+
+        self.assertEqual(response["Location"], reverse("account_signup") + "?next=%2Fapp%2Fimport")
+
     def test_only_by_a_post_with_its_token(self):
         self.client = self.client_class(enforce_csrf_checks=True)
         self.client.get(reverse("account_signup"))
