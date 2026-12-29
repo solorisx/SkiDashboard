@@ -209,7 +209,7 @@ POLAR_DISCONNECTED = (
     "les réglages de la nouvelle application. Pour retirer aussi l’accès chez Polar, utilisez votre compte Polar.",
 )
 WE = (r"\b(we|us|our)\b", r"\b(wir|uns|unser\w*)\b", r"\b(nous|notre|nos)\b")
-WORDS = (810, 860, 1010)
+WORDS = (800, 860, 1000)
 
 
 class _Page(HTMLParser):

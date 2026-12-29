@@ -1,6 +1,6 @@
 {% extends "base/public.html" %}
 {# A translation of privacy.html. Who changes one changes all three: docs/dev-guide.md #}
-{# English text: d3275154af23dfd7b93f66fbd97f7da211aafb6f6ea6aaf721ba909bbfd31edd #}
+{# English text: 8b63eb65282cadf9f33c823cb0b94e36007be9b98e7a92e4b1fadb16072008e3 #}
 
 {% block title %}Slopelog — Protection des données{% endblock %}
 
@@ -57,7 +57,7 @@
         {% endif %}
         <li>Supprimer une activité supprime le fichier importé pour elle. Son numéro auprès du service d’où elle vient, ou une somme de contrôle de son fichier, est conservé avec son début et sa fin jusqu’à ce que vous la restauriez, pour qu’elle ne revienne pas d’elle-même.</li>
         <li>Supprimer votre compte supprime tout ce qui figure sous « Ce qui est enregistré ». Les journaux du serveur, les éventuelles sauvegardes, les commentaires que vous avez envoyés et l’avis de votre inscription à l’exploitant (numéros de compte et de profil, date et mode d’inscription) restent.</li>
-        <li>Les comptes sans adresse e-mail confirmée ni activités, sans lien avec Strava ou où personne ne s’est jamais connecté, sont supprimés après {{ retention_days }} jours. Cela ne s’applique pas aux comptes avec une adhésion.</li>
+        <li>Les comptes jamais confirmés et sans activités sont supprimés après {{ retention_days }} jours. Cela ne s’applique pas aux comptes avec une adhésion.</li>
     </ul>
     <p>Le droit local (par exemple UE, Californie) peut vous donner davantage de droits. Les demandes envoyées à <a href="mailto:contact@slopelog.com">contact@slopelog.com</a> reçoivent une réponse dans les 30 jours.</p>
 </article>
