@@ -11,7 +11,7 @@ from django.test.utils import CaptureQueriesContext
 from activities.models import Activity
 from core.models import UserProfile
 from cost.models import SeasonPass, TicketPrice
-from osm.models import SkiAreaNetwork, SkiAreaNetworkMember
+from osm.models import SkiArea, SkiAreaNetwork, SkiAreaNetworkMember
 
 from .support import make_activity
 from .test_areas import AreasTestCase, at, make_covered_area, make_lift, make_pass, make_twin, ride
@@ -304,6 +304,19 @@ class UsersDay(AreasTestCase):
         found = {network["name"]: network["areas"] for network in self.get("/api/v1/networks")}
 
         self.assertEqual(found, {"Both": 1, "Empty": 0, "Twins": 1})
+
+    def test_networks_count_a_joint_relation_and_its_parts_once(self):
+        place = make_covered_area("Fictive Alps")
+        joint, part = make_twin(place), SkiArea.objects.create(osm_id=1, name="Part")
+        part.ways.add(joint.ways.first())
+        SkiArea.objects.filter(pk=place.pk).delete()
+        network = SkiAreaNetwork.objects.create(name="Fictive Card")
+        for area in (joint, part):
+            SkiAreaNetworkMember.objects.create(ski_area_network=network, member=area)
+
+        [found] = self.get("/api/v1/networks")
+
+        self.assertEqual(found, {"id": network.pk, "name": "Fictive Card", "areas": 1})
 
     def test_networks_count_members_of_the_users_day(self):
         area = make_covered_area("Fictive Alps")

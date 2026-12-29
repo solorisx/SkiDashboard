@@ -373,7 +373,7 @@ open = [{ entry = "Not matched", why = "no outline" }]
 
 Several areas for one entry share the `entry`; one area for several entries stands once, the entries joined with "; ". "Winter only" needs `from` and `to`: days are judged by dates alone.
 
-**Loading** (`osm/network_files.py`) writes only the differences. A network that is unknown here is created; an area that is unknown or without an outline is left out and logged. Until it has an outline, the stored rows of such an area stay as they are: its `days`, `from`, `to` and every later list, also one it is no longer on, are ignored (`networks check` shows these terms), so list the outline that is the same place. Two networks of a file's names skip that file. Stored costs of those with such a pass are recalculated; no badge run.
+**Loading** (`osm/network_files.py`) writes only the differences. A network that is unknown here is created; an area that is unknown is left out and logged. An area that is on the map only as a relation, without an outline, loads like the others; if several relations hold the same lifts, list all of them, as a day goes to any one (the lists for people show only the joint one). If an outline is the same place (`osm/same_areas.py`), the relation is left out and logged with the outline's id: the days go to the outline, so list that. The stored rows of the relation then stay as they are: its `days`, `from`, `to` and every later list, also one it is no longer on, are ignored (`networks check` shows these terms). Two networks of a file's names skip that file. Stored costs of those with such a pass are recalculated; no badge run.
 
 **After every change of a file** add a data migration, or the tests fail (they compare the digest of all files with the newest one):
 
@@ -390,7 +390,7 @@ class Migration(migrations.Migration):
     operations = [migrations.RunPython(lambda apps, schema_editor: load(apps), migrations.RunPython.noop)]
 ```
 
-**Before a merge**, on a [cleaned copy of the production database](#running-it-on-a-copy-of-the-production-database): `python3 manage.py networks check` (unknown areas, areas without an outline and the outline that is the same place, names that differ, rows that would change) and `python3 manage.py networks report [--user ID]` (loads, compares and rolls back; per user days per pass and without one, pass state, stored costs, areas on a pass and network badges, before and from the first day). The report holds locks: never run it on production. It prints counts only; `--names` adds names and e-mail addresses, for your own terminal. `networks load` does what the migration does.
+**Before a merge**, on a [cleaned copy of the production database](#running-it-on-a-copy-of-the-production-database): `python3 manage.py networks check` (unknown areas, areas that count as a relation, those left out for an outline and its id, names that differ, rows that would change) and `python3 manage.py networks report [--user ID]` (loads, compares and rolls back; per user days per pass and without one, pass state, stored costs, areas on a pass and network badges, before and from the first day). The report holds locks: never run it on production. It prints counts only; `--names` adds names and e-mail addresses, for your own terminal. `networks load` does what the migration does.
 
 ## Common Development Tasks
 

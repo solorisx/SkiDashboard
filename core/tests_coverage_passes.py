@@ -241,6 +241,20 @@ class SamePlaceTests(PassesTestCase):
         add(network, self.relation(), valid_to=TODAY, max_days=4)
         self.assertEqual(self.rows(), [("Gentian Outline", 3, 6)])
 
+    def test_a_joint_relation_stands_for_its_parts(self):
+        lifts = [make_lift(600 + n, 30.0, 46.0, "chair_lift") for n in range(3)]
+        self.ways = [Way.objects.create(osm_id=900 + n) for n in range(3)]
+        for lift, way in zip(lifts, self.ways):
+            lift.way = way
+            lift.save()
+        joint, part = self.relation(31, "Gentian Joint"), make_area(32, "Gentian Part", "CH")
+        part.ways.add(self.ways[0])
+        make_pass("Larch Pass", joint, part, self.area)
+        make_pass("Two Peaks Card", part)
+        self.assertEqual(self.rows(), [("Gentian Joint", None, None), ("Verbier", 2, None)])
+        self.assertEqual(self.passes()["Two Peaks Card"], [("Gentian Part", None, None)])
+        self.assertIn('<span class="aside-count">2 areas</span>', self.get().content.decode())
+
     def test_an_outline_that_is_not_in_the_list_of_areas_changes_nothing(self):
         # Left out of the list by default, but a lift for telling that both are one place
         self.outline("magic_carpet")

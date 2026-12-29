@@ -88,10 +88,10 @@ areas = [
   { osm = 507947712, area = "Vent", entry = "Venter Seilbahnen", to = 2027-05-15 },
   { osm = 539187917, area = "Wildkogel", entry = "Wildkogel-Arena", to = 2027-05-15 },
   { osm = 642536248, area = "Niederau (Wildschönau)", entry = "Wildschönau - Ski Juwel Alpbachtal Wildschönau", to = 2027-05-15 },
+  { osm = 14300496, area = "Vögelsberg - Wattens", entry = "Vögelsberg Aktivpark", to = 2027-05-15 },
 ]
 open = [
   { entry = "Konradshüttle", why = "no outline, only the lift" },
   { entry = "Nesselwängle im Tannheimer Tal", why = "no lift and no outline on the map" },
   { entry = "Schwannerlifte in Weerberg", why = "no lift and no outline on the map" },
-  { entry = "Vögelsberg Aktivpark", why = "no outline, only the lift" },
 ]

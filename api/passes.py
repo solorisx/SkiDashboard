@@ -32,7 +32,7 @@ from cost.passes import add_pass, change_pass, delete_pass
 from cost.ticket_prices import clear_price, set_price
 from cost.verdict import assign, day_ticket, highest_price, pass_days, pass_verdict, ticket_prices
 from osm.models import SkiArea, SkiAreaNetwork
-from osm.same_areas import cached_polygon_of
+from osm.same_areas import cached_polygon_of, without_parts
 
 from .base import ScopedRouter, shared_data
 from .errors import ApiError
@@ -392,11 +392,10 @@ def networks(request):
         .values_list("pk", "name", "member_ids")
     )
     outlines = cached_polygon_of(member for *_, members in found for member in members or ())
-    # One place each: an area with several periods, or one that is a member together with its outline
-    return [
-        {"id": pk, "name": name, "areas": len({outlines.get(member, member) for member in members or ()})}
-        for pk, name, members in found
-    ]
+    # One place each: an area with several periods, one that is a member together with its outline, or a joint area
+    # and its parts
+    places = without_parts([{outlines.get(member, member) for member in members or ()} for *_, members in found])
+    return [{"id": pk, "name": name, "areas": len(areas)} for (pk, name, _), areas in zip(found, places)]
 
 
 @router.post("/passes", response={200: PassIdOut, 201: PassIdOut})

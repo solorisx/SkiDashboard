@@ -12,7 +12,7 @@ from django.test.utils import CaptureQueriesContext
 from activities.tests.regression.resort import lonlat
 from osm import history, same_areas, tasks, topology
 from osm.models import Aerialway, SkiArea, SkiAreaNetwork, SkiAreaNetworkMember
-from osm.same_areas import cached_polygon_of, outline_cutoff, outlines_at, polygon_of
+from osm.same_areas import cached_polygon_of, outline_cutoff, outlines_at, polygon_of, without_parts
 from osm.tests_area_map import make_lift
 
 IMPORT = datetime(2026, 6, 1, tzinfo=timezone.utc)
@@ -237,6 +237,62 @@ class CachedPolygonTests(TestCase):
             tasks.warm_up_maps_task()
 
         self.assertEqual(self.asked([self.relation.pk, self.other.pk]), ({self.relation.pk: self.polygon.pk}, []))
+
+
+class JointAreaTests(TestCase):
+    """Four lifts; "west" and "east" have two of them each, "all" has the four."""
+
+    def setUp(self):
+        cache.clear()
+        self.all, lifts = make_relation(4)
+        self.lifts = lifts
+        self.west, self.east = self.relation(2, lifts[:2]), self.relation(3, lifts[2:])
+        topology.bump()
+
+    def relation(self, osm_id, lifts):
+        area = SkiArea.objects.create(osm_id=osm_id, name=f"Area {osm_id}")
+        area.ways.add(*[lift.way for lift in lifts])
+        return area.pk
+
+    def test_only_the_joint_area_stays(self):
+        self.assertEqual(without_parts([{self.west, self.all.pk, self.east}]), [{self.all.pk}])
+
+    def test_each_set_by_itself(self):
+        groups = [{self.west, self.east}, {self.west, self.all.pk}, set()]
+        self.assertEqual(without_parts(groups), [{self.west, self.east}, {self.all.pk}, set()])
+
+    def test_of_the_same_lifts_the_lowest_id_stays(self):
+        again = self.relation(4, self.lifts)
+        self.assertEqual(without_parts([{self.west, again, self.all.pk}]), [{self.all.pk}])
+
+    def test_a_lift_of_its_own_keeps_an_area(self):
+        partly = self.relation(4, [self.lifts[0], make_lift("Own", [(900, 0), (900, 1000)], verified_on=IMPORT)])
+        self.assertEqual(without_parts([{partly, self.all.pk}]), [{partly, self.all.pk}])
+
+    def test_a_lift_that_is_gone_or_excluded_does_not_keep_one(self):
+        for index, fields in enumerate(({"verified_on": LONG_AGO}, {"verified_on": IMPORT, "kind": "goods"})):
+            with self.subTest(**fields):
+                other = make_lift("Other", [(900, 0), (900, 1000)], **fields)
+                partly = self.relation(10 + index, [self.lifts[0], other])
+                topology.bump()
+                self.assertEqual(without_parts([{partly, self.all.pk}]), [{self.all.pk}])
+
+    def test_outlines_and_areas_without_lifts_stay(self):
+        outline = around(4)
+        outline.ways.add(self.lifts[0].way)
+        empty = self.relation(4, [])
+        group = {outline.pk, empty, self.all.pk}
+        self.assertEqual(without_parts([group]), [group])
+
+    def test_all_sets_are_looked_up_at_once_and_again_for_a_new_map(self):
+        groups = [{self.west, self.all.pk}, {self.east}]
+        with patch.object(same_areas, "_lifts_of", side_effect=same_areas._lifts_of) as looked_up:
+            without_parts(groups)
+            without_parts(groups)
+            looked_up.assert_called_once_with({self.west, self.all.pk, self.east})
+            topology.bump_map()
+            without_parts(groups)
+            self.assertEqual(looked_up.call_count, 2)
 
 
 class GoneOutlineTests(TestCase):

@@ -15,6 +15,8 @@ from typing import NamedTuple
 from django.apps import apps as installed_apps
 from django.db import connection, transaction
 
+from .same_areas import polygon_of
+
 logger = logging.getLogger("core")
 
 DIRECTORY = Path(__file__).parent / "networks"
@@ -235,7 +237,8 @@ class Plan(NamedTuple):
     network: object  # None if it is to be created
     changes: list
     unknown: list  # Area: no ski area of that id here
-    without_outline: list  # (Area, ski area id): left as stored
+    without_outline: list  # (Area, OSM id of the outline that is the same place): left as stored
+    relations: list  # Area: without an outline and without one in its place, loaded like the others
 
 
 class TwoNetworks(Exception):
@@ -293,12 +296,14 @@ def plan(file, apps=installed_apps):
     known = dict(SkiArea.objects.filter(osm_id__in=[*listed, *file.never_members]).values_list("osm_id", "pk"))
     outlined = set(SkiArea.objects.filter(pk__in=known.values(), geom__isnull=False).values_list("pk", flat=True))
     unknown = [area for osm, area in sorted(listed.items()) if osm not in known]
-    without_outline = [
-        (area, known[osm]) for osm, area in sorted(listed.items()) if osm in known and known[osm] not in outlined
-    ]
+    flat = {known[osm]: area for osm, area in sorted(listed.items()) if osm in known and known[osm] not in outlined}
+    # The days go to the outline that is the same place, so that one is to be listed
+    outline_of = polygon_of(flat, small=True)
+    osm_ids = dict(SkiArea.objects.filter(pk__in=outline_of.values()).values_list("pk", "osm_id"))
+    without_outline = [(area, osm_ids[outline_of[pk]]) for pk, area in flat.items() if pk in outline_of]
+    relations = [area for pk, area in flat.items() if pk not in outline_of]
     periods = {known[osm]: found for osm, found in file.periods().items() if osm in known}
     never = {known[osm] for osm in file.never_members if osm in known}
-    left_alone = {area_id for _, area_id in without_outline}
 
     rows = {}
     if network:
@@ -311,9 +316,9 @@ def plan(file, apps=installed_apps):
                 Change("delete", area_id, row, row.valid_from, row.valid_to, row.max_days)
                 for row in rows.get(area_id, [])
             ]
-        elif area_id not in left_alone:
+        elif area_id not in outline_of:
             changes += _changes(rows.get(area_id, []), periods.get(area_id, []), area_id, file.first_day)
-    return Plan(file, network, changes, unknown, without_outline)
+    return Plan(file, network, changes, unknown, without_outline, relations)
 
 
 def _write(planned, apps):
@@ -393,8 +398,10 @@ def load_file(file, apps=installed_apps):
             transaction.on_commit(lambda: _recompute(user_ids), robust=True)
     for area in planned.unknown:
         logger.warning("%s: no ski area %s (%s) here, left out", file.path.name, area.osm, area.name)
-    for area, _ in planned.without_outline:
-        logger.warning("%s: ski area %s (%s) has no outline, left out", file.path.name, area.osm, area.name)
+    for area, outline in planned.without_outline:
+        logger.warning(
+            "%s: ski area %s (%s) left out, its place has the outline %s", file.path.name, area.osm, area.name, outline
+        )
     return planned, network_id
 
 

@@ -26,6 +26,7 @@ from .models import Aerialway, LiftFilterConfig, Node, SkiArea, Station
 
 MIN_LIFTS = 3
 CACHE_KEY = "zz-outlines-of-ski-areas"  # "zz-": culled last
+LIFTS_KEY = "zz-lifts-of-ski-areas"
 
 # A polygon without a name in OSM is stored as "Unnamed area <osm id>"
 # The estimated cost grows with the tables, so Postgres would compile the query, which takes longer than it (as in
@@ -157,18 +158,52 @@ def polygon_of(area_ids, small=False):
         return dict(cursor.fetchall())
 
 
-def cached_polygon_of(area_ids):
+def _cached(key, area_ids, read):
     """
-    ``polygon_of`` with ``small``, as the lists show areas: each area is looked up once per map version; those without
-    an outline are kept too.
+    ``read(area ids)``, a dict, for the areas that are in it: each is looked up once per map version; those that are
+    not in it are kept too.
     """
     area_ids = set(area_ids)
     version = topology.map_version()  # before the reads: a map that changes meanwhile has another one
-    entry = cache.get(CACHE_KEY)
+    entry = cache.get(key)
     known = entry[1] if entry and entry[0] == version else {}
     missing = area_ids - known.keys()
     if missing:
-        found = polygon_of(missing, small=True)
+        found = read(missing)
         known = {**known, **{area_id: found.get(area_id) for area_id in missing}}
-        cache.set(CACHE_KEY, (version, known), None)
+        cache.set(key, (version, known), None)
     return {area_id: known[area_id] for area_id in area_ids if known[area_id] is not None}
+
+
+def cached_polygon_of(area_ids):
+    """``polygon_of`` with ``small``, as the lists show areas."""
+    return _cached(CACHE_KEY, area_ids, lambda missing: polygon_of(missing, small=True))
+
+
+def _lifts_of(area_ids):
+    """{id of an area without a boundary: ids of its living lifts}, for those of ``area_ids`` that have any."""
+    lifts = Aerialway.objects.exclude(aerialway__in=LiftFilterConfig.GLOBAL_EXCLUDED_LIFT_TYPES)
+    found = {}
+    for area_id, lift_id in (
+        lifts.exclude(history.gone_q())
+        .filter(way__ski_areas__in=area_ids, way__ski_areas__geom__isnull=True)
+        .values_list("way__ski_areas", "pk")
+    ):
+        found.setdefault(area_id, set()).add(lift_id)
+    return found
+
+
+def without_parts(groups):
+    """
+    Each set of area ids less the parts of a joint area, for lists: areas without a boundary whose lifts all belong
+    to another such area of the set. Of areas with the same lifts the lowest id stays.
+    """
+    groups = [set(group) for group in groups]
+    lifts = _cached(LIFTS_KEY, set().union(*groups), _lifts_of)
+
+    def is_part(area, others):
+        own = lifts[area]
+        return any(own < lifts[other] or (own == lifts[other] and other < area) for other in others)
+
+    held = [group & lifts.keys() for group in groups]
+    return [group - {area for area in flat if is_part(area, flat)} for group, flat in zip(groups, held)]

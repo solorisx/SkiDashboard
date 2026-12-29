@@ -106,9 +106,10 @@ areas = [
   { osm = 1225444725, area = "Vercorin", entry = "Vercorin" },
   { osm = 1227364615, area = "Visperterminen", entry = "Visperterminen" },
   { osm = 1227109241, area = "Wiriehorn", entry = "Wiriehorn" },
+  { osm = 14362070, area = "Leukerbad - Gemmipass", entry = "Leukerbad (Torrent & Gemmi)" },
+  { osm = 9358658, area = "Moléson", entry = "Moléson" },
 ]
 open = [
   { entry = "Riffenmatt", why = "no lift and no outline on the map" },
   { entry = "Bergbahnen Gstaad: Wasserngrat", why = "not named in the list; no outline" },
-  { entry = "Leukerbad (Torrent & Gemmi): Gemmi", why = "no outline; Torrent is in" },
 ]

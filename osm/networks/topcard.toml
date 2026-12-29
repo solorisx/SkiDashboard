@@ -26,4 +26,5 @@ areas = [
   { osm = 599436179, area = "First – Grindelwald", entry = "Jungfrau Ski Region", days = 3, from = 2026-11-01, to = 2027-04-30 },
   { osm = 1227173315, area = "Grindelwald - Wengen", entry = "Jungfrau Ski Region", days = 3, from = 2026-11-01, to = 2027-04-30 },
   { osm = 599438589, area = "Mürren/Schilthorn", entry = "Jungfrau Ski Region", days = 3, from = 2026-11-01, to = 2027-04-30 },
+  { osm = 14362067, area = "Engelberg - Ristis-Brunni", entry = "Engelberg-Titlis incl. Brunni", days = 3, from = 2026-11-01, to = 2027-04-30 },
 ]

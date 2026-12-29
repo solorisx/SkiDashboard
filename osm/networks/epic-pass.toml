@@ -94,9 +94,9 @@ areas = [
   { osm = 546849385, area = "白馬乗鞍スキー場", entry = "Hakuba Valley", days = 5 },
   { osm = 773558919, area = "白馬コルチナ", entry = "Hakuba Valley", days = 5 },
   { osm = 1081650975, area = "ルスツリゾートスキー場", entry = "Rusutsu", days = 5 },
+  { osm = 4080380, area = "Nakiska", entry = "Resorts of the Canadian Rockies", days = 7 },
 ]
 open = [
   { entry = "Paoli Peaks", why = "no area on the map" },
-  { entry = "Resorts of the Canadian Rockies: Nakiska", why = "no outline" },
   { entry = "Ski Arlberg", why = "a day needs lodging booked at a partner" },
 ]

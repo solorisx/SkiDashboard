@@ -18,7 +18,6 @@ from cost.models import SeasonPass, user_season_passes
 from cost.verdict import assign, pass_days, pass_verdict, ticket_prices
 from osm import network_files
 from osm.models import SkiArea, SkiAreaNetwork
-from osm.same_areas import polygon_of
 
 
 class Command(BaseCommand):
@@ -58,11 +57,10 @@ class Command(BaseCommand):
             return
         for area in planned.unknown:
             self.stdout.write(f"  unknown: {area.osm} {area.name}")
-        twins = polygon_of({area_id for _, area_id in planned.without_outline})
-        twin_names = dict(SkiArea.objects.filter(pk__in=twins.values()).values_list("pk", "osm_id"))
-        for area, area_id in planned.without_outline:
-            twin = twin_names.get(twins.get(area_id))
-            self.stdout.write(f"  no outline: {area.osm} {area.name}" + (f", with one: {twin}" if twin else ""))
+        for area in planned.relations:
+            self.stdout.write(f"  counts as a relation: {area.osm} {area.name}")
+        for area, outline in planned.without_outline:
+            self.stdout.write(f"  left out: {area.osm} {area.name}, its place has the outline {outline}")
             # The stored rows of such an area stay as they are, whatever the file says
             for first, last, days in file.periods()[area.osm]:
                 limit = "no limit" if days == network_files.NO_LIMIT else f"{days} days"
@@ -92,7 +90,7 @@ class Command(BaseCommand):
                 network_ids.add(planned.network.pk)
             self.stdout.write(
                 f"{file.path.name}: {len(planned.changes)} rows differ, {len(planned.unknown)} areas unknown, "
-                f"{len(planned.without_outline)} without outline"
+                f"{len(planned.without_outline)} left out for an outline, {len(planned.relations)} count as a relation"
             )
         if user_id is None:
             holders = set(

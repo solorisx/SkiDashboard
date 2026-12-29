@@ -191,8 +191,8 @@ areas = [
   { osm = 1241940633, area = "Caberfae Peaks", entry = "Caberfae Peaks", days = 2 },
   { osm = 734699864, area = "Nordic Mountain", entry = "Nordic Mountain", days = 2 },
   { osm = 534284011, area = "Little Switzerland Ski Hill", entry = "Little Switzerland", days = 2 },
+  { osm = 3917252, area = "Valle Nevado", entry = "Valle Nevado", days = 7 },
 ]
 open = [
-  { entry = "Valle Nevado", why = "no outline" },
   { entry = "Crystal Ridge", why = "no area on the map" },
 ]
