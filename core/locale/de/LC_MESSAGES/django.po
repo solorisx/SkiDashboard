@@ -225,6 +225,10 @@ msgid "We sent a code to %(email)s. It works for a few minutes."
 msgstr "Wir haben einen Code an %(email)s geschickt. Er gilt ein paar Minuten."
 
 #, python-format
+msgid "We sent a code to %(email)s. You have %(minutes)s minutes from the first code to enter it."
+msgstr "Wir haben einen Code an %(email)s geschickt. Ab dem ersten Code hast du %(minutes)s Minuten Zeit, ihn einzugeben."
+
+#, python-format
 msgid "We sent a code to %(recipient)s."
 msgstr "Wir haben einen Code an %(recipient)s geschickt."
 
@@ -280,9 +284,6 @@ msgstr "Neue E-Mail-Adresse"
 
 msgid "Use a different address"
 msgstr "Eine andere Adresse verwenden"
-
-msgid "Send the code there"
-msgstr "Code dorthin schicken"
 
 msgid "We send a code to confirm it."
 msgstr "Wir schicken einen Code, um sie zu bestätigen."

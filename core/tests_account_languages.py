@@ -42,12 +42,6 @@ NAMES = re.compile(r"Slopelog|Strava|Code|DELETE|\S+@\S+\.\w+|contact@slopelog\.
 TYPED = re.compile(r'(?<=value=")[^"]*|\w+@example\.com')
 
 
-def said_of_both(response):
-    """A page without what was typed, and without the part for another address, which only a new account has."""
-    page = re.sub(r"<details.*?</details>", "", response.content.decode(), flags=re.S)
-    return TYPED.sub("", " ".join(page.split()))
-
-
 class Said(HTMLParser):
     """What a page says: texts and the attributes that are read out, without scripts. And its elements."""
 
@@ -150,10 +144,8 @@ class EveryPageTests(TestCase):
             self.post(f"account_signup:{state}", {"email": email, "password1": PASSWORD, "password2": PASSWORD})
         self.get("account_email_verification_sent")
         self.post("account_email_verification_sent:wrong", {"code": "x"})
-        self.post("account_email_verification_sent:no address", {"action": "change", "email": "x"})
         cache.clear()  # allauth's pause between two codes to one address
         self.post("account_email_verification_sent:sent again", {"action": "resend"})
-        self.post("account_email_verification_sent:elsewhere", {"action": "change", "email": SECOND})
         for _ in range(3):
             response = self.client.post(reverse(PAGE), {"code": "x"})
         self.keep("account_email_verification_sent:too many", response)
@@ -376,7 +368,7 @@ class EveryPageTests(TestCase):
             first, second = pages[known], pages[unknown]
             with self.subTest(language=self.language, page=known):
                 self.assertEqual(first.status_code, second.status_code)
-                self.assertEqual(said_of_both(first), said_of_both(second))
+                self.assertEqual(TYPED.sub("", first.content.decode()), TYPED.sub("", second.content.decode()))
 
     def test_signing_in_leaves_no_message(self, _sent, _delay):
         for self.language in ("en", *LANGUAGES):

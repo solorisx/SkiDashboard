@@ -10,8 +10,9 @@ from activities.models import Activity, ActivitySource, IgnoredSource, UploadedF
 
 
 def unconfirmed_users():
-    """Ids of users with an address and none confirmed: nothing is imported for them. Users without one are not in."""
-    return EmailAddress.objects.exclude(user__emailaddress__verified=True).values("user_id")
+    """Ids of users who never signed in and have an address with none confirmed: nothing is imported for them."""
+    unused = EmailAddress.objects.filter(user__last_login=None)
+    return unused.exclude(user__emailaddress__verified=True).values("user_id")
 
 
 def _missing_strava_sources(activity_model):

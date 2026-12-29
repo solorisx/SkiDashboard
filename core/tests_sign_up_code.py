@@ -2,21 +2,26 @@
 
 import json
 import re
+from datetime import timedelta
 from unittest import mock
 
 from allauth.account.models import EmailAddress
 from allauth.socialaccount.models import SocialAccount
 from django.contrib.auth.models import User
+from django.contrib.gis.geos import Point
 from django.core.cache import cache
 from django.template.loader import render_to_string
 from django.test import TestCase, override_settings
 from django.urls import reverse
+from django.utils import timezone
 from django.utils.crypto import get_random_string
 
 from activities import history_import
+from activities.models import Activity
 from activities.tasks import iter_strava_users, sync_strava_activity_task
 from activities.tests.test_strava_link import ATHLETE, READ, FakedStrava
 from activities.tests.test_strava_webhook import SUB_ID, TOKEN, URL, event
+from core.models import UserProfile
 
 # allauth's code, as it stands on a line of the mail
 CODE = re.compile(r"^[BCDFGHJKLMNPQRSTVWXZ]{4}-[BCDFGHJKLMNPQRSTVWXZ]{4}$", re.M)
@@ -81,10 +86,8 @@ class SignUpCodeTestCase(FakedStrava, TestCase):
     def signed_in(self):
         return self.client.session.get("_auth_user_id")
 
-    def change_address(self, email):
-        cache.clear()
-        response = self.client.post(reverse(PAGE), {"action": "change", "email": email})
-        self.assertRedirects(response, reverse(PAGE), fetch_redirect_response=False)
+    def restart(self, client=None):
+        return (client or self.client).post(reverse(PAGE), {"action": "restart"})
 
     def reset_password(self, email):
         """By the owner of the mailbox, in a browser of their own."""
@@ -150,30 +153,23 @@ class StravaSignUpTests(SignUpCodeTestCase):
         self.assertFalse(user.activity_set.exists())
 
     def test_a_corrected_address(self):
-        user = self.sign_up_with_strava(WRONG)
+        first = self.sign_up_with_strava(WRONG)
         old = self.code(WRONG)
-        self.change_address(FIRST)
 
+        with mock.patch("core.views.clean_up_deleted_user.delay") as clean_up:
+            response = self.restart()
+
+        self.assertRedirects(response, reverse("account_signup"), fetch_redirect_response=False)
+        self.assertFalse(User.objects.filter(pk=first.pk).exists())
+        clean_up.assert_called_once_with(first.pk)
+        user = self.sign_up_with_strava(FIRST)
         self.assertEqual(self.enter(old).status_code, 200)
         self.assertIsNone(self.signed_in())
         self.enter(self.code(FIRST))
-
         self.assertEqual(self.signed_in(), str(user.pk))
         self.delay.assert_called_once_with(user.pk, all=True, update=False)
         self.assertEqual(self.welcomes(), [[FIRST]])
-        # The mistyped address is no longer the account's: whoever has that mailbox gets no way in
         self.assertEqual(list(EmailAddress.objects.values_list("email", "verified", "primary")), [(FIRST, True, True)])
-        self.assertEqual(User.objects.get(pk=user.pk).email, FIRST)
-
-    def test_a_refused_new_address_is_said(self):
-        self.sign_up_with_strava()
-
-        for email in (FIRST, "not-an-address"):
-            with self.subTest(email):
-                response = self.client.post(reverse(PAGE), {"action": "change", "email": email})
-                self.assertContains(response, "<details open>")
-        self.enter(self.code())
-        self.assertIsNotNone(self.signed_in())
 
     def test_two_sign_ins_within_ten_seconds(self):
         self.sign_up_with_strava()
@@ -188,6 +184,97 @@ class StravaSignUpTests(SignUpCodeTestCase):
             response = self.client.get(reverse("strava_callback"), {"code": "x", "state": state, "scope": READ})
 
         self.assertContains(response, "Too many tries", status_code=429)
+
+
+class AnotherAddressTests(SignUpCodeTestCase):
+    """The way from the code back to signing up."""
+
+    def test_an_account_that_has_been_used_stays(self):
+        def day(user):
+            start = timezone.now()
+            Activity.objects.create(
+                user=user,
+                name="Invented",
+                timestamp=start,
+                start_time=start,
+                start_position=Point(7.0, 46.0),
+                total_elapsed_time=timedelta(hours=1),
+                total_timer_time=timedelta(hours=1),
+                total_distance=1000,
+                sport_profile_name="AlpineSki",
+            )
+
+        for name, use in (
+            ("signed_in", lambda user: User.objects.filter(pk=user.pk).update(last_login=timezone.now())),
+            ("confirmed", lambda user: EmailAddress.objects.create(user=user, email=SECOND, verified=True)),
+            ("days", day),
+            ("staff", lambda user: User.objects.filter(pk=user.pk).update(is_staff=True)),
+            ("superuser", lambda user: User.objects.filter(pk=user.pk).update(is_superuser=True)),
+            ("premium", lambda user: UserProfile.objects.update_or_create(user=user, defaults={"is_premium": True})),
+        ):
+            with self.subTest(name):
+                cache.clear()
+                user = User.objects.create_user(name, f"{name}@example.test", self.password)
+                EmailAddress.objects.create(user=user, email=user.email, primary=True)
+                use(user)
+                self.client.post(reverse("account_login"), {"login": user.email, "password": self.password})
+
+                response = self.restart()
+
+                self.assertRedirects(response, reverse("account_signup"), fetch_redirect_response=False)
+                self.assertTrue(User.objects.filter(pk=user.pk).exists())
+                self.assertEqual(self.client.get(reverse("account_signup")).status_code, 200)
+
+    def test_only_by_a_post_with_its_token(self):
+        self.client = self.client_class(enforce_csrf_checks=True)
+        self.client.get(reverse("account_signup"))
+        token = self.client.cookies["csrftoken"].value
+        form = {"email": FIRST, "password1": self.password, "password2": self.password, "csrfmiddlewaretoken": token}
+        self.client.post(reverse("account_signup"), form)
+
+        self.client.get(reverse(PAGE), {"action": "restart"})
+        self.assertEqual(self.restart().status_code, 403)
+
+        self.assertTrue(User.objects.filter(email=FIRST).exists())
+
+    def test_the_same_with_and_without_an_account(self):
+        taken = User.objects.create_user("known", SECOND, last_login=timezone.now())
+        EmailAddress.objects.create(user=taken, email=SECOND, verified=True, primary=True)
+
+        def seen(response):
+            body = re.sub(r'(csrfmiddlewaretoken" value=")[^"]*|[\w.]+@example\.test', "", response.content.decode())
+            cookies = {name: (bool(c.value), c["max-age"], c["path"]) for name, c in response.cookies.items()}
+            return response.status_code, response.get("Location"), sorted(response.headers), cookies, body
+
+        answers = []
+        for email in (FIRST, SECOND):
+            cache.clear()
+            self.client = self.client_class()
+            form = {"email": email, "password1": self.password, "password2": self.password}
+            answers.append(
+                [
+                    seen(self.client.post(reverse("account_signup"), form)),
+                    seen(self.client.get(reverse(PAGE))),
+                    seen(self.restart()),
+                    seen(self.client.get(reverse(PAGE))),
+                ]
+            )
+
+        self.assertEqual(*answers)
+        self.assertTrue(User.objects.filter(pk=taken.pk).exists())
+        self.assertFalse(User.objects.filter(email=FIRST).exists())
+
+
+class LongTimeUserTests(SignUpCodeTestCase):
+    def test_who_has_signed_in_before_keeps_syncing(self):
+        user = User.objects.create_user("old", "old@example.test", last_login=timezone.now())
+        self.link(user)
+
+        self.back(READ, process="login")  # no address row: one is made, and a code is asked for
+
+        self.assertFalse(EmailAddress.objects.get(user=user).verified)
+        self.assertIn(user, iter_strava_users())
+        self.assertIn(user.pk, history_import._linked())
 
 
 class EmailSignUpTests(SignUpCodeTestCase):
@@ -230,15 +317,17 @@ class UnconfirmedImportTests(TestCase):
         cache.clear()
         self.users = {}
         for number, (name, rows) in enumerate(
-            (("unconfirmed", [False]), ("confirmed", [False, True]), ("no_address", [])), start=1
+            (("unconfirmed", [False]), ("confirmed", [False, True]), ("no_address", []), ("long_time", [False])),
+            start=1,
         ):
-            user = self.users[name] = User.objects.create_user(name)
+            last_login = timezone.now() if name == "long_time" else None
+            user = self.users[name] = User.objects.create_user(name, last_login=last_login)
             SocialAccount.objects.create(user=user, provider="strava", uid=str(number))
             for row, verified in enumerate(rows):
                 EmailAddress.objects.create(user=user, email=f"{name}{row}@example.test", verified=verified)
 
     def expected(self):
-        return {self.users["confirmed"].pk, self.users["no_address"].pk}
+        return {self.users[name].pk for name in ("confirmed", "no_address", "long_time")}
 
     def test_the_sweep(self):
         self.assertEqual({user.pk for user in iter_strava_users()}, self.expected())
@@ -249,7 +338,7 @@ class UnconfirmedImportTests(TestCase):
     @override_settings(**WEBHOOK)
     def test_the_webhook(self):
         with mock.patch.object(sync_strava_activity_task, "apply_async") as queued:
-            for owner in (1, 2, 3):
+            for owner in (1, 2, 3, 4):
                 body = json.dumps(event(object_id=100 + owner, owner_id=owner))
                 response = self.client.post(URL, body, content_type="application/json")
                 self.assertEqual(response.status_code, 200)

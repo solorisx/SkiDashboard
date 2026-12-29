@@ -175,7 +175,7 @@ class AccountPageTests(TestCase):
         self.assertEqual(inputs["code"]["autocomplete"], "one-time-code")
         self.assertContains(response, "new@example.com")
         self.assertContains(response, "Use a different address")
-        self.assertNotContains(response, "<details open>")
+        self.assertContains(response, "You have 15 minutes")
 
         wrong = self.assert_page(self.client.post(url, {"code": "x"}), "Enter the code")
         self.assert_errors_are_tied_to_fields(wrong)

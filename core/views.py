@@ -32,14 +32,16 @@ from cost import calculator
 from django.contrib.auth.mixins import LoginRequiredMixin
 from django.contrib import messages
 from django.contrib.auth import logout
+from django.contrib.auth.models import User
 from django.urls import reverse
 from django.utils.crypto import get_random_string
 from django.utils import translation
 from django.utils.translation import gettext as _
 from django.utils.translation import ngettext
-from django.views.generic import FormView, View
+from django.views.generic import View
 from django.views.decorators.csrf import csrf_exempt
 from django.http import JsonResponse
+from allauth.account import app_settings as account_settings
 from allauth.account.models import EmailAddress
 from allauth.account.views import ConfirmEmailVerificationCodeView, LogoutView
 from allauth.socialaccount.models import SocialAccount
@@ -252,18 +254,40 @@ def clear_device(response):
     return response
 
 
+def _delete_unused_sign_up(user_id):
+    """Delete an account that was signed up and never used; any other stays."""
+    unused = User.objects.filter(pk=user_id, last_login=None, is_staff=False, is_superuser=False, activity=None)
+    if not unused.exclude(emailaddress__verified=True).exclude(userprofile__is_premium=True).exists():
+        return
+    try:
+        delete_account(user_id)  # without a call to Strava: they connect again when they sign up
+    except OperationalError as exc:
+        if not is_busy(exc):
+            raise
+        logger.warning("Account of user %s not deleted: %s", user_id, type(exc).__name__)
+        return
+    try:
+        clean_up_deleted_user.delay(user_id)
+    except Exception as exc:
+        logger.warning("Clean-up of user %s not queued: %s", user_id, type(exc).__name__)
+
+
 class ConfirmCodeView(ConfirmEmailVerificationCodeView):
-    """allauth 65.23.4's page for the code, with two gaps of its form for another address closed."""
+    """allauth's page for the code, saying how long there is, and with a way back to signing up."""
 
-    def get_form_kwargs(self):
-        kwargs = super().get_form_kwargs()
-        if self._action == "change":
-            kwargs["email"] = self._process.email  # without it, the same address is taken for somebody else's
-        return kwargs
+    def post(self, request, *args, **kwargs):
+        if request.POST.get("action") != "restart" or request.user.is_authenticated:
+            return super().post(request, *args, **kwargs)
+        # The account of this browser's own sign-up or sign-in; there is none where only the mail said so
+        if self._process.user:
+            _delete_unused_sign_up(self._process.user.pk)
+        request.session.flush()
+        return redirect("account_signup")
 
-    def _change_form_invalid(self, form):
-        """allauth calls this for a refused address and does not have it."""
-        return FormView.form_invalid(self, form)
+    def get_context_data(self, **kwargs):
+        context = super().get_context_data(**kwargs)
+        context["minutes"] = account_settings.EMAIL_VERIFICATION_BY_CODE_TIMEOUT // 60
+        return context
 
 
 class SignOutView(LogoutView):

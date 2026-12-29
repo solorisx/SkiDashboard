@@ -891,7 +891,7 @@ Sessions are in the database (`django_session`) and are valid for 14 days after 
 
 ### Confirming an address
 
-A code from the mail, typed in on the page of the same browser (`ACCOUNT_EMAIL_VERIFICATION_BY_CODE_ENABLED`). It works for 15 minutes; after that, or in another browser, signing in again sends a new one. A Strava account linked at sign-up is imported when the code is in (`core/account_adapter.py`). Until then the sweep, the history import and the webhook leave the user out (`activities.sources.unconfirmed_users`).
+A code from the mail, typed in on the page of the same browser (`ACCOUNT_EMAIL_VERIFICATION_BY_CODE_ENABLED`). It works for 15 minutes; after that, or in another browser, signing in again sends a new one. A Strava account linked at sign-up is imported when the code is in (`core/account_adapter.py`). Until then the sweep, the history import and the webhook leave out users who never signed in (`activities.sources.unconfirmed_users`). "Use a different address" leads back to signing up and removes the account if it was never used (`core/views.py`).
 
 ### A user without access to their mailbox
 
