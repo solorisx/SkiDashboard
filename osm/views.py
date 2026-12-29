@@ -87,6 +87,14 @@ def sync_osm(request):
     # The cache may have dropped the status; the ways still show when they were last imported
     ways_verified_on = None if last_success else Way.objects.aggregate(latest=Max("verified_on"))["latest"]
 
+    changes, changes_failed = None, False
+    try:
+        with transaction.atomic():  # a failed query must not break those of the rest of the page
+            changes = import_changes.changes()
+    except Exception:
+        logger.exception("Could not work out the changes of the last import")
+        changes_failed = True
+
     return render(
         request,
         "admin/osm-admin.html",
@@ -100,7 +108,8 @@ def sync_osm(request):
             "import_runs": [("Last run", last_run), ("Last successful run", last_success)],
             "ways_verified_on": ways_verified_on,
             "weekly_import": _weekly_import_text(),
-            "changes": import_changes.changes(),
+            "changes": changes,
+            "changes_failed": changes_failed,
         },
     )
 

@@ -1,11 +1,11 @@
 """What the last import changed, for the OSM admin page: worked out from the dates of the lifts and pistes.
 
 ``confirm_lifts_and_pistes`` gives all of them in a file one date, so those with the newest date are in the last
-file, and those with the date before it were in the file before and not in the last one.
+file, and those with the date before it were not in it. The former import dated rows batch by batch (``history``).
 """
 
 from django.db import connection
-from django.db.models import F, Max, Q
+from django.db.models import Count, F, Max, Q
 
 from . import area_map, history
 from .models import Aerialway, LiftFilterConfig, Piste
@@ -36,20 +36,26 @@ LIMIT %s
 
 
 def changes():
-    """The changes between the last two dated imports, or None if there are not two."""
+    """The changes of the last import, or None if nothing can be said. "before" is None without removals to show."""
     lifts = Aerialway.objects.exclude(aerialway__in=LiftFilterConfig.GLOBAL_EXCLUDED_LIFT_TYPES)
     pistes = Piste.objects.all()
     last = _newest(lifts, pistes)
-    if last is None:
+    if last is None or _dated_in_batches(last, lifts, pistes):
         return None
     # A row no import dated has the time it was stored as its date
-    before = _newest(
-        *(rows.filter(verified_on__lt=last).exclude(verified_on=F("created_on")) for rows in (lifts, pistes))
-    )
+    dated = ~Q(verified_on=F("created_on"))
+    before = _newest(*(rows.filter(dated, verified_on__lt=last) for rows in (lifts, pistes)))
+    since = last - history.SPREAD
     if before is None:
-        return None
-    new = Q(verified_on=last, created_on__gt=before)
-    removed = Q(verified_on=before)
+        # Without rows older than that, this was the first import
+        if not any(rows.filter(verified_on=last, created_on__lte=since).exists() for rows in (lifts, pistes)):
+            return None
+        removed = Q(pk__in=[])
+    else:
+        since = max(since, before)
+        # ``before`` may be one batch of many. A lift that came back has its own date twice, so those at it all count
+        removed = Q(verified_on__gt=before - history.SPREAD, verified_on__lte=before) & (Q(verified_on=before) | dated)
+    new = Q(verified_on=last, created_on__gt=since)
     pistes = pistes.filter(piste_type__in=PISTE_TYPES)
     return {
         "before": before,
@@ -57,6 +63,17 @@ def changes():
         "lifts": _lift_changes(lifts.filter(new), lifts.filter(removed)),
         "pistes": _piste_changes(pistes.filter(new), pistes.filter(removed)),
     }
+
+
+def _dated_in_batches(last, *querysets):
+    """Whether fewer than half of the rows dated within SPREAD up to ``last`` hold exactly it."""
+    counts = [
+        rows.filter(verified_on__gt=last - history.SPREAD).aggregate(
+            all=Count("pk"), at_last=Count("pk", filter=Q(verified_on=last))
+        )
+        for rows in querysets
+    ]
+    return sum(count["at_last"] for count in counts) * 2 < sum(count["all"] for count in counts)
 
 
 def _newest(*querysets):

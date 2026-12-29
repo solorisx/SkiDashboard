@@ -45,7 +45,11 @@
 <!-- What the last import changed -->
 <div style="margin-bottom: 20px;">
 {% if changes %}
+    {% if changes.before %}
     <h2>Changes from the import of {{ changes.before|date:"Y-m-d H:i T" }} to that of {{ changes.last|date:"Y-m-d H:i T" }}</h2>
+    {% else %}
+    <h2>Changes of the import of {{ changes.last|date:"Y-m-d H:i T" }}</h2>
+    {% endif %}
     <h3>Lifts</h3>
     <p>{% for part in changes.lifts.lists %}{% if forloop.first %}{{ part.label }}{% else %}{{ part.label|lower }}{% endif %}: {{ part.count }}, {% endfor %}drawn again: {{ changes.lifts.drawn_again }}</p>
     {% for part in changes.lifts.lists %}
@@ -81,7 +85,7 @@
         <thead><tr><th>Ski area</th><th>New</th><th>Removed</th></tr></thead>
         <tbody>
         {% for name, new, removed in changes.pistes.areas %}
-        <tr><td>{{ name }}</td><td>{{ new }}</td><td>{{ removed }}</td></tr>
+        <tr><td>{{ name|default:"–" }}</td><td>{{ new }}</td><td>{{ removed }}</td></tr>
         {% endfor %}
         </tbody>
     </table>
@@ -91,7 +95,7 @@
     {% endif %}
 {% else %}
     <h2>Changes of the last import</h2>
-    <p>Nothing to compare with yet.</p>
+    <p>{% if changes_failed %}Could not be worked out.{% else %}Nothing to compare with yet.{% endif %}</p>
 {% endif %}
 </div>
 

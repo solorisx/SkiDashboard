@@ -113,15 +113,55 @@ class ChangeTests(PageTestCase):
         self.assertContains(response, "New: 2, removed: 2, drawn again: 1")
         self.assertContains(response, 'href="https://www.openstreetmap.org/way/14"')
 
-    def test_a_third_import_of_the_same_file_changes_nothing(self):
+    def test_a_third_import_of_the_same_file_within_a_day_changes_nothing(self):
         self.two_imports()
-        age(timedelta(days=7))
+        age(timedelta(hours=3))
         before = import_changes.changes()["before"]
 
         import_file(SECOND)
 
         self.assertEqual(summary(), CHANGED)
         self.assertEqual(import_changes.changes()["before"], before)
+
+    def test_a_later_import_that_removes_nothing_does_not_repeat_the_new_ones(self):
+        self.two_imports()
+        age(timedelta(days=7))
+
+        import_file(SECOND)
+
+        # Accepted: a redrawn one then counts as removed
+        self.assertEqual(summary(), ([], ["Gone", "Old chair", "Redrawn"], 0, 0, 1))
+
+    def test_two_imports_within_a_day_count_together_as_the_one_before(self):
+        import_file({**STAYS, 1: lift("One", 1), 2: lift("Two", 2)})
+        age(timedelta(hours=3))
+        import_file({**STAYS, 2: lift("Two", 2)})
+        age(timedelta(hours=3))
+
+        import_file(STAYS)
+
+        self.assertEqual(summary(), ([], ["One", "Two"], 0, 0, 0))
+
+    def test_only_the_new_ones_after_imports_that_removed_nothing(self):
+        import_file(STAYS)
+        age(timedelta(days=7))
+
+        import_file({**STAYS, 1: lift("Added", 1), 2: run(2)})
+
+        self.assertIsNone(import_changes.changes()["before"])
+        self.assertEqual(summary(), (["Added"], [], 0, 1, 0))
+        self.assertContains(self.page(), "Changes of the import of ")
+
+    def test_an_error_leaves_the_rest_of_the_page(self):
+        self.two_imports()
+
+        with mock.patch.object(import_changes, "_LIFT_AREAS_SQL", "SELECT nothing {covered}"):
+            with self.assertLogs("core", "ERROR"):
+                response = self.page()
+
+        self.assertContains(response, "Could not be worked out.")
+        self.assertContains(response, "Database Overview")
+        self.assertContains(response, "downhill")
 
     def test_a_failed_unconfirmed_or_running_import_changes_nothing(self):
         self.two_imports()
@@ -179,6 +219,36 @@ class ChangeTests(PageTestCase):
 
         self.assertEqual(summary(), ([], [], 0, 0, 1))
         self.assertContains(self.page(), "<p>None</p>", count=3)
+
+
+class FormerImportTests(PageTestCase):
+    """Rows as the former import left them: dated batch by batch, then an import of the present kind."""
+
+    def setUp(self):
+        former = {**STAYS, 1: lift("Gone early", 1), 2: lift("Gone late", 2), 3: lift("Redrawn", 3), 4: run(4)}
+        former.update({5: run(5), 6: lift("Late batch", 6)})
+        import_file(former)
+        age(timedelta(days=30))
+        self.start = Piste.objects.first().verified_on + timedelta(days=23)
+        # {hours after the start: ways}; the rest of STAYS is spread over four batches
+        batches = {0: [1, 3, 4], 1: [2, 5], 2: [6]}
+        for hour in range(4):
+            batches.setdefault(hour, []).extend(way for way in STAYS if way % 4 == hour)
+        for hour, ways in batches.items():
+            for model in (Aerialway, Piste):
+                model.objects.filter(way__osm_id__in=ways).update(verified_on=self.start + timedelta(hours=hour))
+        Aerialway.objects.filter(way__osm_id=6).update(created_on=self.start + timedelta(minutes=90))
+
+    def test_nothing_while_the_last_import_is_dated_in_batches(self):
+        self.assertIsNone(import_changes.changes())
+        self.assertContains(self.page(), "Nothing to compare with yet.")
+
+    def test_the_import_after_it(self):
+        import_file({**STAYS, 6: lift("Late batch", 6), 13: lift("Redrawn", 3), 14: lift("Added", 14)})
+        # As if the batch of "Late batch" was the last with anything gone
+        Aerialway.objects.filter(way__osm_id=2).update(verified_on=self.start + timedelta(hours=1))
+
+        self.assertEqual(summary(), (["Added"], ["Gone early", "Gone late"], 1, 0, 2))
 
 
 class ListTests(PageTestCase):
