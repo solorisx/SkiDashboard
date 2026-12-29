@@ -42,6 +42,63 @@
     </table>
 </div>
 
+<!-- What the last import changed -->
+<div style="margin-bottom: 20px;">
+{% if changes %}
+    {% if changes.before %}
+    <h2>Changes from the import of {{ changes.before|date:"Y-m-d H:i T" }} to that of {{ changes.last|date:"Y-m-d H:i T" }}</h2>
+    {% else %}
+    <h2>Changes of the import of {{ changes.last|date:"Y-m-d H:i T" }}</h2>
+    {% endif %}
+    <h3>Lifts</h3>
+    <p>{% for part in changes.lifts.lists %}{% if forloop.first %}{{ part.label }}{% else %}{{ part.label|lower }}{% endif %}: {{ part.count }}, {% endfor %}drawn again: {{ changes.lifts.drawn_again }}</p>
+    {% for part in changes.lifts.lists %}
+    <h4>{{ part.label }} lifts</h4>
+    {% if part.rows %}
+    <div style="overflow-x: auto;">
+    <table style="width: 100%;">
+        <thead><tr><th>Name</th><th>Type</th><th>Ski area</th><th>OSM</th></tr></thead>
+        <tbody>
+        {% for lift in part.rows %}
+        <tr>
+            <td>{{ lift.name|default:"(no name)" }}</td>
+            <td>{{ lift.aerialway }}</td>
+            <td>{{ lift.area|default:"–" }}</td>
+            <td>{% if lift.url %}<a href="{{ lift.url }}" target="_blank" rel="noopener">way</a>{% else %}–{% endif %}</td>
+        </tr>
+        {% endfor %}
+        </tbody>
+    </table>
+    </div>
+    {% if part.more %}<p>and {{ part.more }} more</p>{% endif %}
+    {% else %}
+    <p>None</p>
+    {% endif %}
+    {% endfor %}
+    <h3>Pistes (downhill, connection)</h3>
+    <p>New: {{ changes.pistes.new }}, removed: {{ changes.pistes.removed }}</p>
+    <p>Those drawn again or split count as both.</p>
+    <h4>Ski areas with the most new and removed pistes</h4>
+    {% if changes.pistes.areas %}
+    <div style="overflow-x: auto;">
+    <table style="width: 100%;">
+        <thead><tr><th>Ski area</th><th>New</th><th>Removed</th></tr></thead>
+        <tbody>
+        {% for name, new, removed in changes.pistes.areas %}
+        <tr><td>{{ name|default:"–" }}</td><td>{{ new }}</td><td>{{ removed }}</td></tr>
+        {% endfor %}
+        </tbody>
+    </table>
+    </div>
+    {% else %}
+    <p>None</p>
+    {% endif %}
+{% else %}
+    <h2>Changes of the last import</h2>
+    <p>{% if changes_failed %}Could not be worked out.{% else %}Nothing to compare with yet.{% endif %}</p>
+{% endif %}
+</div>
+
 <!-- Database Overview Section -->
 <div style="background: #f8f9fa; padding: 15px; margin-bottom: 20px; border-radius: 5px;">
     <h2>Database Overview</h2>
@@ -152,6 +209,7 @@
 <h2>Generate piste geometry</h2>
 <div style="background: #fff3cd; padding: 10px; margin-bottom: 10px; border-radius: 5px; border: 1px solid #ffc107;">
     <strong>⚠️ Note:</strong> This will generate geometry for pistes that don't have it by calling <code>Piste.update_geometry()</code>.
+    <br>This runs by itself after every import; the button is for repairs only.
     {% if db_stats.pistes_without_geom > 0 %}
     <br><strong style="color: #d32f2f;">{{ db_stats.pistes_without_geom }} pistes currently need geometry.</strong>
     {% else %}
@@ -169,6 +227,7 @@
 <div style="background: #fff3cd; padding: 10px; margin-bottom: 10px; border-radius: 5px; border: 1px solid #ffc107;">
     <strong>&#9888;&#65039; Note:</strong> This creates bottom and top station nodes from the first and last
     nodes of each aerial way that has no existing station associations.
+    <br>This runs by itself after every import; the button is for repairs only.
     {% if db_stats.aerialways_without_stations > 0 %}
     <br><strong style="color: #d32f2f;">{{ db_stats.aerialways_without_stations }} aerialway(s) currently have no stations.</strong>
     {% else %}
