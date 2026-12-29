@@ -102,7 +102,7 @@ During OSM parsing, if an aerialway way has no associated station nodes, station
 - All maps get their base layer from `static/js/map-tiles.js` (`SlopelogMap.addBaseLayer(map)`); never hard-code a tile URL
 - `MAP_TILE_ATTRIBUTION` is inserted as HTML: it must never come from user input. If a CSP is ever added, `img-src` must allow the `MAP_TILE_URL` host
 - Email-based authentication (no username/password login)
-- Spam signup protection: optional Cloudflare Turnstile check (`core/signup_forms.py`, fails open only if Cloudflare is unreachable), allauth honeypot field (`website`), signup rate limit `5/h/ip` (client IP taken from the proxy-appended `X-Forwarded-For` entry), and a daily `core.tasks.purge_unverified_users` task that deletes accounts older than `UNVERIFIED_USER_RETENTION_DAYS` (default 7) with no verified email, no Strava link and no activities
+- Spam signup protection: optional Cloudflare Turnstile check (`core/signup_forms.py`, fails open only if Cloudflare is unreachable), allauth honeypot field (`website`), signup rate limit `5/h/ip` (client IP taken from the proxy-appended `X-Forwarded-For` entry), and daily `core.tasks.purge_unverified_users` deletes accounts over `UNVERIFIED_USER_RETENTION_DAYS` (default 7) old with no verified email or activities: no Strava link, or Strava and never signed in
 - OAuth with Strava (django-allauth)
 - CSRF protection enabled
 - Proxy SSL headers for HTTPS

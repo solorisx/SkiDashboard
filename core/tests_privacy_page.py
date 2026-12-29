@@ -47,9 +47,9 @@ SWITCHES_ON = {
 
 # English, German, French
 DATE = (
-    "Last changed: 27 December 2026",
-    "Zuletzt geändert: 27. Dezember 2026",
-    "Dernière modification : 27 décembre 2026",
+    "Last changed: 29 December 2026",
+    "Zuletzt geändert: 29. Dezember 2026",
+    "Dernière modification : 29 décembre 2026",
 )
 DOWNLOAD = (
     "You can download your data, with your original uploads (without some recording details, uploads above 10 MB on "
@@ -209,7 +209,7 @@ POLAR_DISCONNECTED = (
     "les réglages de la nouvelle application. Pour retirer aussi l’accès chez Polar, utilisez votre compte Polar.",
 )
 WE = (r"\b(we|us|our)\b", r"\b(wir|uns|unser\w*)\b", r"\b(nous|notre|nos)\b")
-WORDS = (800, 860, 1000)
+WORDS = (810, 860, 1010)
 
 
 class _Page(HTMLParser):

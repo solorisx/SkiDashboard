@@ -21,7 +21,7 @@ FIRST = {
     "fr": "Ceci est une traduction. Si elle diffère du texte anglais, c’est le texte anglais qui fait foi.",
 }
 DATES = {
-    "privacy": ("27 December 2026", "27. Dezember 2026", "27 décembre 2026"),
+    "privacy": ("29 December 2026", "29. Dezember 2026", "29 décembre 2026"),
     "terms": ("26 December 2026", "26. Dezember 2026", "26 décembre 2026"),
 }
 PARTS = re.compile(r"<(h[1-6]|p|li|ul|ol|table|strong)\b")

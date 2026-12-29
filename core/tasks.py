@@ -5,6 +5,7 @@ import logging
 import re
 import smtplib
 import traceback
+from time import monotonic
 
 try:
     from anymail.exceptions import AnymailError
@@ -180,33 +181,77 @@ def send_premium_expiry_reminders():
         logger.info(f"Queued 7-day expiry reminder for user {profile.user_id}")
 
 
+# Each of these calls Strava
+UNCONFIRMED_SIGN_UPS_PER_RUN = 20
+
+
 @shared_task
 def purge_unverified_users():
-    """Daily task: delete stale spam-like accounts.
+    """Daily task: delete sign-ups that were never confirmed.
 
-    Removes accounts older than UNVERIFIED_USER_RETENTION_DAYS that never verified an email address,
-    never linked Strava and have no activities. Staff, superusers and premium users are kept.
+    Takes accounts older than UNVERIFIED_USER_RETENTION_DAYS that have no verified email address and no activities:
+    those without a Strava link, and Strava sign-ups that have an address and never signed in. At most
+    UNCONFIRMED_SIGN_UPS_PER_RUN of the latter go in one run, each like a deleted account, which disconnects Strava.
+    Staff, superusers and premium users are kept.
     """
     from django.conf import settings
     from django.contrib.auth.models import User
     from django.utils import timezone
 
     cutoff = timezone.now() - timedelta(days=settings.UNVERIFIED_USER_RETENTION_DAYS)
-    stale = (
-        User.objects.filter(
-            date_joined__lt=cutoff,
-            is_staff=False,
-            is_superuser=False,
-            activity__isnull=True,
-            socialaccount__isnull=True,
-        )
+    unconfirmed = (
+        User.objects.filter(date_joined__lt=cutoff, is_staff=False, is_superuser=False, activity__isnull=True)
         .exclude(emailaddress__verified=True)
         .exclude(userprofile__is_premium=True)
     )
+    stale = unconfirmed.filter(socialaccount__isnull=True)
 
     deleted, _ = User.objects.filter(pk__in=list(stale.values_list("pk", flat=True))).delete()
     logger.info(f"Purged unverified users older than {settings.UNVERIFIED_USER_RETENTION_DAYS} days ({deleted} rows)")
+    _purge_strava_sign_ups(unconfirmed)
     return deleted
+
+
+def _purge_strava_sign_ups(unconfirmed):
+    """Delete the oldest of the ``unconfirmed`` users who signed up through Strava and never signed in."""
+    from allauth.account.models import EmailAddress
+    from allauth.socialaccount.models import SocialAccount
+    from django.db import OperationalError
+    from django.db.models import Exists, OuterRef
+
+    from core.account_deletion import delete_account, disconnect_strava, is_busy
+
+    sign_ups = unconfirmed.filter(
+        Exists(SocialAccount.objects.filter(user_id=OuterRef("pk"), provider="strava")),
+        Exists(EmailAddress.objects.filter(user_id=OuterRef("pk"))),
+        last_login__isnull=True,
+    )
+    user_ids = list(sign_ups.order_by("date_joined", "pk").values_list("pk", flat=True))
+    count = 0
+    for user_id in user_ids[:UNCONFIRMED_SIGN_UPS_PER_RUN]:
+        try:
+            # Again: the user may have confirmed or signed in since the list was made
+            if not sign_ups.filter(pk=user_id).exists():
+                continue
+            started = monotonic()
+            link = delete_account(user_id)
+            if link is None:
+                continue
+            count += 1
+            disconnect_strava(user_id, link, started)
+            try:
+                clean_up_deleted_user.delay(user_id)
+            except Exception as exc:
+                logger.warning("Clean-up of user %s not queued: %s", user_id, type(exc).__name__)
+        except Exception as exc:
+            busy = isinstance(exc, OperationalError) and is_busy(exc)
+            logger.log(
+                logging.WARNING if busy else logging.ERROR,
+                "Purge of the Strava sign-up of user %s failed: %s",
+                user_id,
+                type(exc).__name__,
+            )
+    logger.info("Purged %s of %s unconfirmed Strava sign-ups", count, len(user_ids))
 
 
 @shared_task(ignore_result=True)
