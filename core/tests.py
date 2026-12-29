@@ -204,6 +204,7 @@ class SignupTurnstileTests(TestCase):
             self.signup()
         post.assert_not_called()
         self.assertTrue(User.objects.filter(email="user@example.com").exists())
+        self.client.cookies.clear()  # the form, not the way on to the code
         self.assertNotContains(self.client.get("/accounts/signup/"), "cf-turnstile")
 
     def _enabled(self):

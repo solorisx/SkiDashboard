@@ -37,7 +37,7 @@ from core.models import UserProfile
 
 from . import private_days, reprocess_campaign, strava_quota
 from .models import ActivitySource
-from .sources import find_strava_imports, ignored_external_ids, lock_user_imports
+from .sources import find_strava_imports, ignored_external_ids, lock_user_imports, unconfirmed_users
 from .sport_types import is_imported_type
 from .strava_interface import get_access_token, load_activities
 
@@ -109,7 +109,8 @@ def _allowance_used() -> bool:
 
 
 def _linked():
-    return SocialAccount.objects.filter(provider="strava").order_by("user_id").values_list("user_id", flat=True)
+    accounts = SocialAccount.objects.filter(provider="strava").exclude(user_id__in=unconfirmed_users())
+    return accounts.order_by("user_id").values_list("user_id", flat=True)
 
 
 def _available(state: Optional[dict]) -> bool:

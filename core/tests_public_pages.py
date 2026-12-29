@@ -43,8 +43,6 @@ NOT_PUBLIC = {
     "account_reset_password_from_key": "signing in: in the language of the browser",
     "account_reset_password_from_key_done": "signing in: in the language of the browser",
     "account_signup": "signing in: in the language of the browser",
-    "account_email_verification_sent": "signing in: in the language of the browser",
-    "account_confirm_email": "signing in: in the language of the browser",
     "socialaccount_login_cancelled": "signing in: in the language of the browser",
 }
 ADDRESSES = re.compile(r'\s*<link rel="(?:canonical|alternate)"[^>]*>')

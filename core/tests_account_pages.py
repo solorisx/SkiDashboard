@@ -6,7 +6,7 @@ from pathlib import Path
 from unittest import mock
 from urllib.parse import parse_qs, unquote, urlsplit
 
-from allauth.account.models import EmailAddress, EmailConfirmationHMAC
+from allauth.account.models import EmailAddress
 from allauth.socialaccount.models import SocialAccount, SocialApp
 from django.conf import settings
 from django.contrib.auth.models import AnonymousUser, User
@@ -84,6 +84,13 @@ class AccountPageTests(TestCase):
         self.assertEqual(len(tokens), len(forms) if token else 0)
         return page
 
+    def code_page(self, client=None):
+        """The page that waits for a code, after a sign-up with it."""
+        client = client or self.client
+        form = {"email": "new@example.com", "password1": PASSWORD, "password2": PASSWORD}
+        client.post(reverse("account_signup"), form)
+        return client.get(reverse("account_email_verification_sent"))
+
     def assert_errors_are_tied_to_fields(self, page):
         ids = {a.get("id") for _, a in page.elements}
         invalid = [a for a in page.all("input") if a.get("aria-invalid") == "true"]
@@ -151,24 +158,28 @@ class AccountPageTests(TestCase):
             self.client.post(url, {"email": f"a{i}@example.com", "password1": PASSWORD, "password2": PASSWORD})
         self.assert_page(self.client.post(url, {}), "Too many tries", status=429)
 
-    def test_sign_out_and_verification_sent(self, _mail):
-        self.assert_page(self.client.get(reverse("account_email_verification_sent")), "Check your inbox")
+    def test_sign_out(self, _mail):
         self.client.force_login(self.user()[0])
         page = self.assert_page(self.client.get(reverse("account_logout")), "Sign out")
         self.assertIn("_auth_user_id", self.client.session)
         self.assertEqual(page.hidden_next(), [])
 
-    def test_email_confirmation(self, _mail):
-        _, address = self.user(verified=False)
-        key = EmailConfirmationHMAC(address).key
-        self.assert_page(self.client.get(reverse("account_confirm_email", args=[key])), "Confirm email address")
-        self.assert_page(self.client.get(reverse("account_confirm_email", args=["used"])), "Link not valid")
+    def test_the_code_page(self, _mail):
+        url = reverse("account_email_verification_sent")
+        response = self.client.get(url)
+        self.assertRedirects(response, reverse("account_login"), fetch_redirect_response=False)
 
-        other = User.objects.create_user(username="other", password=PASSWORD)
-        EmailAddress.objects.create(user=other, email=address.email, verified=True)
-        with override_settings(ACCOUNT_UNIQUE_EMAIL=True):
-            response = self.client.get(reverse("account_confirm_email", args=[key]))
-        self.assert_page(response, "Unable to confirm")
+        response = self.code_page()
+        page = self.assert_page(response, "Enter the code")
+        inputs = {a.get("name"): a for a in page.all("input")}
+        self.assertEqual(inputs["code"]["autocomplete"], "one-time-code")
+        self.assertContains(response, "new@example.com")
+        self.assertContains(response, "Use a different address")
+        self.assertNotContains(response, "<details open>")
+
+        wrong = self.assert_page(self.client.post(url, {"code": "x"}), "Enter the code")
+        self.assert_errors_are_tied_to_fields(wrong)
+        self.assert_summary_takes_the_focus(wrong)
 
     def test_password_reset(self, sent):
         url = reverse("account_reset_password")
@@ -290,12 +301,12 @@ class AccountPageTests(TestCase):
         self.assertEqual(self.assert_page(response, "Sign out").hidden_next(), [])
 
     def test_other_addresses_are_in_no_link(self, _mail):
-        _, address = self.user(verified=False)
+        waiting = self.client_class()
+        self.assertEqual(self.code_page(waiting).status_code, 200)
         urls = [
             reverse("account_login"),
             reverse("account_signup"),
             reverse("account_reset_password"),
-            reverse("account_confirm_email", args=[EmailConfirmationHMAC(address).key]),
             reverse("account_email_verification_sent"),
             reverse("socialaccount_login_cancelled"),
             reverse("socialaccount_login_error"),
@@ -304,7 +315,8 @@ class AccountPageTests(TestCase):
         for url in urls:
             for other in OTHERS:
                 with self.subTest(url=url, other=other):
-                    links = Page(self.client.get(url, {"next": other})).links()
+                    client = waiting if url == reverse("account_email_verification_sent") else self.client
+                    links = Page(client.get(url, {"next": other})).links()
                     self.assertEqual([x for x in links if "example.org" in unquote(x) or "script" in unquote(x)], [])
 
     def test_other_addresses_are_never_the_way_on(self, _mail):

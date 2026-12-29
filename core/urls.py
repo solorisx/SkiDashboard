@@ -87,6 +87,9 @@ urlpatterns = [
         PasswordResetView.as_view(form_class=ConfirmedFirstResetPasswordForm),
         name="account_reset_password",
     ),
+    path(  # before allauth's
+        "accounts/confirm-email/", views.ConfirmCodeView.as_view(), name="account_email_verification_sent"
+    ),
     path("accounts/3rdparty/", closed_connections, name="socialaccount_connections"),  # before allauth's
     path("accounts/", include("allauth.urls")),
     path(  # a deletion gives nobody access: with nothing to ask for, no question

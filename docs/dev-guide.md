@@ -865,7 +865,7 @@ If a step fails, the run stops with an error and nothing is repaired by itself. 
 
 [ADR-0021](adr/0021-staff-second-factor.md). Staff (`is_staff`) need a session confirmed with a code from an authenticator app, or with a recovery code, for every page but `/accounts/`, `/app/`, `/api/v1/` and the few addresses the client also uses. `StaffSecondFactorMiddleware` (`core/middleware.py`) leads them there; the rest is `allauth.mfa`. A new page is covered by itself. The admin has no form of its own: `/admin/` leads to `/accounts/login/`, where the email address must be a confirmed one.
 
-- **Setting up:** open `/admin/`, confirm with the password or a code by email, open the app from the page (or scan, or type the key), enter its code. Download the 10 recovery codes and keep them somewhere else than on the phone. Without a password and a confirmed address, `/accounts/email/` opens instead: send the confirmation again, open its link, then `/admin/` once more. Reloading the page makes a new key: use the one it shows. Later: `/accounts/2fa/`.
+- **Setting up:** open `/admin/`, confirm with the password or a code by email, open the app from the page (or scan, or type the key), enter its code. Download the 10 recovery codes and keep them somewhere else than on the phone. Without a password and a confirmed address, `/accounts/email/` opens instead: send the confirmation again, type in the code from the mail, then `/admin/` once more. Reloading the page makes a new key: use the one it shows. Later: `/accounts/2fa/`.
 - **Another phone:** `/accounts/2fa/` → Deactivate, then set up again. That also ends the old recovery codes.
 - **New recovery codes:** `/accounts/2fa/` → Generate. The old ones end; open sessions stay.
 - **Lost phone:** sign in with a recovery code (each works once), then as for another phone.
@@ -876,7 +876,7 @@ If a step fails, the run stops with an error and nothing is repaired by itself. 
 - **"Too many failed login attempts":** 5 wrong codes within 5 minutes; wait 5 minutes. If right codes are refused, check that the phone sets its clock by itself.
 - **Switch:** `STAFF_SECOND_FACTOR=false` opens the staff pages without a code. Who has set one up is still asked at signing in, so it doesn't replace the steps above.
 - **No longer staff:** delete the person's rows too, or signing in keeps asking for a code.
-- **Local copies:** off. After `createsuperuser`, sign in with the email address; the link that confirms it is in a file in `tmp/emails/` (the worker writes it).
+- **Local copies:** off. After `createsuperuser`, sign in with the email address; the code that confirms it is in a file in `tmp/emails/` (the worker writes it).
 
 ### Sign everybody out
 
@@ -886,8 +886,12 @@ Sessions are in the database (`django_session`) and are valid for 14 days after 
   ```sql
   DELETE FROM django_session;
   ```
-- **B:** if `DJANGO_SECRET_KEY` itself may be known, set a new one on all services (web, worker, beat) and restart them. This also ends open password-reset and email-confirmation links and the unsubscribe links in mails already sent.
+- **B:** if `DJANGO_SECRET_KEY` itself may be known, set a new one on all services (web, worker, beat) and restart them. This also ends open password-reset links and the unsubscribe links in mails already sent.
 - **After restoring a backup into production:** always do A, as old sessions come back with it.
+
+### Confirming an address
+
+A code from the mail, typed in on the page of the same browser (`ACCOUNT_EMAIL_VERIFICATION_BY_CODE_ENABLED`). It works for 15 minutes; after that, or in another browser, signing in again sends a new one. A Strava account linked at sign-up is imported when the code is in (`core/account_adapter.py`). Until then the sweep, the history import and the webhook leave the user out (`activities.sources.unconfirmed_users`).
 
 ### A user without access to their mailbox
 

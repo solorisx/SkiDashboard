@@ -137,14 +137,8 @@ msgstr "Terminez la vérification anti-robot et réessayez."
 msgid "Check your inbox"
 msgstr "Consultez votre boîte de réception"
 
-msgid "We sent you an email. Follow its link to finish signing up."
-msgstr "Nous vous avons envoyé un e-mail. Ouvrez le lien qu’il contient pour terminer l’inscription."
-
 msgid "Nothing there? Look in your spam folder, check the address and wait a few minutes."
 msgstr "Rien reçu ? Regardez dans le dossier de spam, vérifiez l’adresse et attendez quelques minutes."
-
-msgid "To get the email again, sign in."
-msgstr "Pour recevoir l’e-mail à nouveau, connectez-vous."
 
 # Password
 msgid "Forgot password"
@@ -282,30 +276,17 @@ msgstr "Ajouter une adresse"
 msgid "New email address"
 msgstr "Nouvelle adresse e-mail"
 
-msgid "We send a link to confirm it."
-msgstr "Nous envoyons un lien pour la confirmer."
+msgid "Use a different address"
+msgstr "Utiliser une autre adresse"
+
+msgid "Send the code there"
+msgstr "Envoyer le code à cette adresse"
+
+msgid "We send a code to confirm it."
+msgstr "Nous envoyons un code pour la confirmer."
 
 msgid "Add address"
 msgstr "Ajouter l’adresse"
-
-msgid "Confirm email address"
-msgstr "Confirmer l’adresse e-mail"
-
-msgid "Unable to confirm"
-msgstr "Confirmation impossible"
-
-msgid "This email confirmation link expired or is invalid."
-msgstr "Ce lien de confirmation a expiré ou n’est pas valable."
-
-msgid "You can ask for a new one in your account settings."
-msgstr "Vous pouvez en demander un nouveau dans les réglages de votre compte."
-
-msgid "Manage email addresses"
-msgstr "Gérer les adresses e-mail"
-
-#, python-format
-msgid "Please confirm that <strong>%(email)s</strong> is an email address for user %(user_display)s."
-msgstr "Confirmez que <strong>%(email)s</strong> est une adresse e-mail de %(user_display)s."
 
 #, python-format
 msgid "Unable to confirm %(email)s because it is already confirmed by a different account."
@@ -1025,6 +1006,9 @@ msgstr "Si c’était vous, vous pouvez créer un compte ici :"
 
 msgid "Please Confirm Your Email Address"
 msgstr "Confirmez votre adresse e-mail"
+
+msgid "Your email verification code is listed below. Please enter it in your open browser window."
+msgstr "Voici votre code. Saisissez-le dans la fenêtre du navigateur restée ouverte."
 
 #, python-format
 msgid ""

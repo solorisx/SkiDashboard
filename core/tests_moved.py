@@ -25,7 +25,7 @@ STAYS = {
     *("account_login account_logout account_inactive account_signup account_reauthenticate account_email".split()),
     *("account_request_reauthentication_code account_confirm_reauthentication_code".split()),
     *("account_email_verification_sent account_change_password account_set_password account_reset_password".split()),
-    *("account_confirm_login_code account_confirm_email account_reset_password_from_key_done".split()),
+    *("account_confirm_login_code account_reset_password_from_key_done".split()),
     *("account_reset_password_from_key account_reset_password_done account_delete data_export strava-unlink".split()),
     *("socialaccount_login_cancelled socialaccount_login_error socialaccount_signup".split()),
     *("social/login/cancelled/ social/login/error/ social/signup/ social/connections/".split()),

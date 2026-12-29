@@ -37,11 +37,11 @@ from django.utils.crypto import get_random_string
 from django.utils import translation
 from django.utils.translation import gettext as _
 from django.utils.translation import ngettext
-from django.views.generic import View
+from django.views.generic import FormView, View
 from django.views.decorators.csrf import csrf_exempt
 from django.http import JsonResponse
 from allauth.account.models import EmailAddress
-from allauth.account.views import LogoutView
+from allauth.account.views import ConfirmEmailVerificationCodeView, LogoutView
 from allauth.socialaccount.models import SocialAccount
 
 from . import data_download, profile_settings
@@ -250,6 +250,20 @@ def clear_device(response):
     """Tell the browser to delete what the site has stored on the device: only for an answer that ended the session."""
     response["Clear-Site-Data"] = '"storage"'
     return response
+
+
+class ConfirmCodeView(ConfirmEmailVerificationCodeView):
+    """allauth 65.23.4's page for the code, with two gaps of its form for another address closed."""
+
+    def get_form_kwargs(self):
+        kwargs = super().get_form_kwargs()
+        if self._action == "change":
+            kwargs["email"] = self._process.email  # without it, the same address is taken for somebody else's
+        return kwargs
+
+    def _change_form_invalid(self, form):
+        """allauth calls this for a refused address and does not have it."""
+        return FormView.form_invalid(self, form)
 
 
 class SignOutView(LogoutView):

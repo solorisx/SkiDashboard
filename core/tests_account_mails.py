@@ -9,13 +9,14 @@ from django.contrib.auth.models import AnonymousUser, User
 from django.core.cache import cache
 from django.test import Client, RequestFactory, TestCase, override_settings
 from django.urls import reverse
-from django.utils import translation
+from django.utils import timezone, translation
 
 from core.account_adapter import AsyncEmailAccountAdapter
 from core.languages import KNOWN
 from core.models import UserProfile
 from core.tests_account_languages import ADDRESS, NEW, PASSWORD
 from core.tests_languages import live_languages
+from core.tests_sign_up_code import CODE, PAGE
 from core.tests_translations import ALLAUTH, NOT_SENT_MAILS, SENT_MAILS
 
 WELCOME = "account/email/welcome"
@@ -35,7 +36,7 @@ WORDS = {  # one of each mail, in its subject
 
 def same_links(text):
     """The links without what is new in each mail."""
-    return [re.sub(r"(confirm-email|key)/[^/]+/", r"\1/KEY/", link) for link in LINK.findall(text)]
+    return [re.sub(r"key/[^/]+/", "key/KEY/", link) for link in LINK.findall(text)]
 
 
 def lines(text):
@@ -86,11 +87,15 @@ class AccountMailTests(TestCase):
         )
         self.post("account_request_reauthentication_code", {"recipient": ADDRESS})
 
-        self.person(profile, browser, verified=False)
+        # Somebody who has been signed in before gets the other of the two confirmation mails
+        user = self.person(profile, browser, verified=False)
+        User.objects.filter(pk=user.pk).update(last_login=timezone.now())
         self.post("account_login", {"login": ADDRESS, "password": PASSWORD})
-        self.client.post(LINK.search(self.mails["account/email/email_confirmation"]["body"])[0])
+        code = CODE.search(self.mails["account/email/email_confirmation"]["body"])[0]
+        self.post(PAGE, {"code": code})
 
         User.objects.filter(email=ADDRESS).delete()
+        self.client.cookies.clear()
         cache.clear()
         self.post("account_signup", {"email": ADDRESS, "password1": NEW, "password2": NEW})
         return dict(self.mails)
@@ -133,7 +138,7 @@ class AccountMailTests(TestCase):
         self.assertEqual(SENT_MAILS & set(NOT_SENT_MAILS), set())
         self.assertFalse(app_settings.EMAIL_NOTIFICATIONS)
         self.assertFalse(app_settings.PASSWORD_RESET_BY_CODE_ENABLED)
-        self.assertFalse(app_settings.EMAIL_VERIFICATION_BY_CODE_ENABLED)
+        self.assertTrue(app_settings.EMAIL_VERIFICATION_BY_CODE_ENABLED)
 
     def test_profile_german_browser_french(self):
         with live_languages("de,fr"):

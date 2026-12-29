@@ -14,6 +14,7 @@ from django.db import OperationalError
 from django.template.loader import render_to_string
 from django.test import Client, RequestFactory, SimpleTestCase, TestCase, override_settings
 from django.urls import reverse
+from django.utils.crypto import get_random_string
 from django.views import defaults
 
 from core.models import UserProfile
@@ -173,12 +174,18 @@ class OwnerScriptTests(TestCase):
         UserProfile.objects.get_or_create(user=self.user)
         unsubscribe = reverse("summary_email_unsubscribe", args=[make_token(self.user.pk)])
         names = ("account_login", "account_signup", "account_reset_password", "account_reset_password_done")
-        pages = [*map(reverse, names), reverse("account_confirm_email", args=["used"]), unsubscribe]
+        code_page = reverse("account_email_verification_sent")
+        pages = [*map(reverse, names), unsubscribe, code_page]
         for signed_in, paths in ((False, pages), (True, [reverse("account_logout"), unsubscribe])):
             if signed_in:
                 self.client.force_login(self.user)
             for path in paths:
                 with self.subTest(path=path.replace(unsubscribe, "unsubscribe"), signed_in=signed_in):
+                    if path == code_page:
+                        value = get_random_string(20)
+                        form = {"email": "new@example.test", "password1": value, "password2": value}
+                        with mock.patch("core.tasks.send_email_async.delay"):
+                            self.client.post(reverse("account_signup"), form)
                     response = self.client.get(path)
                     self.assertTemplateUsed(response, "base/account.html")
                     html = response.content.decode()

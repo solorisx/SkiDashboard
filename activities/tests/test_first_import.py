@@ -31,6 +31,7 @@ from activities.tasks import (
 from activities.tests.test_strava_link import ANOTHER, ATHLETE, READ, FakedStrava
 from core.models import UserProfile
 from core.ratelimit import hit
+from core.tests_sign_up_code import PAGE, code_in
 
 DELAY = "activities.first_import.sync_user_activities_task.delay"
 SECRET_TEXT = "amqp://user:s3cret@broker"
@@ -53,12 +54,9 @@ class FirstImportTests(TestCase):
         account = SimpleNamespace(pk=link, provider=provider, user=self.user)
         return SimpleNamespace(account=account, user=self.user)
 
-    def send(self, signal=social_account_added, provider="strava", link=1):
-        kwargs = {"request": self.request, "sociallogin": self.login(provider, link)}
-        if signal is user_signed_up:
-            kwargs["user"] = self.user
+    def send(self, provider="strava", link=1):
         with self.captureOnCommitCallbacks(execute=True):
-            signal.send(sender=User, **kwargs)
+            social_account_added.send(sender=User, request=self.request, sociallogin=self.login(provider, link))
 
     def state(self):
         return sync_status.get(self.user.id)["state"]
@@ -70,26 +68,22 @@ class FirstImportTests(TestCase):
         self.assertEqual(self.state(), "queued")
         self.assertTrue(UserProfile.objects.filter(user=self.user).exists())
 
-    def test_strava_signup_queues_the_full_import(self):
-        with mock.patch(DELAY) as delay:
-            self.send(user_signed_up)
-        delay.assert_called_once_with(self.user.id, all=True, update=False)
-
-    def test_email_signup_queues_nothing(self):
+    def test_a_signup_alone_queues_nothing(self):
+        """The import comes with the confirmed address (core/tests_sign_up_code.py)."""
         with mock.patch(DELAY) as delay, self.captureOnCommitCallbacks(execute=True):
             user_signed_up.send(sender=User, request=self.request, user=self.user)
+            user_signed_up.send(sender=User, request=self.request, user=self.user, sociallogin=self.login())
         delay.assert_not_called()
         self.assertEqual(self.state(), "idle")
 
     def test_other_providers_queue_nothing(self):
         with mock.patch(DELAY) as delay:
             self.send(provider="google")
-            self.send(user_signed_up, provider="google")
         delay.assert_not_called()
 
     def test_a_duplicate_signal_queues_once(self):
         with mock.patch(DELAY) as delay:
-            self.send(user_signed_up)
+            self.send()
             self.send()
         delay.assert_called_once()
 
@@ -183,7 +177,7 @@ class FirstImportTests(TestCase):
     def test_a_duplicate_signal_does_not_count_towards_the_limit(self):
         with mock.patch(DELAY) as delay:
             for link in range(1, 6):
-                self.send(user_signed_up, link=link)
+                self.send(link=link)
                 self.send(link=link)
             self.assertEqual(delay.call_count, 5)
             self.assert_refused(delay, 6)
@@ -211,7 +205,11 @@ class ConnectAgainTests(FakedStrava, TestCase):
         super().setUp()
         # The receivers' own function behind the mock, so that only the task is faked
         self.queue.side_effect = first_import.queue_first_import
+        patcher = mock.patch("core.account_adapter.queue_first_import", self.queue)
+        patcher.start()
+        self.addCleanup(patcher.stop)
         self.delay = self.patch(DELAY)
+        self.mail = self.patch("core.tasks.send_email_async.delay")
         EmailAddress.objects.create(user=self.user, email=self.user.email, verified=True, primary=True)
 
     def connect(self, athlete=ATHLETE):
@@ -295,6 +293,9 @@ class ConnectAgainTests(FakedStrava, TestCase):
         with self.captureOnCommitCallbacks(execute=True):
             self.back(READ, process="login", athlete=ANOTHER)
             response = self.client.post(reverse("socialaccount_signup"), {"email": "new@example.test"})
+        self.delay.assert_not_called()
+        with self.captureOnCommitCallbacks(execute=True):
+            response = self.client.post(reverse(PAGE), {"code": code_in(self.mail)})
         self.assertEqual(response.status_code, 302)
         account = SocialAccount.objects.get(uid=str(ANOTHER))
         self.queue.assert_called_once_with(account.user, account.pk)

@@ -23,7 +23,6 @@ logger = logging.getLogger(__name__)
 TRANSLATED = frozenset(
     {
         "account_change_password",
-        "account_confirm_email",
         "account_confirm_login_code",
         "account_confirm_reauthentication_code",
         "account_delete",

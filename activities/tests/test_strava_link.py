@@ -251,6 +251,7 @@ class GrantedPermissionTests(FakedStrava, TestCase):
         for scope in (READ, "read", None):
             with self.subTest(scope=scope):
                 self.client.logout()
+                cache.clear()  # allauth's pause between two codes to one address
                 self.assertEqual(self.back(scope, process="login", refresh=200), 3)
                 # Refreshed, which shows that Strava still takes it
                 self.assertEqual(self.held(), "fresh-access")
@@ -268,6 +269,7 @@ class GrantedPermissionTests(FakedStrava, TestCase):
         for refresh in (400, 401, 500, requests.ConnectionError("gone")):
             with self.subTest(refresh=refresh):
                 self.client.logout()
+                cache.clear()  # allauth's pause between two codes to one address
                 SocialToken.objects.update(token="old-access")
                 UserProfile.objects.filter(user=self.user).update(opt_in_strava_write=True)
                 self.back(READ, process="login", refresh=refresh)
@@ -294,6 +296,7 @@ class GrantedPermissionTests(FakedStrava, TestCase):
         self.client.force_login(self.user)
         for process in ("connect", "login"):
             with self.subTest(process=process):
+                cache.clear()  # allauth's pause between two codes to one address
                 self.client.force_login(self.user)
                 SocialToken.objects.update(token="old-access")
                 UserProfile.objects.filter(user=self.user).update(opt_in_strava_write=True)
@@ -667,6 +670,7 @@ class AnotherAthleteTests(FakedStrava, TestCase):
             with self.subTest(signed_in=signed_in):
                 if not signed_in:
                     self.client.logout()
+                    cache.clear()  # allauth's pause between two codes to one address
                 response = self.back_from_login(athlete=ATHLETE)
                 self.assertNotIn(urlsplit(response["Location"]).path, [reverse(name) for name in ASK_PAGES])
         self.client.logout()
@@ -1210,6 +1214,7 @@ class LostWriteAccessTests(FakedStrava, TestCase):
         for scope in (READ, "read"):
             with self.subTest(scope=scope):
                 self.client.logout()
+                cache.clear()  # allauth's pause between two codes to one address
                 self.back(scope, process="login")
                 self.assertEqual(self.told(), [])
 
