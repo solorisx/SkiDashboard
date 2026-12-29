@@ -9,7 +9,7 @@ from django.core.cache import cache
 from django.core.exceptions import ValidationError
 from django.core.serializers import serialize
 from django.db import connection, transaction
-from django.db.models import Count, Max, Q
+from django.db.models import Count, F, Max, OuterRef, Q, Subquery
 from django.http import HttpResponseNotFound
 from django.shortcuts import get_object_or_404, redirect, render
 from django.utils.decorators import method_decorator
@@ -19,7 +19,7 @@ from django.views.decorators.http import require_POST
 from dal import autocomplete
 
 from core.text import is_storable
-from . import import_status, network_files
+from . import import_changes, import_status, network_files
 from .forms import (
     OSMSyncForm,
     OSMFileSyncForm,
@@ -29,6 +29,7 @@ from .forms import (
 )
 from .models import (
     Aerialway,
+    LiftFilterConfig,
     Node,
     Piste,
     PisteSegment,
@@ -37,6 +38,7 @@ from .models import (
     SkiAreaNetworkMember,
     Station,
     Way,
+    WayNode,
 )
 from .osm_interface import load_osm_data
 from .tasks import (
@@ -71,10 +73,10 @@ def sync_osm(request):
         "ski_area_network_members": SkiAreaNetworkMember.objects.count(),
         "ways": Way.objects.count(),
         "pistes": Piste.objects.count(),
-        "pistes_without_geom": Piste.objects.filter(geom__isnull=True).count(),
+        "pistes_without_geom": _pistes_without_geom(),
         "pistes_by_type": pistes_by_type,
         "aerialways": Aerialway.objects.count(),
-        "aerialways_without_stations": Aerialway.objects.filter(station_nodes__isnull=True).distinct().count(),
+        "aerialways_without_stations": _aerialways_without_stations(),
         "aerialways_by_type": aerialways_by_type,
         "stations": Station.objects.count(),
         "nodes": _estimated_rows(Node),
@@ -98,8 +100,25 @@ def sync_osm(request):
             "import_runs": [("Last run", last_run), ("Last successful run", last_success)],
             "ways_verified_on": ways_verified_on,
             "weekly_import": _weekly_import_text(),
+            "changes": import_changes.changes(),
         },
     )
+
+
+def _pistes_without_geom():
+    """Without those that can't get one: a line takes two nodes."""
+    pistes = Piste.objects.filter(geom__isnull=True).annotate(node_count=Count("way__waynode"))
+    return pistes.filter(node_count__gt=1).count()
+
+
+def _aerialways_without_stations():
+    """Without those that can't get them: excluded types, and ways that end where they start."""
+    ends = WayNode.objects.filter(way=OuterRef("way")).order_by("sequence", "pk").values("node")
+    lifts = Aerialway.objects.filter(station_nodes__isnull=True).exclude(
+        aerialway__in=LiftFilterConfig.GLOBAL_EXCLUDED_LIFT_TYPES
+    )
+    lifts = lifts.annotate(first=Subquery(ends[:1]), last=Subquery(ends.reverse()[:1]))
+    return lifts.filter(first__isnull=False).exclude(first=F("last")).count()
 
 
 def _estimated_rows(model):

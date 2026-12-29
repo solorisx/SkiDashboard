@@ -222,6 +222,20 @@ def replacements(lift_ids, box):
     return found
 
 
+def drawn_again(gone_ids, new_ids):
+    """{id of a gone lift: id of a new one of the same type and ends}, each lift in one pair at most."""
+    lifts = {lift.id: lift for lift in _lifts_where("lift.id = ANY(%s)", [[*gone_ids, *new_ids]])}
+    nearby = _by_end(lifts[pk] for pk in new_ids if pk in lifts)
+    pairs, taken = {}, set()
+    for old in (lifts[pk] for pk in sorted(gone_ids) if pk in lifts):
+        for new in sorted(_with_an_end_near(old, nearby), key=lambda lift: lift.id):
+            if new.id not in taken and new.aerialway == old.aerialway and _same_ends(old, new):
+                pairs[old.id] = new.id
+                taken.add(new.id)
+                break
+    return pairs
+
+
 class _Lift(NamedTuple):
     id: int
     aerialway: str
