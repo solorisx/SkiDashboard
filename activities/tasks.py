@@ -18,6 +18,7 @@ from .sources import (
     ignored_external_ids,
     is_ignored,
     lock_user_imports,
+    unconfirmed_users,
 )
 import functools
 import logging
@@ -56,12 +57,12 @@ logger = logging.getLogger(__name__)
 
 def iter_strava_users():
     """
-    Return all users who have an active Strava SocialAccount.
+    Return all users who have an active Strava SocialAccount, without unconfirmed sign-ups.
     Provider name is 'strava' (per django-allauth setup).
     """
     strava_accounts = SocialAccount.objects.filter(provider="strava")
     user_ids = strava_accounts.values_list("user_id", flat=True)
-    return User.objects.filter(id__in=user_ids)
+    return User.objects.filter(id__in=user_ids).exclude(id__in=unconfirmed_users())
 
 
 UPLOAD_SOFT_TIME_LIMIT = 180  # seconds

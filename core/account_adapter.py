@@ -3,10 +3,12 @@
 import logging
 from allauth.account.adapter import DefaultAccountAdapter
 from allauth.account.models import EmailAddress
+from allauth.socialaccount.models import SocialAccount
 from django.template.loader import render_to_string
 from django.conf import settings
 from django.utils import translation
 
+from activities.first_import import queue_first_import
 from core.languages import language_of
 
 logger = logging.getLogger(__name__)
@@ -123,7 +125,8 @@ class AsyncEmailAccountAdapter(DefaultAccountAdapter):
 
     def confirm_email(self, request, email_address):
         """
-        Confirm the address. The account's first confirmed address also gets the welcome email.
+        Confirm the address. The account's first confirmed address also gets the welcome email, and a Strava account
+        linked at sign-up gets its first import.
         """
         user = email_address.user
         # Ask before the parent runs: when an address is changed, allauth removes the old one
@@ -132,6 +135,10 @@ class AsyncEmailAccountAdapter(DefaultAccountAdapter):
         confirmed = super().confirm_email(request, email_address)
 
         if confirmed and first:
+            account = SocialAccount.objects.filter(user=user, provider="strava").first()
+            if account:
+                queue_first_import(user, account.pk)
+
             logger.info(f"Sending welcome email to user {user.pk}")
             context = {
                 "user": user,

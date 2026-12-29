@@ -21,6 +21,7 @@ from core.confirm_first import question
 from core.models import DataDownload, UserProfile
 from core.ratelimit import hit
 from core.tests_account_pages import Page
+from core.tests_sign_up_code import PAGE, code_in as sign_up_code_in
 from core.tests_strava_signin import _response
 
 PASSWORD = get_random_string(20)  # made up for each run
@@ -136,7 +137,9 @@ class ConfirmFirstTests(TestCase):
         EmailAddress.objects.create(user=user, email=SECOND, verified=True)
         self.confirm_by_password(reverse("account_email"))
         self.email(action_add="", email=OTHER)
-        self.assertIn((OTHER, False, False), self.addresses())
+        self.client.post(reverse(PAGE), {"code": sign_up_code_in(sent, OTHER)})
+        self.assertIn((OTHER, True, False), self.addresses())
+        EmailAddress.objects.filter(email=OTHER).update(verified=False)
         sent.reset_mock()
         cache.clear()  # the adapter's pause between two confirmation mails
         self.email(action_send="", email=OTHER)
@@ -155,6 +158,7 @@ class ConfirmFirstTests(TestCase):
         self.assertNotIn(OTHER, str(dict(self.client.session)))
         self.confirm_by_password(parse_qs(urlsplit(response["Location"]).query)["next"][0])
         self.assertEqual(self.addresses(), before)
+        sent.assert_not_called()
 
     def kept_request(self):
         """A POST as allauth keeps one, for the view the question leads back to."""
@@ -167,20 +171,20 @@ class ConfirmFirstTests(TestCase):
         session.save()
         self.assertIn(reauthentication.STATE_SESSION_KEY, self.client.session)
 
-    def test_a_request_kept_before_is_dropped(self, _sent):
+    def test_a_request_kept_before_is_dropped(self, sent):
         self.sign_in()
         self.kept_request()
         self.email(action_add="", email=OTHER)
         self.assertNotIn(reauthentication.STATE_SESSION_KEY, self.client.session)
         self.confirm_by_password(reverse("account_email"))
-        self.assertEqual(len(self.addresses()), 1)
+        sent.assert_not_called()
 
-    def test_allauth_still_runs_what_it_keeps(self, _sent):
+    def test_allauth_still_runs_what_it_keeps(self, sent):
         """What the two tests above rely on. If this fails, allauth has moved: look at core/confirm_first.py again."""
         self.sign_in()
         self.kept_request()
         self.client.post(reverse("account_reauthenticate"), {"password": PASSWORD, "next": reverse("account_email")})
-        self.assertEqual(len(self.addresses()), 2)
+        self.assertEqual(sent.call_args.kwargs["to_emails"], [OTHER])
 
     # ── The ways to answer ──
 
@@ -194,7 +198,7 @@ class ConfirmFirstTests(TestCase):
         self.assertEqual(parse_qs(urlsplit(other).query)["next"], [back])
         self.confirm(sent, back)
         self.email(action_add="", email=OTHER)
-        self.assertEqual(len(self.addresses()), 2)
+        self.assertEqual(sent.call_args.kwargs["to_emails"], [OTHER])
 
     def test_wrong_password(self, _sent):
         self.sign_in()
@@ -225,16 +229,16 @@ class ConfirmFirstTests(TestCase):
             self.assertEqual(urlsplit(response["Location"]).path, request)
         self.assert_asked(self.client.get(set_password), "account_request_reauthentication_code", set_password)
 
-    def test_it_asks_again_after_five_minutes(self, _sent):
+    def test_it_asks_again_after_five_minutes(self, sent):
         self.sign_in()
         self.confirm_by_password(reverse("account_email"))
         with self.later(290):
             self.email(action_add="", email=OTHER)
-        self.assertEqual(len(self.addresses()), 2)
+        self.assertEqual(sent.call_args.kwargs["to_emails"], [OTHER])
         with self.later(310):
-            response = self.email(action_remove="", email=OTHER)
+            response = self.email(action_remove="", email=ADDRESS)
         self.assert_asked(response, "account_reauthenticate", reverse("account_email"))
-        self.assertEqual(len(self.addresses()), 2)
+        self.assertEqual(len(self.addresses()), 1)
 
     def test_a_sign_in_is_not_an_answer(self, _sent):
         self.sign_in()

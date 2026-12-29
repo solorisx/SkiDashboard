@@ -1,7 +1,6 @@
 import logging
 import threading
 
-from allauth.account.signals import user_signed_up
 from allauth.socialaccount.models import SocialAccount
 from allauth.socialaccount.signals import pre_social_login, social_account_added, social_account_updated
 from celery.exceptions import SoftTimeLimitExceeded
@@ -165,10 +164,3 @@ def import_private_days_once_switched_on(sender, request, sociallogin, **kwargs)
 def note_strava_signup_without_reading(sender, request, sociallogin, **kwargs):
     if sociallogin.account.provider == "strava":
         note_unread_signup(request, sociallogin)
-
-
-@receiver(user_signed_up)
-def import_history_on_strava_signup(sender, request, user, sociallogin=None, **kwargs):
-    # Email signups send no sociallogin
-    if sociallogin is not None and sociallogin.account.provider == "strava":
-        queue_first_import(user, sociallogin.account.pk)

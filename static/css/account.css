@@ -147,6 +147,7 @@ h2 { margin: 1.5rem 0 0.75rem; padding-top: 1rem; font-size: 1.125rem; border-to
 /* A link on its own line, big enough for a finger */
 .more { display: flex; align-items: center; justify-content: center; min-height: 2.75rem; text-align: center; }
 .card .more { margin: 0.5rem 0 -0.5rem; }
+.card form + form { margin-top: 0.5rem; }
 
 .or {
     display: flex;

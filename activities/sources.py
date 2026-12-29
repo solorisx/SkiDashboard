@@ -1,11 +1,18 @@
 from datetime import datetime, timedelta
 from typing import Optional
 
+from allauth.account.models import EmailAddress
 from django.db import connection, transaction
 from django.db.models import Q
 from django.utils import timezone
 
 from activities.models import Activity, ActivitySource, IgnoredSource, UploadedFile
+
+
+def unconfirmed_users():
+    """Ids of users who never signed in and have an address with none confirmed: nothing is imported for them."""
+    unused = EmailAddress.objects.filter(user__last_login=None)
+    return unused.exclude(user__emailaddress__verified=True).values("user_id")
 
 
 def _missing_strava_sources(activity_model):

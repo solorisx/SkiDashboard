@@ -1,6 +1,5 @@
 """The welcome mail: once per account, and never in the way of confirming an address."""
 
-import re
 from unittest import mock
 
 from allauth.account.adapter import DefaultAccountAdapter
@@ -9,9 +8,11 @@ from django.contrib.auth.models import User
 from django.core.cache import cache
 from django.template.loader import render_to_string
 from django.test import TestCase, override_settings
+from django.urls import reverse
 from django.utils.crypto import get_random_string
 
 from core.account_adapter import AsyncEmailAccountAdapter
+from core.tests_sign_up_code import PAGE, code_in
 
 FIRST = "first@example.test"
 SECOND = "second@example.test"
@@ -28,14 +29,6 @@ class WelcomeMailTests(TestCase):
         subject = render_to_string("account/email/welcome_subject.txt").strip()
         return [c.kwargs["to_emails"] for c in self.delay.call_args_list if c.kwargs["subject"] == subject]
 
-    def confirmation_path(self):
-        """The path of the link in the last mail that has one."""
-        for call in reversed(self.delay.call_args_list):
-            match = re.search(r"/accounts/confirm-email/[-:\w]+/", call.kwargs["body"])
-            if match:
-                return match.group()
-        self.fail("No confirmation link was mailed")
-
     def sign_up(self, email=FIRST):
         self.post_signup(email)
         return User.objects.get(email=email)
@@ -49,15 +42,16 @@ class WelcomeMailTests(TestCase):
         self.client.post("/accounts/reauthenticate/", {"password": self.password})  # asked before an address changes
         self.client.post("/accounts/email/", {"action_add": "", "email": email})
 
+    def enter(self, code):
+        return self.client.post(reverse(PAGE), {"code": code})
+
     def confirm(self):
-        path = self.confirmation_path()
-        self.assertEqual(self.client.get(path).status_code, 200)
-        response = self.client.post(path)
+        response = self.enter(code_in(self.delay))
         self.assertEqual(response.status_code, 302)
         return response
 
-    def post_and_record(self, path):
-        """POST the link and return what the adapter's confirm_email returned."""
+    def enter_and_record(self, code):
+        """Enter the code and return what the adapter's confirm_email returned."""
         results = []
         original = AsyncEmailAccountAdapter.confirm_email
 
@@ -66,7 +60,7 @@ class WelcomeMailTests(TestCase):
             return results[-1]
 
         with mock.patch.object(AsyncEmailAccountAdapter, "confirm_email", spy):
-            self.client.post(path)
+            self.enter(code)
         return results
 
     def assertVerified(self, email, verified=True):
@@ -98,27 +92,27 @@ class WelcomeMailTests(TestCase):
         self.assertEqual(list(EmailAddress.objects.filter(user=user).values_list("email", flat=True)), [SECOND])
         self.assertEqual(self.welcome_recipients(), [[FIRST]])
 
-    def test_refused_confirmation_sends_none_and_returns_false(self):
+    def test_refused_confirmation_sends_none(self):
         self.sign_up()
-        path = self.confirmation_path()
+        code = code_in(self.delay)
         # Another account has verified the same address in the meantime
         other = User.objects.create_user("other", email=FIRST)
         EmailAddress.objects.create(user=other, email=FIRST, verified=True)
 
-        results = self.post_and_record(path)
+        self.assertEqual(self.enter(code).status_code, 200)
 
-        self.assertEqual(results, [False])
         self.assertFalse(EmailAddress.objects.exclude(user=other).get(email=FIRST).verified)
         self.assertEqual(self.welcome_recipients(), [])
 
     def test_success_returns_true(self):
         self.sign_up()
-        self.assertEqual(self.post_and_record(self.confirmation_path()), [True])
+        self.assertEqual(self.enter_and_record(code_in(self.delay)), [True])
 
     def test_queueing_failure_does_not_fail_the_page(self):
         self.sign_up()
-        usual = self.client.post(self.confirmation_path()).url
+        usual = self.confirm().url
         User.objects.all().delete()
+        self.client.cookies.clear()
         cache.clear()
 
         self.sign_up()
@@ -136,10 +130,10 @@ class WelcomeMailTests(TestCase):
 
     def test_failure_of_the_confirmation_itself_is_not_caught(self):
         self.sign_up()
-        path = self.confirmation_path()
+        code = code_in(self.delay)
         with mock.patch.object(DefaultAccountAdapter, "confirm_email", side_effect=RuntimeError("boom")):
             with self.assertRaises(RuntimeError):
-                self.client.post(path)
+                self.enter(code)
         self.assertEqual(self.welcome_recipients(), [])
 
     def test_confirmation_mail_still_raises_if_it_cannot_be_queued(self):

@@ -17,7 +17,7 @@ from django.views.decorators.csrf import csrf_exempt
 from django.views.decorators.http import require_http_methods
 
 from ..models import ActivitySource
-from ..sources import find_strava_import, is_ignored
+from ..sources import find_strava_import, is_ignored, unconfirmed_users
 from ..sport_types import is_imported_type
 from ..tasks import (
     delete_strava_activity_task,
@@ -172,6 +172,9 @@ def _handle_webhook_payload(request):
 
     if event["object_type"] == "athlete":
         return _handle_deauthorization(user, event)
+    if unconfirmed_users().filter(user=user).exists():
+        logger.info(f"Skipping Strava event for unconfirmed user {user.id}.")
+        return HttpResponse("OK")
     if event["aspect_type"] == "update":
         return _handle_activity_update(user, event)
     if event["aspect_type"] == "create":

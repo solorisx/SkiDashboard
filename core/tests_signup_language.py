@@ -20,7 +20,7 @@ GERMAN = "de-CH,de;q=0.9,en;q=0.5"
 
 
 @mock.patch("core.tasks.send_email_async.delay")
-@mock.patch("activities.signals.queue_first_import")
+@mock.patch("core.account_adapter.queue_first_import")
 @mock.patch.dict(os.environ, {"APP_LANGUAGES": ""})  # German isn't live, and is stored all the same
 class SignUpLanguageTests(TestCase):
     def setUp(self):

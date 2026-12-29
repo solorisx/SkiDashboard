@@ -6,7 +6,7 @@ from html.parser import HTMLParser
 from unittest import mock
 from urllib.parse import parse_qs, urlsplit
 
-from allauth.account.models import EmailAddress, EmailConfirmationHMAC
+from allauth.account.models import EmailAddress
 from allauth.socialaccount.models import SocialAccount, SocialApp
 from django.contrib.auth.models import User
 from django.contrib.messages import get_messages
@@ -25,6 +25,7 @@ from core.models import DataDownload, DataDownloadPart, UserProfile
 from core.ratelimit import hit
 from core.tests_account_deletion import confirmed
 from core.tests_languages import live_languages
+from core.tests_sign_up_code import PAGE, code_in
 from core.tests_strava_signin import _response
 from core.tests_translations import LANGUAGES, entries, forms
 
@@ -123,7 +124,7 @@ class EveryPageTests(TestCase):
         self.person(sign_in=True)
         self.get("account_logout")
 
-    def signing_up(self, _sent):
+    def signing_up(self, sent):
         self.person()
         url = reverse("account_signup")
         self.get("account_signup")
@@ -139,8 +140,16 @@ class EveryPageTests(TestCase):
             data = {"email": "x" * 400 + "@example.com", "password1": "a\x00", "password2": "a"}
             self.post("account_signup:bot check, long", data)
         for state, email in (("taken", ADDRESS), ("new", "new@example.com")):
+            self.client.cookies.clear()  # or the way leads on to the code of the one before
             self.post(f"account_signup:{state}", {"email": email, "password1": PASSWORD, "password2": PASSWORD})
         self.get("account_email_verification_sent")
+        self.post("account_email_verification_sent:wrong", {"code": "x"})
+        cache.clear()  # allauth's pause between two codes to one address
+        self.post("account_email_verification_sent:sent again", {"action": "resend"})
+        for _ in range(3):
+            response = self.client.post(reverse(PAGE), {"code": "x"})
+        self.keep("account_email_verification_sent:too many", response)
+        self.client.cookies.clear()
         for _ in range(5):
             self.client.post(url, {})
         self.post("account_signup:too many")
@@ -199,7 +208,9 @@ class EveryPageTests(TestCase):
         self.post("account_email:no address", {"action_add": "", "email": "x"})
         self.post("account_email:own", {"action_add": "", "email": ADDRESS})
         self.post("account_email:added", {"action_add": "", "email": SECOND})
+        EmailAddress.objects.create(user=user, email=SECOND, verified=False)  # as one from before
         self.post("account_email:not confirmed", {"action_primary": "", "email": SECOND})
+        cache.clear()
         self.post("account_email:sent again", {"action_send": "", "email": SECOND})
         self.post("account_email:main", {"action_primary": "", "email": ADDRESS})
         self.post("account_email:main stays", {"action_remove": "", "email": ADDRESS})
@@ -210,15 +221,11 @@ class EveryPageTests(TestCase):
         self.get("account_email:none")
 
         self.person(verified=False)
-        address = EmailAddress.objects.get(email=ADDRESS)
-        url = reverse("account_confirm_email", args=[EmailConfirmationHMAC(address).key])
-        self.get("account_confirm_email", url)
+        self.client.post(reverse("account_login"), {"login": ADDRESS, "password": PASSWORD})
         other = User.objects.create_user("other")
         theirs = EmailAddress.objects.create(user=other, email=ADDRESS, verified=True)
-        self.get("account_confirm_email:taken", url)
+        self.post("account_email_verification_sent:taken", {"code": code_in(_sent)})
         theirs.delete()
-        self.post("account_confirm_email:done", address=url)
-        self.get("account_confirm_email:used", reverse("account_confirm_email", args=["used"]))
 
     def callback(self, *replies, **athlete):
         away = self.client.get(reverse("strava_login"))
@@ -373,35 +380,31 @@ class EveryPageTests(TestCase):
 
     def test_a_message_is_in_the_language_of_the_page_it_ends_on(self, _sent, _delay):
         """The front page and the old app are English; the sign-in page follows the browser."""
-        confirmations = {
-            "en": "You have confirmed skier@example.com.",
-            "de": "Du hast skier@example.com bestätigt.",
-            "fr": "Vous avez confirmé skier@example.com.",
-        }
-        for self.language, confirmation in confirmations.items():
+        for self.language in ("en", *LANGUAGES):
             with self.subTest(self.language), live_languages("de,fr"):
                 self.person(sign_in=True)
                 response = self.client.post(reverse("account_logout"))
                 self.assertEqual(response["Location"], "/")
                 self.assertContains(self.client.get("/"), "You have signed out.")
 
-                for signed_in, expected in ((True, confirmations["en"]), (False, confirmation)):
-                    self.person(verified=False, sign_in=signed_in)
-                    address = EmailAddress.objects.get(email=ADDRESS)
-                    url = reverse("account_confirm_email", args=[EmailConfirmationHMAC(address).key])
-                    page = self.client.post(url, follow=True)
-                    self.assertContains(page, expected)
-                    self.assertEqual(page["Content-Language"], "en" if signed_in else self.language)
+                self.person(verified=False)
+                self.client.post(reverse("account_login"), {"login": ADDRESS, "password": PASSWORD})
+                page = self.client.post(reverse(PAGE), {"code": code_in(_sent)}, follow=True)
+                # The code signs in, so the message is for a page of the old app
+                self.assertContains(page, "You have confirmed skier@example.com.")
+                self.assertIn("_auth_user_id", self.client.session)
 
-    def test_a_confirmation_that_fails_while_signed_in(self, _sent, _delay):
+    def test_an_address_that_was_taken_meanwhile(self, sent, _delay):
         self.language = "de"
         with live_languages("de"):
-            self.person(verified=False, sign_in=True)
-            address = EmailAddress.objects.get(email=ADDRESS)
-            url = reverse("account_confirm_email", args=[EmailConfirmationHMAC(address).key])
+            self.person(verified=False)
+            self.client.post(reverse("account_login"), {"login": ADDRESS, "password": PASSWORD})
             EmailAddress.objects.create(user=User.objects.create_user("other"), email=ADDRESS, verified=True)
-            page = self.client.post(url, follow=True)
-        self.assertContains(page, "Unable to confirm skier@example.com because it is already confirmed")
+            page = self.client.post(reverse(PAGE), {"code": code_in(sent)})
+            with translation.override("de"):
+                said = translation.gettext("A user is already registered with this email address.")
+        self.assertContains(page, said)
+        self.assertFalse(EmailAddress.objects.get(user__username="skier").verified)
 
     @mock.patch("core.views.clean_up_deleted_user.delay")
     @mock.patch("core.views.disconnect_strava", return_value=False)

@@ -154,6 +154,7 @@ class SwitchTests(FakedStrava, TestCase):
         self.token()
         for writes, scope in ((False, READ), (True, READ), (True, WRITE), (False, None)):
             with self.subTest(writes=writes, scope=scope):
+                cache.clear()  # allauth's pause between two codes to one address
                 UserProfile.objects.update(opt_in_strava_write=writes, strava_read_private=True)
                 self.assertEqual(self.sign_in(scope, refresh=200), 3)
                 self.assertEqual(self.held(), "fresh-access")
