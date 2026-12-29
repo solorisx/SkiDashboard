@@ -504,6 +504,10 @@ CELERY_BEAT_SCHEDULE = {
         "task": "core.tasks.check_database",
         "schedule": crontab(hour=6, minute=20),
     },
+    "sessions-and-admin-log-clean-up": {
+        "task": "core.tasks.clear_expired_sessions_and_admin_log",
+        "schedule": crontab(hour=3, minute=37),
+    },
     "data-download-clean-up": {
         "task": "core.tasks.clean_up_data_downloads",
         "schedule": crontab(minute=50),
@@ -607,6 +611,8 @@ SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
 # ON_CLOUD, not DEBUG: local copies run over plain HTTP, also without DEBUG. A misspelt value keeps the default.
 SECURE_COOKIES = {"true": True, "false": False}.get(os.getenv("SECURE_COOKIES", "").strip().lower(), ON_CLOUD)
 SESSION_COOKIE_SECURE = CSRF_COOKIE_SECURE = SECURE_COOKIES
+# How long a session is valid after its last change (Django's default, 14 days)
+SESSION_COOKIE_AGE = 14 * 24 * 60 * 60
 
 # How long browsers remember HSTS. No subdomains, no preload, and at most a year: none of that can be taken back quickly.
 try:

@@ -776,6 +776,7 @@ python3 manage.py shell
   - `scheduled_strava_sync` ticks every 5 minutes (`STRAVA_SYNC_TICK_SECONDS`, `ignore_result=True`); it only sweeps when `StravaSyncSettings.enable_scheduled_sync` is on and `schedule_every_minutes` has elapsed since `last_run_at` (minimum 5, rounded up to the tick; admin changes apply without restarting beat). A cache lock prevents overlapping sweeps, per-user syncs are staggered 10 s apart, and each user's scan re-checks 3 days before `last_strava_sync` so failed imports are retried. Dispatch status (last run/success, users queued, consecutive failures, last error) shows in the Strava Sync Settings admin; it tracks queueing only, per-user sync errors are in the worker logs
   - `purge_unverified_users` daily at 03:17 UTC, `send_premium_expiry_reminders` daily at 08:00 UTC (a no-op while `PREMIUM_ENABLED` is off)
   - `check_database` daily at 06:20 UTC (see [Database check](#database-check))
+  - `clear_expired_sessions_and_admin_log` daily at 03:37 UTC deletes expired sessions (Django's `clearsessions`) and admin log entries about users, profiles, email addresses, connected accounts and season passes that no longer exist (`core/admin_log.py`). Entries of other types stay: they are the record of what staff did
   - `clean_up_data_downloads` hourly at minute 50 (see [Data download](#data-download))
   - `weekly_osm_import_task` Wednesdays at 02:40 UTC queues a full OSM import, which is skipped if the file is unchanged. `OSM_WEEKLY_IMPORT_ENABLED` (default `true`; anything else switches it off) is read by each service on its own, so set it for all of them
   - Webhooks remain the primary real-time sync; the scheduled sweep is a reconciliation fallback
@@ -875,6 +876,17 @@ If a step fails, the run stops with an error and nothing is repaired by itself. 
 - **No longer staff:** delete the person's rows too, or signing in keeps asking for a code.
 - **Local copies:** off. After `createsuperuser`, sign in with the email address; the link that confirms it is in a file in `tmp/emails/` (the worker writes it).
 
+### Sign everybody out
+
+Sessions are in the database (`django_session`) and are valid for 14 days after their last change (`SESSION_COOKIE_AGE`). Both ways also sign staff out.
+
+- **A:** run this on the production database. It works at once on all instances, and nothing else changes:
+  ```sql
+  DELETE FROM django_session;
+  ```
+- **B:** if `DJANGO_SECRET_KEY` itself may be known, set a new one on all services (web, worker, beat) and restart them. This also ends open password-reset and email-confirmation links and the unsubscribe links in mails already sent.
+- **After restoring a backup into production:** always do A, as old sessions come back with it.
+
 ### A user without access to their mailbox
 
 Setting a first password, changing the email addresses and similar changes ask the user to confirm with their password or a code by email (`core/confirm_first.py`). Someone who signed up through Strava and lost the mailbox can't pass that and writes to support:
@@ -926,6 +938,17 @@ A finding is an `ERROR`, so it is mailed with its class name, on the first day, 
   - `default_version` newer: after a backup, `SELECT postgis_extensions_upgrade();` (not tried here), or live with the reminder
   - `default_version` older: don't upgrade. The database image is too old: change the image
 - `DatabaseCheckFailed`: a query of the check failed; the log line says which. Look in the database's log
+
+### A dump made by hand
+
+The dump is not encrypted by the app. Leave out the rows that nobody needs after a restore (sessions, cache, prepared downloads); the tables themselves are in the dump:
+
+```bash
+pg_dump --format=custom --exclude-table-data=django_session --exclude-table-data=django_cache_table \
+    --exclude-table-data='core_datadownload*' --file=slopelog.dump "<connection string>"
+```
+
+It still holds personal data and tokens: keep the file in encrypted storage and delete it after use. `mfa_authenticator` stays in a backup, so staff can sign in after a restore.
 
 ### Data download
 
@@ -1088,4 +1111,6 @@ Rollout (do steps 1-4 in one sitting; events are rejected from the deploy until 
 3. Delete the old subscription: `GET https://www.strava.com/api/v3/push_subscriptions?client_id=...&client_secret=...` to find its id, then `DELETE https://www.strava.com/api/v3/push_subscriptions/<id>` with the same `client_id` and `client_secret`. Then use the admin "subscribe" action; it reports the new subscription id.
 4. Set `STRAVA_WEBHOOK_SUBSCRIPTION_ID` to that id and redeploy.
 5. Scheduled sync can be turned off again once real events arrive and activities import normally.
-6. Optional: set `STRAVA_WEBHOOK_SIGNING_SECRET`, and `STRAVA_WEBHOOK_REQUIRE_SIGNATURE=true` once real events are seen to verify.
+6. Optional: set `STRAVA_WEBHOOK_SIGNING_SECRET`. That alone already refuses unsigned events and events that don't verify, so then check that a real event still arrives, and remove the variable if none does. While it is unset, the web log says once per process whether an event had the `X-Strava-Signature` header (`yes` or `no`). `STRAVA_WEBHOOK_REQUIRE_SIGNATURE=true` refuses every event while no secret is set.
+
+To change the path token, do steps 2 to 4 again (step 1 first, as above).

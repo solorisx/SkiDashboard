@@ -136,7 +136,12 @@ def _handle_webhook_payload(request):
             return HttpResponse("Forbidden", status=403)
     elif not _signature_warning_logged:
         _signature_warning_logged = True
-        logger.warning("Strava webhook signature check is not configured; events are accepted unsigned.")
+        # Whether the header came, never its value
+        present = "yes" if "X-Strava-Signature" in request.headers else "no"
+        logger.warning(
+            "Strava webhook signature check is not configured; events are accepted unsigned. "
+            f"Signature header present: {present}."
+        )
 
     event = _parse_event(request.body)
     if event is None:
