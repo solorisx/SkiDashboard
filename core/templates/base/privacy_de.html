@@ -1,6 +1,6 @@
 {% extends "base/public.html" %}
 {# A translation of privacy.html. Who changes one changes all three: docs/dev-guide.md #}
-{# English text: 5d5b6290fecadf3a07e4f653ec9b19bbebba41c75489ac37fd5d5aa6554d81ed #}
+{# English text: 8b63eb65282cadf9f33c823cb0b94e36007be9b98e7a92e4b1fadb16072008e3 #}
 
 {% block title %}Slopelog — Datenschutz{% endblock %}
 
@@ -10,7 +10,7 @@
 <article id="privacy-text" class="card">
     <h1>Datenschutz</h1>
     <p id="translation">Das ist eine Übersetzung. Weicht sie vom <a href="{% url 'privacy_policy' %}" hreflang="en">englischen Text</a> ab, gilt der englische.</p>
-    <p class="help">Zuletzt geändert: 27. Dezember 2026</p>
+    <p class="help">Zuletzt geändert: 29. Dezember 2026</p>
 
     <p>Slopelog ist ein Dienst zum Aufzeichnen von Skitagen, der von der Schweiz aus betrieben und bei <a href="https://railway.com/">Railway</a> gehostet wird.</p>
 
@@ -57,7 +57,7 @@
         {% endif %}
         <li>Das Löschen einer Aktivität löscht die dafür hochgeladene Datei. Ihre Nummer beim Dienst, von dem sie kam, oder eine Prüfsumme ihrer Datei wird mit ihrem Anfang und Ende behalten, bis du sie wiederherstellst, damit sie nicht von selbst zurückkommt.</li>
         <li>Das Löschen deines Kontos löscht alles, was unter «Was gespeichert wird» steht. Serverprotokolle, allfällige Backups, Feedback, das du gesendet hast, und die Meldung deiner Registrierung an den Betreiber (Benutzer- und Profilnummer, Datum und Art der Registrierung) bleiben.</li>
-        <li>Konten ohne bestätigte E-Mail-Adresse, ohne Verbindung zu Strava und ohne Aktivitäten werden nach {{ retention_days }} Tagen gelöscht. Das gilt nicht für Konten mit einer Mitgliedschaft.</li>
+        <li>Konten, die nie bestätigt wurden und keine Aktivitäten haben, werden nach {{ retention_days }} Tagen gelöscht. Das gilt nicht für Konten mit einer Mitgliedschaft.</li>
     </ul>
     <p>Das Recht an deinem Ort (zum Beispiel EU, Kalifornien) kann dir weitere Rechte geben. Anfragen an <a href="mailto:contact@slopelog.com">contact@slopelog.com</a> werden innert 30 Tagen beantwortet.</p>
 </article>

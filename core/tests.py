@@ -6,16 +6,19 @@ from datetime import timedelta
 from unittest import mock
 
 from allauth.account.models import EmailAddress
-from allauth.socialaccount.models import SocialAccount
+from allauth.socialaccount.models import SocialAccount, SocialApp, SocialToken
 from django.apps import apps as django_apps
 from django.conf import settings
 from django.contrib.auth.models import User
 from django.contrib.gis.geos import Point
+from django.db import OperationalError
 from django.test import RequestFactory, TestCase
 from django.utils import timezone
+from django.utils.crypto import get_random_string
 
 from activities.models import Activity
 from core.account_adapter import AsyncEmailAccountAdapter
+from core.account_deletion import delete_account
 from core.formatters import JSONFormatter
 from core.forms import UserProfileForm
 from core.models import UserProfile
@@ -98,6 +101,183 @@ class PurgeUnverifiedUsersTests(TestCase):
         self.assertEqual(
             remaining, {recent.username, verified.username, strava.username, active.username, staff.username}
         )
+
+
+class UnconfirmedStravaSignUpPurgeTests(TestCase):
+    """Strava is faked: only the last call of the revoke is replaced."""
+
+    def setUp(self):
+        self.revoke = self.start_patch("core.account_deletion.Client.deauthorize")
+        self.clean_up = self.start_patch("core.tasks.clean_up_deleted_user.delay")
+        self.app = SocialApp.objects.create(
+            provider="strava", name="Strava", client_id="1", secret=get_random_string(20)
+        )
+
+    def start_patch(self, target, **kwargs):
+        patcher = mock.patch(target, **kwargs)
+        mocked = patcher.start()
+        self.addCleanup(patcher.stop)
+        return mocked
+
+    def sign_up(self, days_old=30, address=True, **fields):
+        name = get_random_string(12)
+        user = User.objects.create_user(name, f"{name}@example.com")
+        User.objects.filter(pk=user.pk).update(date_joined=timezone.now() - timedelta(days=days_old), **fields)
+        if address:
+            EmailAddress.objects.create(user=user, email=user.email, verified=False, primary=True)
+        account = SocialAccount.objects.create(user=user, provider="strava", uid=name)
+        SocialToken.objects.create(
+            app=self.app,
+            account=account,
+            token=get_random_string(30),
+            token_secret=get_random_string(30),
+            expires_at=timezone.now() + timedelta(hours=5),
+        )
+        return user
+
+    def exists(self, user):
+        return User.objects.filter(pk=user.pk).exists()
+
+    def assert_stays(self, user):
+        control = self.sign_up()
+        purge_unverified_users()
+        self.assertTrue(self.exists(user))
+        self.assertFalse(self.exists(control))
+        self.assertEqual(self.revoke.call_count, 1)
+
+    def test_unconfirmed_sign_up_goes(self):
+        user = self.sign_up()
+        purge_unverified_users()
+        self.assertFalse(self.exists(user))
+        self.assertFalse(SocialToken.objects.exists())
+        self.revoke.assert_called_once_with()
+        self.clean_up.assert_called_once_with(user.pk)
+
+    def test_recent_stays(self):
+        self.assert_stays(self.sign_up(days_old=6))
+
+    def test_confirmed_address_stays(self):
+        user = self.sign_up()
+        EmailAddress.objects.create(user=user, email=f"other-{user.email}", verified=True)
+        self.assert_stays(user)
+
+    def test_no_address_stays(self):
+        self.assert_stays(self.sign_up(address=False))
+
+    def test_signed_in_once_stays(self):
+        self.assert_stays(self.sign_up(last_login=timezone.now() - timedelta(days=20)))
+
+    def test_with_days_stays(self):
+        user = self.sign_up()
+        make_activity(user)
+        self.assert_stays(user)
+        self.assertTrue(SocialToken.objects.filter(account__user=user).exists())
+
+    def test_staff_stays(self):
+        self.assert_stays(self.sign_up(is_staff=True))
+
+    def test_superuser_stays(self):
+        self.assert_stays(self.sign_up(is_superuser=True))
+
+    def test_premium_stays(self):
+        user = self.sign_up()
+        UserProfile.objects.update_or_create(user=user, defaults={"is_premium": True})
+        self.assert_stays(user)
+
+    def test_another_service_stays(self):
+        user = self.sign_up()
+        SocialAccount.objects.filter(user=user).update(provider="other")
+        self.assert_stays(user)
+
+    def test_confirmed_or_signed_in_after_the_list_was_made_stays(self):
+        first, confirmed, signed_in = self.sign_up(days_old=40), self.sign_up(), self.sign_up()
+
+        def meanwhile():
+            EmailAddress.objects.filter(user=confirmed).update(verified=True)
+            User.objects.filter(pk=signed_in.pk).update(last_login=timezone.now())
+
+        self.revoke.side_effect = meanwhile
+        purge_unverified_users()
+
+        self.assertFalse(self.exists(first))
+        self.assertTrue(self.exists(confirmed))
+        self.assertTrue(self.exists(signed_in))
+        self.revoke.assert_called_once_with()
+
+    def test_failed_revoke_still_deletes_and_cleans_up(self):
+        users = [self.sign_up(), self.sign_up()]
+        self.revoke.side_effect = ConnectionError
+
+        with self.assertLogs("core.account_deletion", "WARNING"):
+            purge_unverified_users()
+
+        self.assertFalse(any(self.exists(user) for user in users))
+        self.assertEqual(self.revoke.call_count, 2)
+        self.assertCountEqual(self.clean_up.call_args_list, [mock.call(user.pk) for user in users])
+
+    def test_busy_or_failing_account_does_not_stop_the_others(self):
+        busy, failing, other = self.sign_up(days_old=50), self.sign_up(days_old=40), self.sign_up()
+        locked = OperationalError("busy")
+        locked.__cause__ = Exception()
+        locked.__cause__.sqlstate = "55P03"
+        errors = {busy.pk: locked, failing.pk: RuntimeError(failing.email)}
+
+        def delete(user_id):
+            if user_id in errors:
+                raise errors[user_id]
+            return delete_account(user_id)
+
+        with mock.patch("core.account_deletion.delete_account", delete):
+            with self.assertLogs("core.tasks", "INFO") as logs:
+                purge_unverified_users()
+
+        self.assertTrue(self.exists(busy))
+        self.assertTrue(self.exists(failing))
+        self.assertFalse(self.exists(other))
+        self.assertEqual(
+            logs.output[1:],
+            [
+                f"WARNING:core.tasks:Purge of the Strava sign-up of user {busy.pk} failed: OperationalError",
+                f"ERROR:core.tasks:Purge of the Strava sign-up of user {failing.pk} failed: RuntimeError",
+                "INFO:core.tasks:Purged 1 of 3 unconfirmed Strava sign-ups",
+            ],
+        )
+
+    def test_clean_up_that_cannot_be_queued_does_not_stop_the_others(self):
+        users = [self.sign_up(), self.sign_up()]
+        self.clean_up.side_effect = ConnectionError
+
+        with self.assertLogs("core.tasks", "WARNING"):
+            purge_unverified_users()
+
+        self.assertFalse(any(self.exists(user) for user in users))
+        self.assertEqual(self.revoke.call_count, 2)
+
+    def test_twenty_a_run_oldest_first(self):
+        newest = self.sign_up(days_old=10)
+        others = [self.sign_up() for _ in range(20)]
+
+        purge_unverified_users()
+
+        self.assertTrue(self.exists(newest))
+        self.assertFalse(any(self.exists(user) for user in others))
+        self.assertEqual(self.revoke.call_count, 20)
+
+        purge_unverified_users()
+
+        self.assertFalse(self.exists(newest))
+        self.assertEqual(self.revoke.call_count, 21)
+
+    def test_logs_hold_no_names_addresses_or_tokens(self):
+        user = self.sign_up()
+        secrets = [user.username, user.email, *SocialToken.objects.values_list("token", "token_secret").get()]
+
+        with self.assertLogs(level="DEBUG") as logs:
+            purge_unverified_users()
+
+        self.assertFalse(self.exists(user))
+        for secret in secrets:
+            self.assertNotIn(secret, "\n".join(logs.output))
 
 
 class DeleteUsersWithoutActivitiesMigrationTests(TestCase):

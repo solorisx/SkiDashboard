@@ -1,6 +1,6 @@
 {% extends "base/public.html" %}
 {# A translation of privacy.html. Who changes one changes all three: docs/dev-guide.md #}
-{# English text: 5d5b6290fecadf3a07e4f653ec9b19bbebba41c75489ac37fd5d5aa6554d81ed #}
+{# English text: 8b63eb65282cadf9f33c823cb0b94e36007be9b98e7a92e4b1fadb16072008e3 #}
 
 {% block title %}Slopelog — Protection des données{% endblock %}
 
@@ -10,7 +10,7 @@
 <article id="privacy-text" class="card">
     <h1>Protection des données</h1>
     <p id="translation">Ceci est une traduction. Si elle diffère du <a href="{% url 'privacy_policy' %}" hreflang="en">texte anglais</a>, c’est le texte anglais qui fait foi.</p>
-    <p class="help">Dernière modification : 27 décembre 2026</p>
+    <p class="help">Dernière modification : 29 décembre 2026</p>
 
     <p>Slopelog est un service de suivi des journées de ski exploité depuis la Suisse et hébergé chez <a href="https://railway.com/">Railway</a>.</p>
 
@@ -57,7 +57,7 @@
         {% endif %}
         <li>Supprimer une activité supprime le fichier importé pour elle. Son numéro auprès du service d’où elle vient, ou une somme de contrôle de son fichier, est conservé avec son début et sa fin jusqu’à ce que vous la restauriez, pour qu’elle ne revienne pas d’elle-même.</li>
         <li>Supprimer votre compte supprime tout ce qui figure sous « Ce qui est enregistré ». Les journaux du serveur, les éventuelles sauvegardes, les commentaires que vous avez envoyés et l’avis de votre inscription à l’exploitant (numéros de compte et de profil, date et mode d’inscription) restent.</li>
-        <li>Les comptes sans adresse e-mail confirmée, sans lien avec Strava et sans activités sont supprimés après {{ retention_days }} jours. Cela ne s’applique pas aux comptes avec une adhésion.</li>
+        <li>Les comptes jamais confirmés et sans activités sont supprimés après {{ retention_days }} jours. Cela ne s’applique pas aux comptes avec une adhésion.</li>
     </ul>
     <p>Le droit local (par exemple UE, Californie) peut vous donner davantage de droits. Les demandes envoyées à <a href="mailto:contact@slopelog.com">contact@slopelog.com</a> reçoivent une réponse dans les 30 jours.</p>
 </article>
