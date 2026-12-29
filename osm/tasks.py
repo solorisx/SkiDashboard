@@ -9,9 +9,9 @@ import logging
 
 from core.cache_lock import add_if_free
 from osm.osm_downloader import load_osm
-from . import area_map, import_status, piste_groups, places, topology
+from . import area_map, import_status, network_files, piste_groups, places, topology
 from .osm_parser import parse_osm_file, create_stations_from_way_endpoints
-from .models import Aerialway, Piste, SkiAreaNetworkMember
+from .models import Aerialway, Piste, SkiArea, SkiAreaNetworkMember
 from .same_areas import cached_polygon_of
 import os
 
@@ -188,7 +188,7 @@ def _queue_segment_update():
 
 @shared_task(time_limit=OSM_IMPORT_FOLLOWUPS_TIME_LIMIT, ignore_result=True)
 def update_places_task(first_run=False):
-    """Country, region, lift count and ``counted_since`` of the ski areas (``osm.places``).
+    """Load the network files, then country, region, lift count and ``counted_since`` of the ski areas (``osm.places``).
 
     ``first_run``: only if no run has succeeded yet, as after the deploy that added these.
     """
@@ -197,6 +197,10 @@ def update_places_task(first_run=False):
     if first_run and cache.get(PLACES_DONE_KEY):
         return
     started = monotonic()
+    # An import may have brought an area or an outline that a file lists. A database without a map would get networks
+    # without any area
+    if SkiArea.objects.exists():
+        network_files.load(recalculate=True)
     places.update_places()
     # The public list groups by the countries written just now, and the map version does not tell of them
     cache.delete(COVERED_AREAS_CACHE_KEY)

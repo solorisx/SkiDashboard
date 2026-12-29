@@ -12,12 +12,16 @@ from celery import current_app
 from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.core.cache import cache
+from django.db import connection
 from django.test import SimpleTestCase, TestCase, override_settings
+from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 from django.utils import timezone
 
-from osm import import_status, osm_downloader, osm_parser, tasks
-from osm.models import Node, Piste, SkiArea, Way, WayNode
+from api.tests.test_areas import make_covered_area, make_pass
+from osm import import_status, network_files, osm_downloader, osm_parser, places, tasks
+from osm.models import Node, Piste, SkiArea, SkiAreaNetwork, Way, WayNode
+from osm.tests_network_files import FIRST, Files, listed, rows, text
 from osm.tests_streaming import ALL, COUNTS, FIXTURE
 
 SCOPE = [True, True, False, False]
@@ -128,6 +132,20 @@ class ImportTaskTests(TestCase):
 
         self.places.assert_called_once_with()
         self.followups.assert_not_called()
+
+    def test_after_relations_alone_the_network_files_are_loaded_before_the_places(self):
+        SkiArea.objects.create(osm_id=1)
+        order = mock.Mock()
+        self.patch(tasks.network_files, "load", new=order.load)
+        self.patch(tasks.places, "update_places", new=order.places)
+        self.patch(tasks, "_queue_warm_up", new=order.warm_up)
+        self.places.side_effect = tasks.update_places_task
+
+        self.run_task([False, False, True, False])
+
+        self.assertEqual(
+            order.mock_calls[:3], [mock.call.load(recalculate=True), mock.call.places(), mock.call.warm_up()]
+        )
 
     def test_places_are_part_of_the_follow_ups_otherwise(self):
         self.run_task([False, False, True, True])
@@ -426,6 +444,80 @@ class FollowupTests(TestCase):
             tasks.osm_import_followups_task()
 
         self.assertIsNone(cache.get(tasks.segment_update_lock_key(None)))
+
+
+class ImportLoadsNetworkFilesTests(Files, TestCase):
+    """``update_places_task``, the last step of every map import."""
+
+    def setUp(self):
+        super().setUp()
+        self.area = make_covered_area("A")
+        self.user = get_user_model().objects.create_user("skier")
+        for target, name in ((places, "update_places"), (tasks, "_queue_warm_up")):
+            patcher = mock.patch.object(target, name)
+            setattr(self, name.strip("_"), patcher.start())
+            self.addCleanup(patcher.stop)
+
+    def run_task(self):
+        with mock.patch("cost.tasks.recompute_activity_costs.delay") as queued:
+            with self.captureOnCommitCallbacks(execute=True):
+                tasks.update_places_task()
+        return [call.args for call in queued.call_args_list]
+
+    def test_an_area_that_an_import_brings_with_its_outline_becomes_a_member(self):
+        self.write(text(listed(FIRST, self.area)))
+        listed_id = self.area.osm_id
+        SkiArea.objects.filter(pk=self.area.pk).update(osm_id=999999)  # not on the map yet
+        with self.assertLogs("core", "WARNING"):
+            self.run_task()
+        network = SkiAreaNetwork.objects.get()
+        make_pass(self.user, skiarea_network=network)
+        self.assertEqual(rows(network), [])
+
+        SkiArea.objects.filter(pk=self.area.pk).update(osm_id=listed_id)
+
+        self.assertEqual(self.run_task(), [(self.user.pk,)])
+        self.assertEqual(rows(network), [("A", FIRST, None, 365)])
+
+    def test_without_a_change_nothing_is_written_and_each_holder_is_queued_once(self):
+        self.write(text(listed(FIRST, self.area)))
+        self.write(text(listed(FIRST, self.area), name="Other"), "other")
+        self.run_task()
+        for network in SkiAreaNetwork.objects.all():
+            make_pass(self.user, skiarea_network=network)
+
+        with CaptureQueriesContext(connection) as queries:
+            self.assertEqual(self.run_task(), [(self.user.pk,)])
+
+        written = [q["sql"] for q in queries if q["sql"].split()[0] in ("INSERT", "UPDATE", "DELETE")]
+        self.assertEqual([sql for sql in written if "django_cache_table" not in sql], [])
+
+    def test_a_wrong_file_is_logged_and_the_rest_of_the_task_runs(self):
+        self.write("name = ")
+
+        with self.assertLogs("core", "ERROR"):
+            self.run_task()
+
+        self.update_places.assert_called_once_with()
+        self.queue_warm_up.assert_called_once_with()
+
+    def test_the_files_are_loaded_before_the_places_and_the_warm_up(self):
+        order = mock.Mock()
+        self.update_places.side_effect = order.places
+        self.queue_warm_up.side_effect = order.warm_up
+
+        with mock.patch.object(network_files, "load", order.load):
+            tasks.update_places_task()
+
+        self.assertEqual(order.mock_calls, [mock.call.load(recalculate=True), mock.call.places(), mock.call.warm_up()])
+
+    def test_a_database_without_a_map_gets_no_networks(self):
+        self.write(text(listed(FIRST, self.area)))
+        SkiArea.objects.all().delete()
+
+        self.run_task()
+
+        self.assertFalse(SkiAreaNetwork.objects.exists())
 
 
 class StaffPageTests(TestCase):

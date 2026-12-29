@@ -375,6 +375,8 @@ Several areas for one entry share the `entry`; one area for several entries stan
 
 **Loading** (`osm/network_files.py`) writes only the differences. A network that is unknown here is created; an area that is unknown is left out and logged. An area that is on the map only as a relation, without an outline, loads like the others; if several relations hold the same lifts, list all of them, as a day goes to any one (the lists for people show only the joint one). If an outline is the same place (`osm/same_areas.py`), the relation is left out and logged with the outline's id: the days go to the outline, so list that. The stored rows of the relation then stay as they are: its `days`, `from`, `to` and every later list, also one it is no longer on, are ignored (`networks check` shows these terms). Two networks of a file's names skip that file. Stored costs of those with such a pass are recalculated; no badge run.
 
+**Every map import** ends with such a load (`update_places_task`), so an area or outline that it brings counts without a migration. It then queues the costs of everyone with a pass of a file's network, changed or not, which makes up for a queue that was down.
+
 **After every change of a file** add a data migration, or the tests fail (they compare the digest of all files with the newest one):
 
 ```python
