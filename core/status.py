@@ -116,9 +116,10 @@ def _task_finished(sender=None, task_id=None, retval=None, state=None, **kwargs)
     if name not in TASKS:
         return
     with _recording():
+        started_at = _started.pop(task_id, None)
         run = cache.get(_task_key(name)) or dict.fromkeys(TASK_FIELDS)
         # The record may be of an earlier run, if the start of this one couldn't be written
-        if run["started_at"] != _started.pop(task_id, None):
+        if run["started_at"] != started_at:
             run["started_at"] = None
         outcome = {"SUCCESS": "ok", "RETRY": "retry"}.get(state, "failed")
         run.update(outcome=outcome, finished_at=timezone.now(), numbers=None)
