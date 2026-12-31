@@ -971,7 +971,7 @@ Every field is always there; unknown is `null`, which is not ok. Each web proces
 | `queue` | Messages `waiting`, and `taken` by a worker (running or scheduled) |
 | `web` | `version` of the process that answers, and `at` when it started |
 | `worker`, `beat` | Their last 5 starts, newest first: `version`, `at` |
-| `tasks` | Per task `outcome` (`ok`, `failed`, `retry`, `running`; `stopped`: running for over 2 hours, or since before the worker's last start), `started_at`, `finished_at`, `last_ok_at` and `numbers` (totals of the last successful run) |
+| `tasks` | Per task `outcome` (`ok`, `failed`, `retry`, `running`; `stopped`: running for over 2 hours, or since before the worker's last start), `started_at`, `finished_at`, `last_ok_at` and `numbers` (totals of the last run if it was successful, else `null`) |
 | `network_files` | Last load of the network files: `at`, `loaded`, `failed` |
 | `osm_import` | `last` and `last_success`: `state`, `started_at`, `finished_at`, `counts`, `reason`, `note` |
 | `strava_sync` | The scheduled sync: `enabled`, `last_run_at`, `last_success_at`, `users_queued`, `consecutive_failures` |

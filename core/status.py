@@ -16,7 +16,7 @@ import redis
 from celery.signals import beat_init, task_postrun, task_prerun, worker_ready
 from django.conf import settings
 from django.core.cache import cache
-from django.db import connection, transaction
+from django.db import InterfaceError, OperationalError, connection, transaction
 from django.http import Http404, HttpResponseNotAllowed, JsonResponse
 from django.utils import timezone
 from redis.backoff import NoBackoff
@@ -60,6 +60,7 @@ SYNC_FIELDS = {
 LOADED = {"version": version() or None, "at": timezone.now()}
 
 _kept = (0.0, None)  # (monotonic expiry, answer)
+_started = {}  # task id -> when this process saw it start
 
 
 def _task_key(name):
@@ -97,24 +98,28 @@ def _beat_started(**kwargs):
 
 
 @task_prerun.connect(weak=False)
-def _task_started(sender=None, **kwargs):
+def _task_started(sender=None, task_id=None, **kwargs):
     name = getattr(sender, "name", None)
     if name not in TASKS:
         return
     with _recording():
+        _started[task_id] = started_at = timezone.now()
         before = cache.get(_task_key(name)) or {}
         run = dict.fromkeys(TASK_FIELDS)
-        run.update(outcome="running", started_at=timezone.now(), last_ok_at=before.get("last_ok_at"))
+        run.update(outcome="running", started_at=started_at, last_ok_at=before.get("last_ok_at"))
         cache.set(_task_key(name), run, None)
 
 
 @task_postrun.connect(weak=False)
-def _task_finished(sender=None, retval=None, state=None, **kwargs):
+def _task_finished(sender=None, task_id=None, retval=None, state=None, **kwargs):
     name = getattr(sender, "name", None)
     if name not in TASKS:
         return
     with _recording():
         run = cache.get(_task_key(name)) or dict.fromkeys(TASK_FIELDS)
+        # The record may be of an earlier run, if the start of this one couldn't be written
+        if run["started_at"] != _started.pop(task_id, None):
+            run["started_at"] = None
         outcome = {"SUCCESS": "ok", "RETRY": "retry"}.get(state, "failed")
         run.update(outcome=outcome, finished_at=timezone.now(), numbers=None)
         if outcome == "ok":
@@ -133,10 +138,15 @@ def keep_network_files(counts):
 
 
 def _fact(read, *args):
-    """``read(*args)`` in a savepoint of its own, so that one that fails leaves the others readable; None then."""
+    """``read(*args)`` in a savepoint of its own, so that one that fails leaves the others readable; None then.
+
+    A timeout or a connection error is raised: nothing more is to be read then.
+    """
     try:
         with transaction.atomic():
             return read(*args)
+    except (InterfaceError, OperationalError):
+        raise
     except Exception as exc:
         logger.warning("Status not read: %s", type(exc).__name__)
         return None
@@ -155,8 +165,7 @@ def _database_bytes():
         return cursor.fetchone()[0]
 
 
-def _task(name, worker_started):
-    run = cache.get(_task_key(name))
+def _task(run, worker_started):
     if not run:
         return None
     run = {field: run.get(field) for field in TASK_FIELDS}
@@ -168,9 +177,15 @@ def _task(name, worker_started):
     return run
 
 
-def _import_run(read):
-    run = read()
-    return {field: run.get(field) for field in IMPORT_FIELDS} if run else None
+def _import_run(run):
+    """As ``import_status.last_run`` reads it, from an entry that is read already."""
+    if not run:
+        return None
+    run = {field: run.get(field) for field in IMPORT_FIELDS}
+    limit = timedelta(seconds=import_status.TIME_LIMIT)
+    if run["state"] == import_status.RUNNING and timezone.now() - run["started_at"] > limit:
+        run["state"] = import_status.STOPPED
+    return run
 
 
 def _strava_sync():
@@ -190,23 +205,26 @@ def _database_facts():
         "osm_import": {"last": None, "last_success": None},
         "strava_sync": dict.fromkeys(SYNC_FIELDS),
     }
+    imports = {"last": import_status.LAST_RUN_KEY, "last_success": import_status.LAST_SUCCESS_KEY}
+    keys = [_start_key("worker"), _start_key("beat"), *map(_task_key, TASKS), NETWORK_FILES_KEY, *imports.values()]
     try:
         with transaction.atomic():
             _read_only()
             facts["database"] = "ok"
             facts["database_bytes"] = _fact(_database_bytes)
+            # One query for all of them, so that a locked or slow cache table costs one timeout
+            entries = _fact(cache.get_many, keys) or {}
             for service in ("worker", "beat"):
-                facts[service] = _fact(cache.get, _start_key(service))
+                facts[service] = entries.get(_start_key(service))
             worker_started = facts["worker"][0]["at"] if facts["worker"] else None
             for name, key in short.items():
-                facts["tasks"][key] = _fact(_task, name, worker_started)
-            facts["network_files"] = _fact(cache.get, NETWORK_FILES_KEY)
-            facts["osm_import"] = {
-                "last": _fact(_import_run, import_status.last_run),
-                "last_success": _fact(_import_run, import_status.last_success),
-            }
+                facts["tasks"][key] = _fact(_task, entries.get(_task_key(name)), worker_started)
+            facts["network_files"] = entries.get(NETWORK_FILES_KEY)
+            facts["osm_import"] = {name: _fact(_import_run, entries.get(key)) for name, key in imports.items()}
             facts["strava_sync"] = _fact(_strava_sync) or facts["strava_sync"]
     except Exception as exc:
+        # A timeout or a lost connection ends the reading: every further query could wait as long
+        facts["database"] = "unreachable"
         logger.warning("Status: database not read: %s", type(exc).__name__)
     return facts
 

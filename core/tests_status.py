@@ -6,6 +6,7 @@ import logging
 import re
 import secrets
 import socket
+import threading
 import time
 from datetime import timedelta
 from unittest import mock
@@ -17,13 +18,14 @@ from django.core.cache import cache
 from django.db import OperationalError, connection, transaction
 from django.db.backends.base.base import BaseDatabaseWrapper
 from django.db.utils import InternalError
-from django.test import TestCase, TransactionTestCase, override_settings
+from django.test import SimpleTestCase, TestCase, TransactionTestCase, override_settings
 from django.utils import timezone
 
 from activities.models import StravaSyncSettings
 from activities.tasks import scheduled_strava_sync
 from core import status
 from core.tasks import check_database, purge_unverified_users
+from core.tests_transport import _run
 from osm import import_status, tasks as osm_tasks
 from osm.models import Aerialway
 
@@ -221,6 +223,23 @@ class TaskRecordTest(StatusMixin, TestCase):
         status._worker_started()
         self.assertEqual(self.task("check_database")["outcome"], "stopped")
 
+    def test_a_start_that_was_not_written_gives_no_start_time(self):
+        for task_id, written in (("first", True), ("second", False)):
+            with mock.patch.object(cache, "set", wraps=cache.set if written else lambda *args: None):
+                status._task_started(sender=check_database, task_id=task_id)
+            status._task_finished(sender=check_database, task_id=task_id, state="SUCCESS", retval=None)
+            run = self.task("check_database")
+            self.assertEqual((run["outcome"], run["started_at"] is not None), ("ok", written))
+        self.assertEqual(status._started, {})
+
+    def test_an_import_that_outlived_its_limit(self):
+        import_status.start()
+        later = timezone.now() + timedelta(seconds=import_status.TIME_LIMIT + 60)
+        with mock.patch.object(status.redis.Redis, "from_url", FakeBroker):
+            self.assertEqual(self.facts()["osm_import"]["last"]["state"], import_status.RUNNING)
+            with mock.patch.object(status.timezone, "now", return_value=later):
+                self.assertEqual(self.facts()["osm_import"]["last"]["state"], import_status.STOPPED)
+
     def test_other_tasks_cost_no_query(self):
         other = mock.Mock()
         other.name = "core.tasks.send_email_async"
@@ -300,9 +319,21 @@ class KeyTest(StatusMixin, TestCase):
         return f"{logging.Formatter().format(record)} {record.__dict__.get('request')}"
 
 
-class SettingTest(TestCase):
-    def test_only_a_hash_switches_it_on(self):
-        self.assertTrue(settings.STATUS_KEY_SHA256 == "" or re.fullmatch("[0-9a-f]{64}", settings.STATUS_KEY_SHA256))
+class SettingTest(SimpleTestCase):
+    def loaded(self, value):
+        """``settings.STATUS_KEY_SHA256`` of a process with this variable."""
+        script = "import django; django.setup(); from django.conf import settings; print(settings.STATUS_KEY_SHA256)"
+        result = _run(["-c", f"{script}; print('end')"], {"STATUS_KEY_SHA256": value})
+        self.assertEqual(result.returncode, 0, result.stderr[-3000:])
+        return result.stdout.splitlines()[-2]
+
+    def test_only_64_hex_digits_switch_it_on(self):
+        value = hashlib.sha256(secrets.token_bytes(8)).hexdigest()
+        # Uppercase is the same hash, as some tools print it: accepted
+        for given, kept in ((value, value), (f" {value.upper()} ", value)):
+            self.assertEqual(self.loaded(given), kept)
+        for given in (value[:-1], value + "0", "g" * 64, "\u00e9" * 64, "\uff11" * 64, secrets.token_urlsafe(32)):
+            self.assertEqual(self.loaded(given), "")
 
 
 class UnchangedPagesTest(StatusMixin, TestCase):
@@ -365,6 +396,29 @@ class OutageTest(StatusMixin, TransactionTestCase):
         self.assertIsNotNone(answer["web"]["at"])
         self.assertIsNone(answer["database_bytes"])
         self.assertEqual(answer["tasks"], dict.fromkeys(TASK_KEYS))
+
+    @mock.patch.object(status.redis.Redis, "from_url", FakeBroker)
+    def test_locked_cache_table_costs_one_timeout(self):
+        status._worker_started()
+        other = connection.Database.connect(**connection.get_connection_params())
+        other.cursor().execute("LOCK TABLE django_cache_table IN ACCESS EXCLUSIVE MODE")
+        release = threading.Timer(8, other.rollback)  # so that a call without a limit ends too
+        release.start()
+        try:
+            started = time.monotonic()
+            with self.assertLogs("core.status", "WARNING"):
+                answer = self.facts()
+            took = time.monotonic() - started
+        finally:
+            release.cancel()
+            release.join()
+            other.close()
+        self.assertLess(took, 3.5)
+        self.assertEqual(answer["database"], "unreachable")
+        self.assertEqual((answer["worker"], answer["network_files"]), (None, None))
+        self.assertEqual(answer["tasks"], dict.fromkeys(TASK_KEYS))
+        self.assertEqual(answer["strava_sync"], dict.fromkeys(status.SYNC_FIELDS))
+        self.assertEqual(answer["queue"], {"waiting": 2, "taken": 3})
 
     def test_broker_down_or_silent(self):
         status._worker_started()
