@@ -35,6 +35,7 @@ STAYS = {
     # Addresses known outside
     *("strava_login strava_callback strava_webhook strava_webhook_retired strava_webhook_subscribe".split()),
     "polar_callback",
+    "status",
     *("buymeacoffee_webhook summary_email_unsubscribe".split()),
     # Public
     *("coverage coverage_passes season_pass_calculator privacy_policy terms_of_service premium_info".split()),

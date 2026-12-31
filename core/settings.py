@@ -12,6 +12,7 @@ https://docs.djangoproject.com/en/5.0/ref/settings/
 
 from pathlib import Path
 import os
+import re
 from dotenv import load_dotenv
 import dj_database_url
 from django.core.exceptions import ImproperlyConfigured
@@ -384,6 +385,11 @@ DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 
 # Address that gets an e-mail about new errors (core/error_reports.py). Empty: no reports
 ERROR_REPORT_EMAIL = os.getenv("ERROR_REPORT_EMAIL", "").strip()
+
+# SHA-256 of the key of the status address (core/status.py). Anything but 64 hex digits: the address is off
+STATUS_KEY_SHA256 = os.getenv("STATUS_KEY_SHA256", "").strip().lower()
+if not re.fullmatch("[0-9a-f]{64}", STATUS_KEY_SHA256):
+    STATUS_KEY_SHA256 = ""
 
 print("Initializing LOGGING in settings.py - if you see this more than once use 'runserver --noreload'")
 

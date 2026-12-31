@@ -28,6 +28,7 @@ from .confirm_first import changes, confirm_first, has_no_password, only_sends_t
 from .languages import KNOWN
 from .moved import closed_connections, moved, old_app, old_app_off
 from .password_reset import ConfirmedFirstResetPasswordForm
+from .status import status
 from activities.views.api import lift_ride_api, piste_ride_api
 from activities.views.polar import polar_callback
 from cost.views import SeasonPassAPI, season_pass_calculator
@@ -121,6 +122,7 @@ urlpatterns = [
     path("webhooks/buymeacoffee/", views.buymeacoffee_webhook, name="buymeacoffee_webhook"),
     path("manage/membership/", views.membership_admin, name="membership_admin"),
     path("manage/usage/", views.usage_admin, name="usage_admin"),
+    path("manage/status.json", status, name="status"),
     path("api/season-stats/", views.season_stats_api, name="season_stats_api"),
     path("api/toggle-dark-mode/", views.toggle_dark_mode, name="toggle_dark_mode"),
     path("api/profile-timezone/", views.detect_timezone, name="detect_timezone"),

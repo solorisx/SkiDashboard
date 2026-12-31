@@ -10,6 +10,7 @@ class core(AppConfig):
 
     def ready(self):
         import core.signals  # noqa: F401  Import signals when the app is ready
+        import core.status  # noqa: F401  Web, worker and beat record what the status address answers
 
         if settings.IGNORED_SWITCHES:
             names = ", ".join(settings.IGNORED_SWITCHES)

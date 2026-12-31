@@ -7,6 +7,7 @@ from django.db.models import Exists, Max, OuterRef
 from time import monotonic
 import logging
 
+from core import status
 from core.cache_lock import add_if_free
 from osm.osm_downloader import load_osm
 from . import area_map, import_status, network_files, piste_groups, places, topology
@@ -200,7 +201,7 @@ def update_places_task(first_run=False):
     # An import may have brought an area or an outline that a file lists. A database without a map would get networks
     # without any area
     if SkiArea.objects.exists():
-        network_files.load(recalculate=True)
+        status.keep_network_files(network_files.load(recalculate=True))
     places.update_places()
     # The public list groups by the countries written just now, and the map version does not tell of them
     cache.delete(COVERED_AREAS_CACHE_KEY)
