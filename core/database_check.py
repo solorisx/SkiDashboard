@@ -47,7 +47,7 @@ class DatabaseCheckFailed(Exception):
 
 
 def run():
-    """Run both queries, log what they find and end with one INFO line."""
+    """Run both queries, log what they find and end with one INFO line. Returns the number of findings."""
     checks = (
         ("sorting", SORTING_SQL, DatabaseSortingVersionChanged, "sorting version %s recorded, %s provided"),
         ("PostGIS", POSTGIS_SQL, PostgisVersionChanged, "PostGIS %s installed, %s available"),
@@ -80,6 +80,7 @@ def run():
         logger.info("Database check: %d findings", findings)
     else:
         logger.info("Database check: ok")
+    return {"findings": findings}
 
 
 def _report(finding, message, *args):

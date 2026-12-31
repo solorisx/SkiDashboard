@@ -717,6 +717,9 @@ python3 manage.py shell
 **Error reports** (see "Error reports by e-mail" under Logging):
 - `ERROR_REPORT_EMAIL` (default empty: off) — set it for web, worker and beat, and restart all three
 
+**Status address** (see "Status address" under Logging):
+- `STATUS_KEY_SHA256` (default empty: off) — the SHA-256 of the key, 64 hex digits; for web, restart it after a change
+
 **Strava webhook** (see "Strava webhook setup" in this guide):
 - `STRAVA_WEBHOOK_PATH_TOKEN` — secret path segment, at least 32 characters
 - `STRAVA_VERIFY_TOKEN`, `STRAVA_WEBHOOK_CALLBACK_URL`, `STRAVA_WEBHOOK_SUBSCRIPTION_ID`
@@ -945,6 +948,37 @@ A finding is an `ERROR`, so it is mailed with its class name, on the first day, 
   - `default_version` newer: after a backup, `SELECT postgis_extensions_upgrade();` (not tried here), or live with the reminder
   - `default_version` older: don't upgrade. The database image is too old: change the image
 - `DatabaseCheckFailed`: a query of the check failed; the log line says which. Look in the database's log
+
+### Status address
+
+`GET /manage/status.json` says which version runs, whether worker and beat work and how the nightly tasks ended ([ADR-0022](adr/0022-read-only-status-address.md), `core/status.py`). It only reads. It is not part of `/api/v1/`.
+
+Make a key and its hash, on your own computer:
+
+```bash
+python3 -c "import hashlib,secrets as s;k=s.token_urlsafe(32);print(k,hashlib.sha256(k.encode()).hexdigest())"
+```
+
+The second value goes into `STATUS_KEY_SHA256` of the web service. The first is the key: whoever asks sends it as `Authorization: Bearer <key>`. A new pair replaces the old key. Without the variable, or with a wrong key, the address answers 404.
+
+Every field is always there; unknown is `null`, which is not ok. Each web process keeps its answer for 15 seconds.
+
+| Field | What it says |
+|---|---|
+| `generated_at` | When the answer was made (UTC, as all times) |
+| `database`, `broker` | `ok` or `unreachable` |
+| `database_bytes` | Size of the database |
+| `queue` | Messages `waiting`, and `taken` by a worker (running or scheduled) |
+| `web` | `version` of the process that answers, and `at` when it started |
+| `worker`, `beat` | Their last 5 starts, newest first: `version`, `at` |
+| `tasks` | Per task `outcome` (`ok`, `failed`, `retry`, `running`; `stopped`: running for over 2 hours, or since before the worker's last start), `started_at`, `finished_at`, `last_ok_at` and `numbers` (totals of the last successful run) |
+| `network_files` | Last load of the network files: `at`, `loaded`, `failed` |
+| `osm_import` | `last` and `last_success`: `state`, `started_at`, `finished_at`, `counts`, `reason`, `note` |
+| `strava_sync` | The scheduled sync: `enabled`, `last_run_at`, `last_success_at`, `users_queued`, `consecutive_failures` |
+
+The records of starts, tasks and network files are in the database cache: after the first release with them, or a cleared cache, each is `null` until it happens again. No answer at all: the web service is down or the database hangs.
+
+**Adding a task:** put its full name in `TASKS` (`core/status.py`), with the keys of the counts it returns as a dict (only whole numbers are shown). **Adding a field:** no free text and nothing about single users (ADR-0022); names, messages and ids stay out.
 
 ### A dump made by hand
 

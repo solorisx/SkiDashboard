@@ -206,14 +206,18 @@ def purge_unverified_users():
     )
     stale = unconfirmed.filter(socialaccount__isnull=True)
 
-    deleted, _ = User.objects.filter(pk__in=list(stale.values_list("pk", flat=True))).delete()
+    deleted, per_model = User.objects.filter(pk__in=list(stale.values_list("pk", flat=True))).delete()
     logger.info(f"Purged unverified users older than {settings.UNVERIFIED_USER_RETENTION_DAYS} days ({deleted} rows)")
-    _purge_strava_sign_ups(unconfirmed)
-    return deleted
+    sign_ups, found = _purge_strava_sign_ups(unconfirmed)
+    # Totals only: core/status.py shows them
+    return {"accounts": per_model.get("auth.User", 0), "strava_sign_ups": sign_ups, "strava_sign_ups_found": found}
 
 
 def _purge_strava_sign_ups(unconfirmed):
-    """Delete the oldest of the ``unconfirmed`` users who signed up through Strava and never signed in."""
+    """Delete the oldest of the ``unconfirmed`` users who signed up through Strava and never signed in.
+
+    Returns how many were deleted and how many there were.
+    """
     from allauth.account.models import EmailAddress
     from allauth.socialaccount.models import SocialAccount
     from django.db import OperationalError
@@ -252,6 +256,7 @@ def _purge_strava_sign_ups(unconfirmed):
                 type(exc).__name__,
             )
     logger.info("Purged %s of %s unconfirmed Strava sign-ups", count, len(user_ids))
+    return count, len(user_ids)
 
 
 @shared_task(ignore_result=True)
@@ -300,7 +305,7 @@ def check_database():
     """Daily task: report a database that needs a repair by hand (core/database_check.py)."""
     from core import database_check
 
-    database_check.run()
+    return database_check.run()
 
 
 @shared_task(name="core.tasks.send_error_report", ignore_result=True)

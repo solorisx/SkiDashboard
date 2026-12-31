@@ -418,17 +418,22 @@ def load(apps=installed_apps, recalculate=False):
     """Load every file. One that fails is logged and leaves its network as it was: a deployment doesn't stop for it.
 
     ``recalculate``: queue everyone with a pass of a file's network, once, also if nothing changed.
+
+    Returns how many files were loaded and how many failed.
     """
     try:
         files = parse_all()
     except Exception:
         logger.exception("The network files were not loaded")
-        return
+        return {"loaded": 0, "failed": len(paths())}
     users = set() if recalculate else None
+    failed = 0
     for file in files:
         try:
             load_file(file, apps, users)
         except Exception:
+            failed += 1
             logger.exception("%s was not loaded", file.path.name)
     if users:
         _recompute_on_commit(users)
+    return {"loaded": len(files) - failed, "failed": failed}
