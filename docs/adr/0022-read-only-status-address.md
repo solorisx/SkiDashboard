@@ -1,6 +1,6 @@
 # ADR-0022: A read-only status address for agents
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-31
 - **Milestone:** 2.0 (all phases)
 - **Issues:** solorisx/slopelog-planning#714
