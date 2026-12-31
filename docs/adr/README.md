@@ -27,3 +27,4 @@ Status: `Proposed` → `Accepted` (merged and agreed) → possibly `Superseded b
 | [0019](0019-polar-as-a-provider.md) | Polar as the next provider | Accepted |
 | [0020](0020-delete-days-of-a-source-at-disconnecting.md) | Delete the days of a source at disconnecting | Accepted |
 | [0021](0021-staff-second-factor.md) | A second factor for staff, with django-allauth | Accepted |
+| [0022](0022-read-only-status-address.md) | A read-only status address for agents | Proposed |
